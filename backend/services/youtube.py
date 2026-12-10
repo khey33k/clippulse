@@ -1,14 +1,15 @@
+import html
 import json
 import re
 import subprocess
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from models import TranscriptSegment
 
 
 YOUTUBE_PATTERNS = [
-    r"(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/live/)([a-zA-Z0-9_-]{11})",
+    r"(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/live\/)([a-zA-Z0-9_-]{11})",
     r"^([a-zA-Z0-9_-]{11})$",
 ]
 
@@ -31,7 +32,9 @@ def fetch_video_metadata(youtube_url: str) -> Dict:
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
-        raise RuntimeError(f"Impossible de lire la vidéo YouTube : {result.stderr.strip()[:250]}")
+        raise RuntimeError(
+            f"Impossible de lire la vidéo YouTube : {result.stderr.strip()[:250]}"
+        )
     data = json.loads(result.stdout)
     return {
         "id": data.get("id") or extract_video_id(youtube_url),
@@ -60,17 +63,69 @@ def download_video(youtube_url: str, output_dir: Path) -> Path:
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
-        raise RuntimeError(f"Échec du téléchargement YouTube : {res.stderr.strip()[:300]}")
+        raise RuntimeError(
+            f"Échec du téléchargement YouTube : {res.stderr.strip()[:300]}"
+        )
 
     video_id = extract_video_id(youtube_url)
     mp4_path = output_dir / f"{video_id}.mp4"
     if mp4_path.exists():
         return mp4_path
 
-    candidates = sorted(output_dir.glob(f"{video_id}.*"), key=lambda p: p.stat().st_size, reverse=True)
+    candidates = sorted(
+        output_dir.glob(f"{video_id}.*"),
+        key=lambda p: p.stat().st_size,
+        reverse=True,
+    )
     if not candidates:
         raise RuntimeError("Fichier vidéo téléchargé introuvable.")
     return candidates[0]
+
+
+def _clean_caption_text(raw: str) -> str:
+    text = html.unescape(raw)
+    text = re.sub(r"<[^>]+>", " ", text)
+    # Remove YouTube non-speech cues like [Musique], [Applaudissements], (Rires)
+    text = re.sub(r"\[[^\]]*\]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def normalize_transcript_segments(
+    segments: List[TranscriptSegment],
+) -> List[TranscriptSegment]:
+    """
+    Cleans text, removes VTT rolling duplicates, and strictly clamps timestamps so
+    NO two transcript segments can ever overlap in time.
+    """
+    cleaned: List[TranscriptSegment] = []
+    for seg in sorted(segments, key=lambda s: (s.start, s.end)):
+        text = _clean_caption_text(seg.text)
+        if not text:
+            continue
+        start = max(0.0, float(seg.start))
+        end = max(start + 0.15, float(seg.end))
+
+        # Deduplicate rolling VTT lines where current text repeats the previous cue
+        if cleaned:
+            prev_text = cleaned[-1].text
+            if text == prev_text:
+                cleaned[-1].end = max(cleaned[-1].end, end)
+                continue
+            if text.startswith(prev_text + " "):
+                text = text[len(prev_text) :].strip()
+                if not text:
+                    continue
+
+        cleaned.append(TranscriptSegment(start=start, end=end, text=text))
+
+    # Strictly clamp each segment's end so it NEVER overlaps the next segment's start
+    for i in range(len(cleaned) - 1):
+        next_start = cleaned[i + 1].start
+        if cleaned[i].end > next_start:
+            cleaned[i].end = max(cleaned[i].start + 0.08, next_start - 0.01)
+
+    return [s for s in cleaned if s.end > s.start + 0.05]
 
 
 def _parse_vtt_timestamp(ts: str) -> float:
@@ -99,28 +154,20 @@ def _parse_vtt(vtt_path: Path) -> List[TranscriptSegment]:
         end = _parse_vtt_timestamp(m.group(2))
         idx = lines.index(time_line)
         text_lines = lines[idx + 1 :]
-        clean = re.sub(r"<[^>]+>", "", " ".join(text_lines))
-        clean = re.sub(r"\s+", " ", clean).strip()
+        clean = _clean_caption_text(" ".join(text_lines))
         if not clean:
-            continue
-        if segments and segments[-1].text == clean:
-            segments[-1].end = max(segments[-1].end, end)
             continue
         segments.append(TranscriptSegment(start=start, end=end, text=clean))
 
-    return segments
+    return normalize_transcript_segments(segments)
 
 
-def fetch_transcript(youtube_url: str, work_dir: Path, video_duration: float) -> Tuple[List[TranscriptSegment], str]:
-    """
-    Attempts:
-    1) youtube-transcript-api (fast, clean FR/EN captions)
-    2) yt-dlp auto/manual VTT subtitle extraction
-    3) Evenly spaced fallback markers if the video has no captions at all
-    """
+def fetch_transcript(
+    youtube_url: str, work_dir: Path, video_duration: float
+) -> Tuple[List[TranscriptSegment], str]:
     video_id = extract_video_id(youtube_url)
 
-    # 1. Try youtube-transcript-api
+    # 1. Try youtube-transcript-api (normalized so timestamps NEVER overlap)
     try:
         from youtube_transcript_api import YouTubeTranscriptApi  # type: ignore
 
@@ -130,13 +177,14 @@ def fetch_transcript(youtube_url: str, work_dir: Path, video_duration: float) ->
             TranscriptSegment(
                 start=float(item.start),
                 end=float(item.start + item.duration),
-                text=re.sub(r"\s+", " ", item.text).strip(),
+                text=str(item.text),
             )
             for item in fetched
-            if item.text and item.text.strip()
+            if item.text and str(item.text).strip()
         ]
-        if segs:
-            return segs, "youtube-transcript-api"
+        normalized = normalize_transcript_segments(segs)
+        if normalized:
+            return normalized, "youtube-transcript-api"
     except Exception:
         pass
 

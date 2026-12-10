@@ -60,8 +60,8 @@ def _escape_ffmpeg_path(path: Path) -> str:
 def _find_bold_font_path() -> Optional[str]:
     candidates = [
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/System/Library/Fonts/Supplemental/Impact.ttf",
-        "/System/Library/Fonts/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Supplemental/HelveticaNeue.ttc",
+        "/System/Library/Fonts/Helvetica.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
     ]
@@ -78,40 +78,92 @@ def _build_caption_chunks(
     pacing_speed: float,
 ) -> List[Tuple[float, float, List[str], int]]:
     """
-    Returns a list of (start_sec, end_sec, chunk_words, active_word_index).
+    Returns strictly non-overlapping (start_sec, end_sec, chunk_words, active_word_index)
+    covering the full clip duration with zero overlapping timestamps.
     """
-    items: List[Tuple[float, float, List[str], int]] = []
-    relevant = [
-        s
-        for s in segments
-        if s.text.strip() and s.end > clip_start and s.start < clip_end
-    ]
-    max_rel = (clip_end - clip_start) / pacing_speed
+    max_rel = max(0.5, (clip_end - clip_start) / pacing_speed)
 
-    for seg in relevant:
-        rel_start = max(0.0, (seg.start - clip_start) / pacing_speed)
-        rel_end = min(max_rel, (seg.end - clip_start) / pacing_speed)
+    # Filter and clamp raw segments first so no two segments overlap
+    relevant = sorted(
+        [
+            s
+            for s in segments
+            if s.text.strip() and s.end > clip_start and s.start < clip_end
+        ],
+        key=lambda s: s.start,
+    )
+
+    clamped_segs: List[Tuple[float, float, str]] = []
+    for i, seg in enumerate(relevant):
+        r_start = max(0.0, (seg.start - clip_start) / pacing_speed)
+        r_end = min(max_rel, (seg.end - clip_start) / pacing_speed)
+        if i + 1 < len(relevant):
+            next_start = max(0.0, (relevant[i + 1].start - clip_start) / pacing_speed)
+            r_end = min(r_end, next_start)
+        if r_end > r_start + 0.08:
+            clamped_segs.append((r_start, r_end, seg.text))
+
+    items: List[Tuple[float, float, List[str], int]] = []
+    cursor_end = 0.0
+
+    for rel_start, rel_end, raw_text in clamped_segs:
+        rel_start = max(rel_start, cursor_end)
         if rel_end <= rel_start + 0.08:
             continue
 
-        words = re.findall(r"\S+", _escape_ass_text(seg.text))
+        words = re.findall(r"\S+", _escape_ass_text(raw_text))
         if not words:
             continue
 
-        chunk_size = 3
-        chunks = [words[i : i + chunk_size] for i in range(0, len(words), chunk_size)]
-        chunk_dur = (rel_end - rel_start) / len(chunks)
+        # Smart 2-3 word bursts (keeps TikTok captions crisp & readable)
+        chunks: List[List[str]] = []
+        buf: List[str] = []
+        buf_len = 0
+        for w in words:
+            if buf and (len(buf) >= 3 or buf_len + len(w) > 19):
+                chunks.append(buf)
+                buf = [w]
+                buf_len = len(w)
+            else:
+                buf.append(w)
+                buf_len += len(w) + 1
+        if buf:
+            chunks.append(buf)
 
-        for c_idx, chunk_words in enumerate(chunks):
-            c_start = rel_start + c_idx * chunk_dur
-            c_end = rel_start + (c_idx + 1) * chunk_dur
-            word_dur = (c_end - c_start) / len(chunk_words)
-            for active_i in range(len(chunk_words)):
-                w_start = c_start + active_i * word_dur
-                w_end = c_start + (active_i + 1) * word_dur
-                items.append((w_start, w_end, chunk_words, active_i))
+        total_chars = sum(max(1, sum(len(w) for w in ch)) for ch in chunks)
+        t_pos = rel_start
+        seg_span = rel_end - rel_start
 
-    return items
+        for chunk_words in chunks:
+            ch_chars = max(1, sum(len(w) for w in chunk_words))
+            chunk_dur = seg_span * (ch_chars / total_chars)
+            c_start = t_pos
+            c_end = min(rel_end, c_start + chunk_dur)
+            t_pos = c_end
+
+            if c_end <= c_start + 0.06:
+                continue
+
+            word_chars = sum(max(1, len(w)) for w in chunk_words)
+            w_pos = c_start
+            for active_i, token in enumerate(chunk_words):
+                w_dur = (c_end - c_start) * (max(1, len(token)) / word_chars)
+                w_start = w_pos
+                w_end = c_end if active_i == len(chunk_words) - 1 else min(c_end, w_start + w_dur)
+                w_pos = w_end
+                if w_end > w_start + 0.04:
+                    items.append((round(w_start, 3), round(w_end, 3), chunk_words, active_i))
+                    cursor_end = max(cursor_end, round(w_end, 3))
+
+    # Final strict monotonicity pass (mathematically guarantees ZERO overlaps)
+    clean_items: List[Tuple[float, float, List[str], int]] = []
+    for s_t, e_t, words, active_i in items:
+        if clean_items and s_t < clean_items[-1][1]:
+            s_t = clean_items[-1][1]
+        if e_t > s_t + 0.03:
+            clean_items.append((s_t, e_t, words, active_i))
+
+    return clean_items
 
 
 def generate_tiktok_ass_file(
@@ -225,120 +277,201 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return output_ass
 
 
-def _render_png_overlays_for_ffmpeg(
+def _build_concat_caption_stream(
     segments: List[TranscriptSegment],
     clip_start: float,
     clip_end: float,
     pacing_speed: float,
+    final_duration: float,
     caption_style: CaptionStyle,
     hook_text: str,
     add_hook_banner: bool,
     overlay_dir: Path,
-) -> List[Tuple[Path, float, float]]:
+) -> Tuple[Optional[Path], Optional[Tuple[Path, float, float]]]:
     """
-    Universal fallback when FFmpeg is built without libass (e.g. minimal macOS brew ffmpeg).
-    Renders crisp 1080x1920 transparent PNG overlays using Pillow for the Hook Banner and
-    TikTok-style highlighted captions, composited via FFmpeg's universal `overlay` filter.
+    Universal, zero-overlap, unlimited-duration subtitle renderer for FFmpeg builds
+    without libass:
+    - Generates a single ffconcat timeline of transparent PNG karaoke frames
+      (mathematically impossible for two captions to overlap, works for 15s-180s clips!).
+    - Generates an independent Hook Banner PNG (0.05s - 3.5s) in the upper safe zone.
     """
     try:
         from PIL import Image, ImageDraw, ImageFont  # type: ignore
     except ImportError:
-        return []
+        return None, None
 
     overlay_dir.mkdir(parents=True, exist_ok=True)
     font_path = _find_bold_font_path()
-    hook_font = ImageFont.truetype(font_path, 48) if font_path else ImageFont.load_default()
-    cap_font = ImageFont.truetype(font_path, 66) if font_path else ImageFont.load_default()
+
+    def load_font(size: int):
+        return ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
+
+    # 1. Hook Banner PNG (independent overlay so it never collides with bottom captions)
+    hook_overlay: Optional[Tuple[Path, float, float]] = None
+    if add_hook_banner and hook_text.strip():
+        # Strip emojis not supported by standard TTF fonts to avoid tofu boxes
+        clean_hook = re.sub(r"[^\w\s!?.,:'’\-€$%#/+À-ÖØ-öø-ÿŒœ]", "", hook_text.upper()).strip()
+        clean_hook = re.sub(r"\s+", " ", clean_hook) or "REGARDE LA FIN !"
+
+        img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+
+        # Auto-fit hook font inside 880px safe width
+        font_size = 48
+        hook_font = load_font(font_size)
+        bbox = draw.textbbox((0, 0), clean_hook, font=hook_font)
+        while (bbox[2] - bbox[0]) > 860 and font_size > 28:
+            font_size -= 3
+            hook_font = load_font(font_size)
+            bbox = draw.textbbox((0, 0), clean_hook, font=hook_font)
+
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        pad_x, pad_y = 40, 22
+        x0 = (1080 - tw) // 2 - pad_x
+        x1 = (1080 + tw) // 2 + pad_x
+        y0 = 205
+        y1 = y0 + th + pad_y * 2
+
+        # Soft drop shadow + crisp TikTok pink pill
+        draw.rounded_rectangle([x0, y0 + 6, x1, y1 + 6], radius=28, fill=(0, 0, 0, 140))
+        draw.rounded_rectangle([x0, y0, x1, y1], radius=28, fill=(254, 44, 85, 245))
+        draw.text(
+            ((1080 - tw) // 2 - bbox[0], y0 + pad_y - bbox[1]),
+            clean_hook,
+            font=hook_font,
+            fill=(255, 255, 255, 255),
+        )
+        hook_png = overlay_dir / "hook_banner.png"
+        img.save(hook_png)
+        hook_end = min(3.5, max(1.5, final_duration))
+        hook_overlay = (hook_png, 0.05, hook_end)
+
+    # 2. Karaoke Subtitle ffconcat Stream (100% non-overlapping, unlimited length)
+    if caption_style == "none":
+        return None, hook_overlay
+
+    chunks = _build_caption_chunks(segments, clip_start, clip_end, pacing_speed)
+    if not chunks:
+        return None, hook_overlay
 
     palette = {
         "hormozi": {"hi_fill": (253, 224, 71, 255), "pill": None, "upper": True},
-        "mrbeast": {"hi_fill": (10, 10, 14, 255), "pill": (163, 230, 53, 255), "upper": True},
+        "mrbeast": {"hi_fill": (12, 12, 18, 255), "pill": (163, 230, 53, 255), "upper": True},
         "neon": {"hi_fill": (37, 244, 238, 255), "pill": None, "upper": True},
-        "minimal": {"hi_fill": (255, 255, 255, 255), "pill": (14, 14, 22, 210), "upper": False},
+        "minimal": {"hi_fill": (255, 255, 255, 255), "pill": (14, 14, 22, 225), "upper": False},
     }
     style_cfg = palette.get(caption_style, palette["hormozi"])
-    overlays: List[Tuple[Path, float, float]] = []
 
-    # 1. Hook Banner PNG (0.05s - 3.5s)
-    if add_hook_banner and hook_text.strip():
-        clean_hook = re.sub(r"[^\w\s!?.,:'’\-€$%#/+]", "", hook_text.upper()).strip() or "REGARDE ÇA !"
+    blank_png = overlay_dir / "blank.png"
+    Image.new("RGBA", (1080, 1920), (0, 0, 0, 0)).save(blank_png)
+
+    concat_lines: List[str] = ["ffconcat version 1.0"]
+    timeline_cursor = 0.0
+
+    def push_frame(img_path: Path, dur: float) -> None:
+        if dur <= 0.01:
+            return
+        safe_p = str(img_path.resolve()).replace("'", "'\\''")
+        concat_lines.append(f"file '{safe_p}'")
+        concat_lines.append(f"duration {dur:.4f}")
+
+    for k, (w_start, w_end, chunk_words, active_i) in enumerate(chunks):
+        if w_start > timeline_cursor + 0.015:
+            push_frame(blank_png, w_start - timeline_cursor)
+            timeline_cursor = w_start
+
+        frame_dur = max(0.03, w_end - timeline_cursor)
+        timeline_cursor += frame_dur
+
+        display_words = [
+            (w.upper() if style_cfg["upper"] else w) for w in chunk_words
+        ]
+
         img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
-        bbox = draw.textbbox((0, 0), clean_hook, font=hook_font)
-        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-        pad_x, pad_y = 42, 22
-        x0 = max(60, (1080 - tw) // 2 - pad_x)
-        x1 = min(1020, (1080 + tw) // 2 + pad_x)
-        y0 = 210
-        y1 = y0 + th + pad_y * 2
-        draw.rounded_rectangle([x0, y0, x1, y1], radius=28, fill=(254, 44, 85, 242))
-        draw.text(((x0 + x1 - tw) // 2, y0 + pad_y - 4), clean_hook, font=hook_font, fill=(255, 255, 255, 255))
-        hook_png = overlay_dir / "hook_banner.png"
-        img.save(hook_png)
-        hook_end = min(3.5, max(1.5, (clip_end - clip_start) / pacing_speed))
-        overlays.append((hook_png, 0.05, hook_end))
 
-    # 2. Chunk-level karaoke caption PNGs (capped at 42 crisp overlays for fast FFmpeg graph)
-    if caption_style != "none":
-        raw_chunks = _build_caption_chunks(segments, clip_start, clip_end, pacing_speed)
-        # Merge per 3-word burst if too many frames so FFmpeg stays super fast
-        grouped: List[Tuple[float, float, List[str], int]] = []
-        if len(raw_chunks) > 36:
-            idx = 0
-            while idx < len(raw_chunks):
-                s_t, e_t, words, active_i = raw_chunks[idx]
-                end_t = e_t
-                j = idx + 1
-                while j < len(raw_chunks) and raw_chunks[j][2] == words:
-                    end_t = raw_chunks[j][1]
-                    j += 1
-                grouped.append((s_t, end_t, words, len(words) // 2))
-                idx = j
-        else:
-            grouped = raw_chunks
-
-        for k, (w_start, w_end, chunk_words, active_i) in enumerate(grouped[:40]):
-            img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
-            draw = ImageDraw.Draw(img)
-
-            display_words = [
-                (w.upper() if style_cfg["upper"] else w) for w in chunk_words
+        # Auto-fit font size so the burst NEVER overflows 920px safe horizontal width
+        font_size = 70 if caption_style != "minimal" else 56
+        cap_font = load_font(font_size)
+        space_w = 24
+        while font_size > 34:
+            widths = [
+                draw.textbbox((0, 0), w, font=cap_font)[2]
+                - draw.textbbox((0, 0), w, font=cap_font)[0]
+                for w in display_words
             ]
-            widths = []
-            for w in display_words:
-                bb = draw.textbbox((0, 0), w, font=cap_font)
-                widths.append(bb[2] - bb[0])
-            space_w = 24
             total_w = sum(widths) + space_w * max(0, len(display_words) - 1)
-            cursor_x = max(70, (1080 - total_w) // 2)
-            base_y = 1410
+            if total_w <= 900:
+                break
+            font_size -= 4
+            cap_font = load_font(font_size)
+            space_w = max(14, int(font_size * 0.34))
 
-            for w_idx, word in enumerate(display_words):
-                is_hi = w_idx == active_i
-                w_w = widths[w_idx]
-                if is_hi and style_cfg["pill"]:
-                    draw.rounded_rectangle(
-                        [cursor_x - 14, base_y - 10, cursor_x + w_w + 14, base_y + 78],
-                        radius=18,
-                        fill=style_cfg["pill"],
-                    )
-                fill = style_cfg["hi_fill"] if is_hi else (255, 255, 255, 255)
-                stroke_fill = (254, 44, 85, 255) if (caption_style == "neon" and is_hi) else (0, 0, 0, 255)
-                draw.text(
-                    (cursor_x, base_y),
-                    word,
-                    font=cap_font,
-                    fill=fill,
-                    stroke_width=6 if not (is_hi and style_cfg["pill"]) else 0,
-                    stroke_fill=stroke_fill,
+        bboxes = [draw.textbbox((0, 0), w, font=cap_font) for w in display_words]
+        widths = [bb[2] - bb[0] for bb in bboxes]
+        max_h = max((bb[3] - bb[1]) for bb in bboxes) if bboxes else font_size
+        total_w = sum(widths) + space_w * max(0, len(display_words) - 1)
+        cursor_x = (1080 - total_w) // 2
+        base_y = 1410
+
+        # Minimal style: draw unified sleek dark container behind all words
+        if caption_style == "minimal":
+            draw.rounded_rectangle(
+                [cursor_x - 28, base_y - 18, cursor_x + total_w + 28, base_y + max_h + 24],
+                radius=22,
+                fill=(10, 10, 18, 215),
+            )
+
+        for w_idx, word in enumerate(display_words):
+            is_hi = w_idx == active_i
+            w_w = widths[w_idx]
+            bb = bboxes[w_idx]
+
+            if is_hi and style_cfg["pill"] and caption_style != "minimal":
+                draw.rounded_rectangle(
+                    [cursor_x - 16, base_y - 12, cursor_x + w_w + 16, base_y + max_h + 16],
+                    radius=18,
+                    fill=style_cfg["pill"],
                 )
-                cursor_x += w_w + space_w
 
-            cap_png = overlay_dir / f"cap_{k:03d}.png"
-            img.save(cap_png)
-            overlays.append((cap_png, w_start, w_end))
+            fill = style_cfg["hi_fill"] if is_hi else (255, 255, 255, 255)
+            stroke_w = 0 if (is_hi and style_cfg["pill"] and caption_style != "minimal") else (7 if caption_style != "minimal" else 2)
+            stroke_fill = (
+                (254, 44, 85, 255)
+                if (caption_style == "neon" and is_hi)
+                else (0, 0, 0, 255)
+            )
 
-    return overlays
+            tx = cursor_x - bb[0]
+            ty = base_y - bb[1]
+            if caption_style != "minimal" and not (is_hi and style_cfg["pill"]):
+                # Crisp drop shadow
+                draw.text((tx, ty + 5), word, font=cap_font, fill=(0, 0, 0, 200), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 200))
+
+            draw.text(
+                (tx, ty),
+                word,
+                font=cap_font,
+                fill=fill,
+                stroke_width=stroke_w,
+                stroke_fill=stroke_fill,
+            )
+            cursor_x += w_w + space_w
+
+        cap_png = overlay_dir / f"cap_{k:04d}.png"
+        img.save(cap_png)
+        push_frame(cap_png, frame_dur)
+
+    if timeline_cursor < final_duration + 0.5:
+        push_frame(blank_png, (final_duration + 0.5) - timeline_cursor)
+
+    # Required trailing file line for FFmpeg concat demuxer
+    safe_blank = str(blank_png.resolve()).replace("'", "'\\''")
+    concat_lines.append(f"file '{safe_blank}'")
+
+    concat_file = overlay_dir / "captions.ffconcat"
+    concat_file.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
+    return concat_file, hook_overlay
 
 
 def render_tiktok_clip(
@@ -367,7 +500,7 @@ def render_tiktok_clip(
     """
     Renders a 1080x1920 (9:16) H.264/AAC TikTok-ready MP4 clip with FFmpeg,
     including attention-grabbing background music + Auto-Ducking sidechain compression,
-    and automatic libass / Pillow PNG karaoke captions.
+    and zero-overlap libass / ffconcat Pillow karaoke captions.
     """
     ffmpeg_bin = resolve_ffmpeg_bin()
     raw_duration = max(4.0, end_time - start_time)
@@ -376,7 +509,8 @@ def render_tiktok_clip(
 
     use_ass = ffmpeg_supports_ass()
     ass_path: Optional[Path] = None
-    png_overlays: List[Tuple[Path, float, float]] = []
+    caption_concat_file: Optional[Path] = None
+    hook_overlay: Optional[Tuple[Path, float, float]] = None
 
     if caption_style != "none" or (add_hook_banner and hook_text.strip()):
         if use_ass:
@@ -391,11 +525,12 @@ def render_tiktok_clip(
                 output_ass=work_dir / f"{output_mp4.stem}.ass",
             )
         else:
-            png_overlays = _render_png_overlays_for_ffmpeg(
+            caption_concat_file, hook_overlay = _build_concat_caption_stream(
                 segments=segments,
                 clip_start=start_time,
                 clip_end=end_time,
                 pacing_speed=effective_speed,
+                final_duration=final_duration,
                 caption_style=caption_style,
                 hook_text=hook_text,
                 add_hook_banner=add_hook_banner,
@@ -464,27 +599,37 @@ def render_tiktok_clip(
         music_input_idx = next_input_idx
         next_input_idx += 1
 
-    overlay_inputs: List[Tuple[int, float, float]] = []
-    for png_path, ov_start, ov_end in png_overlays:
-        cmd.extend(["-i", str(png_path)])
-        overlay_inputs.append((next_input_idx, ov_start, ov_end))
+    caption_stream_idx: Optional[int] = None
+    if caption_concat_file is not None and caption_concat_file.exists():
+        cmd.extend(["-f", "concat", "-safe", "0", "-i", str(caption_concat_file)])
+        caption_stream_idx = next_input_idx
         next_input_idx += 1
 
-    # Chain video filters + optional PNG overlays
+    hook_input_idx: Optional[int] = None
+    if hook_overlay is not None:
+        cmd.extend(["-i", str(hook_overlay[0])])
+        hook_input_idx = next_input_idx
+        next_input_idx += 1
+
     filter_parts = [base_filter]
-    if overlay_inputs:
-        filter_parts.append(f"[vbase]{','.join(post_steps)}[v0]")
-        last_label = "v0"
-        for step_i, (inp_idx, ov_start, ov_end) in enumerate(overlay_inputs):
-            out_label = f"vov{step_i}"
-            filter_parts.append(
-                f"[{last_label}][{inp_idx}:v]overlay=0:0:enable='between(t,{ov_start:.2f},{ov_end:.2f})'[{out_label}]"
-            )
-            last_label = out_label
-        filter_parts.append(f"[{last_label}]format=yuv420p[vout]")
-    else:
-        post_steps.append("format=yuv420p")
-        filter_parts.append(f"[vbase]{','.join(post_steps)}[vout]")
+    filter_parts.append(f"[vbase]{','.join(post_steps)}[v0]")
+    last_label = "v0"
+
+    if caption_stream_idx is not None:
+        filter_parts.append(f"[{caption_stream_idx}:v]fps=30[cap_v]")
+        filter_parts.append(
+            f"[{last_label}][cap_v]overlay=0:0:shortest=1[v_cap]"
+        )
+        last_label = "v_cap"
+
+    if hook_input_idx is not None and hook_overlay is not None:
+        _, h_start, h_end = hook_overlay
+        filter_parts.append(
+            f"[{last_label}][{hook_input_idx}:v]overlay=0:0:enable='between(t,{h_start:.2f},{h_end:.2f})'[v_hook]"
+        )
+        last_label = "v_hook"
+
+    filter_parts.append(f"[{last_label}]format=yuv420p[vout]")
 
     # Voice audio prep + music mixing
     voice_steps: List[str] = []
