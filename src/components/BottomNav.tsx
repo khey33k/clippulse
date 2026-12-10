@@ -1,10 +1,17 @@
-import { Clapperboard, Flame, Settings2, Sparkles } from "lucide-react";
+import {
+  CalendarClock,
+  Clapperboard,
+  Flame,
+  Settings2,
+  Sparkles,
+} from "lucide-react";
 import { AppTab } from "@/types/clip";
 
 interface BottomNavProps {
   activeTab: AppTab;
   onChangeTab: (tab: AppTab) => void;
   clipCount: number;
+  scheduledCount: number;
   isBackendOnline: boolean;
 }
 
@@ -12,6 +19,7 @@ export function BottomNav({
   activeTab,
   onChangeTab,
   clipCount,
+  scheduledCount,
   isBackendOnline,
 }: BottomNavProps) {
   const items: Array<{
@@ -23,13 +31,14 @@ export function BottomNav({
   }> = [
     { id: "create", label: "Créer", icon: Sparkles },
     { id: "clips", label: "Clips", icon: Clapperboard, badge: clipCount },
-    { id: "trends", label: "Idées FYP", icon: Flame },
+    { id: "schedule", label: "Auto", icon: CalendarClock, badge: scheduledCount },
+    { id: "trends", label: "Idées", icon: Flame },
     { id: "settings", label: "Studio", icon: Settings2, dot: isBackendOnline },
   ];
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-4 pb-safe pt-2 lg:hidden">
-      <nav className="pointer-events-auto liquid-dock mx-auto flex max-w-md items-center justify-around rounded-[2rem] border border-white/[0.12] px-2 py-2">
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-safe pt-2 lg:hidden">
+      <nav className="pointer-events-auto liquid-dock mx-auto flex max-w-md items-center justify-around rounded-[2rem] border border-white/[0.12] px-1.5 py-2">
         {items.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -38,7 +47,7 @@ export function BottomNav({
               key={item.id}
               type="button"
               onClick={() => onChangeTab(item.id)}
-              className={`relative flex min-h-[46px] min-w-[74px] flex-col items-center justify-center gap-0.5 rounded-[1.35rem] px-3 py-1.5 transition-all duration-200 active:scale-95 ${
+              className={`relative flex min-h-[46px] min-w-[60px] flex-col items-center justify-center gap-0.5 rounded-[1.35rem] px-2.5 py-1.5 transition-all duration-200 active:scale-95 ${
                 active
                   ? "bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
                   : "text-zinc-400 hover:text-zinc-200"

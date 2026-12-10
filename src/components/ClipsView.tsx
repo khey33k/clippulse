@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  CalendarClock,
   Check,
   Clock,
   Copy,
@@ -23,6 +24,7 @@ interface ClipsViewProps {
   clips: ClipItem[];
   onDeleteClip: (id: string) => void;
   onEditClip: (id: string, payload: EditClipPayload) => Promise<void>;
+  onScheduleClip: (clip: ClipItem) => void;
   onGoCreate: () => void;
 }
 
@@ -42,6 +44,7 @@ export function ClipsView({
   clips,
   onDeleteClip,
   onEditClip,
+  onScheduleClip,
   onGoCreate,
 }: ClipsViewProps) {
   const [selectedClip, setSelectedClip] = useState<ClipItem | null>(null);
@@ -221,6 +224,15 @@ export function ClipsView({
                       {clip.viralScore}/100
                     </span>
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        title="Programmer au prochain pic TikTok (1/jour)"
+                        aria-label="Programmer ce clip"
+                        onClick={() => onScheduleClip(clip)}
+                        className="rounded-lg p-1.5 text-emerald-400 transition hover:bg-emerald-500/15"
+                      >
+                        <CalendarClock className="h-3.5 w-3.5" />
+                      </button>
                       <button
                         type="button"
                         aria-label="Éditer le clip"

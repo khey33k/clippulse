@@ -1,4 +1,5 @@
 import {
+  CalendarClock,
   Clapperboard,
   Flame,
   Monitor,
@@ -14,6 +15,7 @@ interface SidebarNavProps {
   activeTab: AppTab;
   onChangeTab: (tab: AppTab) => void;
   clipCount: number;
+  scheduledCount: number;
   health: BackendHealth;
 }
 
@@ -21,6 +23,7 @@ export function SidebarNav({
   activeTab,
   onChangeTab,
   clipCount,
+  scheduledCount,
   health,
 }: SidebarNavProps) {
   const navItems: Array<{
@@ -39,9 +42,16 @@ export function SidebarNav({
     {
       id: "clips",
       label: "Mes Clips",
-      desc: "Export & scores FYP",
+      desc: "Export & édition MP4",
       icon: Clapperboard,
       badge: clipCount,
+    },
+    {
+      id: "schedule",
+      label: "Planning Auto",
+      desc: "1/jour aux pics TikTok",
+      icon: CalendarClock,
+      badge: scheduledCount,
     },
     {
       id: "trends",
@@ -52,7 +62,7 @@ export function SidebarNav({
     {
       id: "settings",
       label: "Moteur & App",
-      desc: "Serveur FFmpeg & iOS",
+      desc: "Clé IA, FFmpeg & iOS",
       icon: Settings2,
     },
   ];

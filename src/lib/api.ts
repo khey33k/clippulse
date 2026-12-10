@@ -4,6 +4,9 @@ import {
   ClipItem,
   EditClipPayload,
   JobStatus,
+  PeakSlot,
+  PublishConfig,
+  ScheduledPost,
   ViralSuggestion,
 } from "@/types/clip";
 import { VIRAL_SUGGESTIONS } from "@/data/demoData";
@@ -62,6 +65,7 @@ export async function checkBackendHealth(
       ytDlp: Boolean(data.yt_dlp),
       aiProvider: data.ai_provider || "heuristic",
       musicEngine: Boolean(data.music_engine ?? true),
+      schedulerActive: Boolean(data.scheduler_active ?? true),
       version: data.version,
     };
   } catch {
@@ -103,6 +107,38 @@ function mapClipFromApi(raw: Record<string, any>): ClipItem {
   };
 }
 
+function mapScheduleFromApi(raw: Record<string, any>): ScheduledPost {
+  return {
+    id: raw.id,
+    clipId: raw.clip_id,
+    clipTitle: raw.clip_title,
+    clipThumbnail: resolveMediaUrl(raw.clip_thumbnail || "") || "",
+    clipVideoUrl: resolveMediaUrl(raw.clip_video_url || "") || "",
+    captionText: raw.caption_text || "",
+    hashtags: raw.hashtags || [],
+    scheduledAt: raw.scheduled_at,
+    peakLabel: raw.peak_label || "Pic TikTok",
+    peakScore: raw.peak_score ?? 95,
+    status: raw.status || "scheduled",
+    publishedAt: raw.published_at || null,
+    deliveryLog: raw.delivery_log || null,
+    lastError: raw.last_error || null,
+  };
+}
+
+function mapPublishConfigFromApi(raw: Record<string, any>): PublishConfig {
+  return {
+    timezone: raw.timezone || "Europe/Paris",
+    postsPerDay: raw.posts_per_day ?? 1,
+    publicBaseUrl: raw.public_base_url || "",
+    ntfyTopic: raw.ntfy_topic || "",
+    webhookUrl: raw.webhook_url || "",
+    tiktokEnabled: Boolean(raw.tiktok_enabled),
+    tiktokPostMode: raw.tiktok_post_mode || "inbox_draft",
+    tiktokAccessTokenSet: Boolean(raw.tiktok_access_token_set),
+  };
+}
+
 export async function saveAiApiKey(
   provider: "gemini" | "openai",
   apiKey: string
@@ -123,6 +159,7 @@ export async function saveAiApiKey(
     ytDlp: Boolean(data.yt_dlp),
     aiProvider: data.ai_provider || "heuristic",
     musicEngine: Boolean(data.music_engine ?? true),
+    schedulerActive: Boolean(data.scheduler_active ?? true),
     version: data.version,
   };
 }
@@ -232,6 +269,141 @@ export async function deleteServerClip(clipId: string): Promise<void> {
   await fetch(buildApiUrl(`/api/clips/${clipId}`), {
     method: "DELETE",
   }).catch(() => {});
+}
+
+// --- Auto-Publish Scheduler API ---
+
+export async function fetchScheduleState(): Promise<{
+  items: ScheduledPost[];
+  upcomingPeaks: PeakSlot[];
+  config: PublishConfig;
+} | null> {
+  try {
+    const res = await fetch(buildApiUrl("/api/schedule"));
+    if (!res.ok) return null;
+    const data = await res.json();
+    return {
+      items: (data.items || []).map(mapScheduleFromApi),
+      upcomingPeaks: (data.upcoming_peaks || []).map((p: Record<string, any>) => ({
+        date: p.date,
+        scheduledAt: p.scheduled_at,
+        timeLabel: p.time_label,
+        peakLabel: p.peak_label,
+        peakScore: p.peak_score,
+        occupied: Boolean(p.occupied),
+      })),
+      config: mapPublishConfigFromApi(data.config || {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function scheduleClipOnServer(
+  clipId: string,
+  scheduledAt?: string
+): Promise<ScheduledPost> {
+  const res = await fetch(buildApiUrl("/api/schedule"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      clip_id: clipId,
+      scheduled_at: scheduledAt || null,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Impossible de programmer ce clip");
+  }
+  const data = await res.json();
+  return mapScheduleFromApi(data.item);
+}
+
+export async function autoQueueClipsOnServer(
+  clipIds: string[] = []
+): Promise<ScheduledPost[]> {
+  const res = await fetch(buildApiUrl("/api/schedule/auto-queue"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ clip_ids: clipIds }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Erreur lors de la programmation auto");
+  }
+  const data = await res.json();
+  return (data.items || []).map(mapScheduleFromApi);
+}
+
+export async function updateScheduledPostOnServer(
+  itemId: string,
+  scheduledAt: string
+): Promise<ScheduledPost> {
+  const res = await fetch(buildApiUrl(`/api/schedule/${itemId}`), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scheduled_at: scheduledAt }),
+  });
+  if (!res.ok) {
+    throw new Error("Impossible de modifier ce créneau");
+  }
+  const data = await res.json();
+  return mapScheduleFromApi(data.item);
+}
+
+export async function publishScheduledNowOnServer(
+  itemId: string
+): Promise<ScheduledPost> {
+  const res = await fetch(buildApiUrl(`/api/schedule/${itemId}/publish-now`), {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Échec de l'envoi immédiat");
+  }
+  const data = await res.json();
+  return mapScheduleFromApi(data.item);
+}
+
+export async function deleteScheduledPostOnServer(itemId: string): Promise<void> {
+  await fetch(buildApiUrl(`/api/schedule/${itemId}`), {
+    method: "DELETE",
+  }).catch(() => {});
+}
+
+export async function updatePublishConfigOnServer(payload: {
+  publicBaseUrl?: string;
+  ntfyTopic?: string;
+  webhookUrl?: string;
+  tiktokEnabled?: boolean;
+  tiktokPostMode?: "inbox_draft" | "direct_post";
+  tiktokAccessToken?: string;
+}): Promise<PublishConfig> {
+  const res = await fetch(buildApiUrl("/api/publish/config"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      public_base_url: payload.publicBaseUrl,
+      ntfy_topic: payload.ntfyTopic,
+      webhook_url: payload.webhookUrl,
+      tiktok_enabled: payload.tiktokEnabled,
+      tiktok_post_mode: payload.tiktokPostMode,
+      tiktok_access_token: payload.tiktokAccessToken,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error("Impossible de sauvegarder la configuration");
+  }
+  const data = await res.json();
+  return mapPublishConfigFromApi(data);
+}
+
+export async function testPublishChannelsOnServer(): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  const res = await fetch(buildApiUrl("/api/publish/test"), { method: "POST" });
+  return res.json();
 }
 
 export async function fetchViralSuggestions(

@@ -4,6 +4,7 @@ import { BottomNav } from "@/components/BottomNav";
 import { ClipsView } from "@/components/ClipsView";
 import { CreateView } from "@/components/CreateView";
 import { IphoneInstallBanner } from "@/components/IphoneInstallBanner";
+import { ScheduleView } from "@/components/ScheduleView";
 import { SettingsView } from "@/components/SettingsView";
 import { SidebarNav } from "@/components/SidebarNav";
 import { TrendsView } from "@/components/TrendsView";
@@ -12,8 +13,10 @@ import {
   checkBackendHealth,
   deleteServerClip,
   editServerClip,
+  fetchScheduleState,
   fetchServerClips,
   getJobStatus,
+  scheduleClipOnServer,
   startClipJob,
 } from "@/lib/api";
 import {
@@ -68,6 +71,7 @@ export default function App() {
   });
   const [activeJob, setActiveJob] = useState<JobStatus | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [scheduledCount, setScheduledCount] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -83,7 +87,15 @@ export default function App() {
     checkBackendHealth().then(async (h) => {
       setHealth(h);
       if (h.status === "ok") {
-        const remoteClips = await fetchServerClips();
+        const [remoteClips, schedState] = await Promise.all([
+          fetchServerClips(),
+          fetchScheduleState(),
+        ]);
+        if (schedState) {
+          setScheduledCount(
+            schedState.items.filter((i) => i.status === "scheduled").length
+          );
+        }
         if (remoteClips.length > 0) {
           setClips((prev) => {
             const existingIds = new Set(remoteClips.map((c) => c.id));
@@ -233,6 +245,20 @@ export default function App() {
     );
   };
 
+  const handleScheduleClip = async (clip: ClipItem) => {
+    if (clip.isDemo || health.status !== "ok") {
+      showToast("Connecte le moteur backend pour programmer l'envoi auto.");
+      return;
+    }
+    try {
+      const scheduled = await scheduleClipOnServer(clip.id);
+      setScheduledCount((c) => c + 1);
+      showToast(`Programmé : ${scheduled.peakLabel} !`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Erreur de programmation");
+    }
+  };
+
   const handlePickTrendVideo = (
     youtubeUrl: string,
     recommendedDuration: DurationPreset
@@ -259,6 +285,7 @@ export default function App() {
         activeTab={activeTab}
         onChangeTab={setActiveTab}
         clipCount={clips.length}
+        scheduledCount={scheduledCount}
         health={health}
       />
 
@@ -325,7 +352,17 @@ export default function App() {
               clips={clips}
               onDeleteClip={handleDeleteClip}
               onEditClip={handleEditClip}
+              onScheduleClip={handleScheduleClip}
               onGoCreate={() => setActiveTab("create")}
+            />
+          )}
+
+          {activeTab === "schedule" && (
+            <ScheduleView
+              clips={clips}
+              isBackendOnline={health.status === "ok"}
+              onScheduleCountChange={setScheduledCount}
+              onNotify={showToast}
             />
           )}
 
@@ -351,6 +388,7 @@ export default function App() {
         activeTab={activeTab}
         onChangeTab={setActiveTab}
         clipCount={clips.length}
+        scheduledCount={scheduledCount}
         isBackendOnline={health.status === "ok"}
       />
     </div>

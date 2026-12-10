@@ -19,7 +19,11 @@ export type MusicPreset =
   | "lofi_podcast"
   | "none";
 
-export type AppTab = "create" | "clips" | "trends" | "settings";
+export type AppTab = "create" | "clips" | "schedule" | "trends" | "settings";
+
+export type ScheduleStatus = "scheduled" | "publishing" | "published" | "failed";
+
+export type TikTokPostMode = "inbox_draft" | "direct_post";
 
 export interface ClipGenerationConfig {
   youtubeUrl: string;
@@ -127,11 +131,49 @@ export interface ViralSuggestion {
   suggestedHooks: string[];
 }
 
+export interface ScheduledPost {
+  id: string;
+  clipId: string;
+  clipTitle: string;
+  clipThumbnail: string;
+  clipVideoUrl: string;
+  captionText: string;
+  hashtags: string[];
+  scheduledAt: string;
+  peakLabel: string;
+  peakScore: number;
+  status: ScheduleStatus;
+  publishedAt?: string | null;
+  deliveryLog?: string | null;
+  lastError?: string | null;
+}
+
+export interface PeakSlot {
+  date: string;
+  scheduledAt: string;
+  timeLabel: string;
+  peakLabel: string;
+  peakScore: number;
+  occupied: boolean;
+}
+
+export interface PublishConfig {
+  timezone: string;
+  postsPerDay: number;
+  publicBaseUrl: string;
+  ntfyTopic: string;
+  webhookUrl: string;
+  tiktokEnabled: boolean;
+  tiktokPostMode: TikTokPostMode;
+  tiktokAccessTokenSet: boolean;
+}
+
 export interface BackendHealth {
   status: "ok" | "offline";
   ffmpeg: boolean;
   ytDlp: boolean;
   aiProvider: string;
   musicEngine?: boolean;
+  schedulerActive?: boolean;
   version?: string;
 }

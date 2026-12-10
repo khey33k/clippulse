@@ -15,6 +15,8 @@ MusicPreset = Literal[
     "lofi_podcast",
     "none",
 ]
+ScheduleStatus = Literal["scheduled", "publishing", "published", "failed"]
+TikTokPostMode = Literal["inbox_draft", "direct_post"]
 
 
 class CreateJobRequest(BaseModel):
@@ -126,3 +128,55 @@ class ViralSuggestionModel(BaseModel):
     recommended_duration: str
     why_it_works: str
     suggested_hooks: List[str]
+
+
+class ScheduledPostModel(BaseModel):
+    id: str
+    clip_id: str
+    clip_title: str
+    clip_thumbnail: str
+    clip_video_url: str
+    caption_text: str
+    hashtags: List[str]
+    scheduled_at: str  # ISO 8601 in Europe/Paris timezone
+    peak_label: str
+    peak_score: int
+    status: ScheduleStatus = "scheduled"
+    published_at: Optional[str] = None
+    delivery_log: Optional[str] = None
+    last_error: Optional[str] = None
+
+
+class ScheduleClipRequest(BaseModel):
+    clip_id: str
+    scheduled_at: Optional[str] = None  # If omitted, auto-assigns next free peak day
+
+
+class AutoQueueRequest(BaseModel):
+    clip_ids: List[str] = []
+
+
+class UpdateScheduleRequest(BaseModel):
+    scheduled_at: Optional[str] = None
+    caption_text: Optional[str] = None
+    hashtags: Optional[List[str]] = None
+
+
+class PublishConfigModel(BaseModel):
+    timezone: str = "Europe/Paris"
+    posts_per_day: int = 1
+    public_base_url: str = ""
+    ntfy_topic: str = ""
+    webhook_url: str = ""
+    tiktok_enabled: bool = False
+    tiktok_post_mode: TikTokPostMode = "inbox_draft"
+    tiktok_access_token_set: bool = False
+
+
+class UpdatePublishConfigRequest(BaseModel):
+    public_base_url: Optional[str] = None
+    ntfy_topic: Optional[str] = None
+    webhook_url: Optional[str] = None
+    tiktok_enabled: Optional[bool] = None
+    tiktok_post_mode: Optional[TikTokPostMode] = None
+    tiktok_access_token: Optional[str] = None

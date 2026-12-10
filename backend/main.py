@@ -15,15 +15,20 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from models import (
+    AutoQueueRequest,
     ClipModel,
     CreateJobRequest,
     EditClipRequest,
     JobResponse,
+    ScheduleClipRequest,
     ScoreBreakdown,
     TranscriptSegment,
+    UpdatePublishConfigRequest,
+    UpdateScheduleRequest,
 )
 from services.analyzer import detect_viral_scenes, get_active_ai_provider
 from services.editor import render_tiktok_clip
+from services.scheduler import AutoPublishScheduler
 from services.trends import discover_viral_videos
 from services.youtube import (
     download_video,
@@ -45,7 +50,7 @@ CLIPS_INDEX = STORAGE_DIR / "clips_index.json"
 for d in (STORAGE_DIR, CLIPS_DIR, THUMBS_DIR, WORK_DIR, CACHE_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="ClipPulse Video Engine API", version="1.2.0")
+app = FastAPI(title="ClipPulse Video Engine API", version="1.3.0")
 
 allowed_origins = os.getenv("CORS_ORIGINS", "*").split(",")
 app.add_middleware(
@@ -91,11 +96,34 @@ def _update_job(job_id: str, **kwargs) -> None:
     JOBS[job_id] = updated
 
 
-def _ensure_cached_source(youtube_url: str, fallback_work_dir: Path) -> Tuple[Path, List[TranscriptSegment], Dict]:
-    """
-    Caches downloaded source video + normalized transcript per YouTube ID so
-    editing & re-rendering clips takes only a few seconds!
-    """
+def _write_env_key(env_name: str, value: str) -> None:
+    env_path = BASE_DIR / ".env"
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    updated = False
+    new_lines: List[str] = []
+    for line in lines:
+        if line.strip().startswith(f"{env_name}="):
+            new_lines.append(f"{env_name}={value}")
+            updated = True
+        else:
+            new_lines.append(line)
+    if not updated:
+        new_lines.append(f"{env_name}={value}")
+    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+
+SCHEDULER = AutoPublishScheduler(
+    storage_dir=STORAGE_DIR,
+    clips_dir=CLIPS_DIR,
+    get_clips_fn=_load_saved_clips,
+    write_env_fn=_write_env_key,
+)
+SCHEDULER.start_background_loop()
+
+
+def _ensure_cached_source(
+    youtube_url: str, fallback_work_dir: Path
+) -> Tuple[Path, List[TranscriptSegment], Dict]:
     vid = extract_video_id(youtube_url)
     vcache = CACHE_DIR / vid
     vcache.mkdir(parents=True, exist_ok=True)
@@ -109,8 +137,14 @@ def _ensure_cached_source(youtube_url: str, fallback_work_dir: Path) -> Tuple[Pa
         meta = fetch_video_metadata(youtube_url)
         meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
-    cached_videos = sorted(vcache.glob(f"{vid}.*"), key=lambda p: p.stat().st_size, reverse=True)
-    cached_videos = [p for p in cached_videos if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")]
+    cached_videos = sorted(
+        vcache.glob(f"{vid}.*"), key=lambda p: p.stat().st_size, reverse=True
+    )
+    cached_videos = [
+        p
+        for p in cached_videos
+        if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")
+    ]
     if cached_videos:
         source_video = cached_videos[0]
     else:
@@ -120,13 +154,14 @@ def _ensure_cached_source(youtube_url: str, fallback_work_dir: Path) -> Tuple[Pa
         raw_segs = json.loads(transcript_file.read_text(encoding="utf-8"))
         segments = [TranscriptSegment(**s) for s in raw_segs]
     else:
-        segments, _ = fetch_transcript(youtube_url, fallback_work_dir, meta.get("duration", 0))
+        segments, _ = fetch_transcript(
+            youtube_url, fallback_work_dir, meta.get("duration", 0)
+        )
         transcript_file.write_text(
             json.dumps([s.model_dump() for s in segments], ensure_ascii=False),
             encoding="utf-8",
         )
 
-    # Prune old cached videos if more than 4 exist to keep disk clean
     all_caches = sorted(
         [p for p in CACHE_DIR.iterdir() if p.is_dir()],
         key=lambda p: p.stat().st_mtime,
@@ -150,7 +185,9 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
             progress=12,
             step_label="Téléchargement & mise en cache YouTube HD...",
         )
-        source_video, segments, meta = _ensure_cached_source(req.youtube_url, job_work_dir)
+        source_video, segments, meta = _ensure_cached_source(
+            req.youtube_url, job_work_dir
+        )
         _update_job(
             job_id,
             source_title=meta["title"],
@@ -173,11 +210,7 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
 
         rendered_clips: List[ClipModel] = []
         total_scenes = max(1, len(scenes))
-        effective_title_mode = (
-            req.title_overlay_mode
-            if req.add_hook_banner
-            else "none"
-        )
+        effective_title_mode = req.title_overlay_mode if req.add_hook_banner else "none"
 
         for idx, scene in enumerate(scenes):
             pct = 60 + ((idx) / total_scenes) * 36
@@ -276,22 +309,6 @@ class AiKeyRequest(BaseModel):
     api_key: str = ""
 
 
-def _write_env_key(env_name: str, value: str) -> None:
-    env_path = BASE_DIR / ".env"
-    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
-    updated = False
-    new_lines: List[str] = []
-    for line in lines:
-        if line.strip().startswith(f"{env_name}="):
-            new_lines.append(f"{env_name}={value}")
-            updated = True
-        else:
-            new_lines.append(line)
-    if not updated:
-        new_lines.append(f"{env_name}={value}")
-    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-
-
 @app.get("/api/health")
 def health():
     return {
@@ -302,7 +319,8 @@ def health():
         "has_gemini_key": bool(os.getenv("GEMINI_API_KEY")),
         "has_openai_key": bool(os.getenv("OPENAI_API_KEY")),
         "music_engine": True,
-        "version": "1.2.0",
+        "scheduler_active": True,
+        "version": "1.3.0",
     }
 
 
@@ -311,7 +329,9 @@ def save_ai_key(payload: AiKeyRequest):
     provider = payload.provider.strip().lower()
     key = payload.api_key.strip()
     if provider not in ("gemini", "openai"):
-        raise HTTPException(status_code=400, detail="Provider invalide (gemini ou openai).")
+        raise HTTPException(
+            status_code=400, detail="Provider invalide (gemini ou openai)."
+        )
 
     env_name = "GEMINI_API_KEY" if provider == "gemini" else "OPENAI_API_KEY"
     if key:
@@ -368,7 +388,10 @@ def edit_clip(clip_id: str, req: EditClipRequest):
     new_start = req.start_time if req.start_time is not None else clip.start_time
     new_end = req.end_time if req.end_time is not None else clip.end_time
     if new_end <= new_start + 3:
-        raise HTTPException(status_code=400, detail="La fin du clip doit être au moins 3s après le début.")
+        raise HTTPException(
+            status_code=400,
+            detail="La fin du clip doit être au moins 3s après le début.",
+        )
 
     new_duration = clip.duration
     video_url = clip.video_url
@@ -378,7 +401,9 @@ def edit_clip(clip_id: str, req: EditClipRequest):
         edit_work_dir = WORK_DIR / f"edit-{uuid.uuid4().hex[:8]}"
         edit_work_dir.mkdir(parents=True, exist_ok=True)
         try:
-            source_video, segments, _meta = _ensure_cached_source(clip.source_url, edit_work_dir)
+            source_video, segments, _meta = _ensure_cached_source(
+                clip.source_url, edit_work_dir
+            )
             out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
             out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
             _, _, new_duration = render_tiktok_clip(
@@ -411,7 +436,9 @@ def edit_clip(clip_id: str, req: EditClipRequest):
             if out_thumb.exists():
                 thumb_url = f"/media/thumbs/{clip_id}.jpg?v={bust}"
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Erreur lors du re-montage : {exc}")
+            raise HTTPException(
+                status_code=500, detail=f"Erreur lors du re-montage : {exc}"
+            )
         finally:
             shutil.rmtree(edit_work_dir, ignore_errors=True)
 
@@ -447,6 +474,91 @@ def delete_clip(clip_id: str):
         if p.exists():
             p.unlink(missing_ok=True)
     return {"deleted": clip_id}
+
+
+# --- Auto-Publish Scheduler Endpoints (1 clip/day at TikTok FR Peak Times) ---
+
+
+@app.get("/api/schedule")
+def get_schedule():
+    return {
+        "items": [i.model_dump() for i in SCHEDULER.load_schedule()],
+        "upcoming_peaks": SCHEDULER.get_upcoming_peak_slots(7),
+        "config": SCHEDULER.load_config().model_dump(),
+    }
+
+
+@app.post("/api/schedule")
+def schedule_clip(req: ScheduleClipRequest):
+    clips = _load_saved_clips()
+    clip = next((c for c in clips if c.id == req.clip_id), None)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+    post = SCHEDULER.schedule_clip(clip, scheduled_at=req.scheduled_at)
+    return {"item": post.model_dump()}
+
+
+@app.post("/api/schedule/auto-queue")
+def auto_queue_schedule(req: AutoQueueRequest):
+    created = SCHEDULER.auto_queue_clips(req.clip_ids)
+    return {
+        "created": [c.model_dump() for c in created],
+        "items": [i.model_dump() for i in SCHEDULER.load_schedule()],
+    }
+
+
+@app.patch("/api/schedule/{item_id}")
+def update_scheduled_post(item_id: str, req: UpdateScheduleRequest):
+    items = SCHEDULER.load_schedule()
+    idx = next((i for i, p in enumerate(items) if p.id == item_id), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Créneau introuvable")
+    cur = items[idx]
+    patch: Dict = {}
+    if req.scheduled_at:
+        patch["scheduled_at"] = req.scheduled_at
+        patch["status"] = "scheduled"
+        patch["last_error"] = None
+    if req.caption_text is not None:
+        patch["caption_text"] = req.caption_text
+    if req.hashtags is not None:
+        patch["hashtags"] = req.hashtags
+    updated = cur.model_copy(update=patch)
+    items[idx] = updated
+    SCHEDULER.save_schedule(items)
+    return {"item": updated.model_dump()}
+
+
+@app.post("/api/schedule/{item_id}/publish-now")
+def publish_scheduled_now(item_id: str):
+    try:
+        updated = SCHEDULER.publish_post_now(item_id)
+        return {"item": updated.model_dump()}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/schedule/{item_id}")
+def delete_scheduled_post(item_id: str):
+    items = SCHEDULER.load_schedule()
+    remaining = [i for i in items if i.id != item_id]
+    SCHEDULER.save_schedule(remaining)
+    return {"deleted": item_id}
+
+
+@app.get("/api/publish/config")
+def get_publish_config():
+    return SCHEDULER.load_config().model_dump()
+
+
+@app.post("/api/publish/config")
+def update_publish_config(req: UpdatePublishConfigRequest):
+    return SCHEDULER.update_config(req).model_dump()
+
+
+@app.post("/api/publish/test")
+def test_publish_channels():
+    return SCHEDULER.send_test_ping()
 
 
 @app.get("/api/trends")
