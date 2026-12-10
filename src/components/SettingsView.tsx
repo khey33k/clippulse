@@ -2,14 +2,24 @@ import { useState } from "react";
 import {
   CheckCircle2,
   Cpu,
+  ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
+  KeyRound,
   Music2,
   RefreshCw,
   Server,
   Smartphone,
+  Sparkles,
   WifiOff,
 } from "lucide-react";
-import { checkBackendHealth, getApiBaseUrl, setApiBaseUrl } from "@/lib/api";
+import {
+  checkBackendHealth,
+  getApiBaseUrl,
+  saveAiApiKey,
+  setApiBaseUrl,
+} from "@/lib/api";
 import { BackendHealth } from "@/types/clip";
 
 interface SettingsViewProps {
@@ -21,6 +31,14 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
   const [urlInput, setUrlInput] = useState(getApiBaseUrl());
   const [testing, setTesting] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  const [aiProviderChoice, setAiProviderChoice] = useState<"gemini" | "openai">(
+    "gemini"
+  );
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [showKey, setShowKey] = useState(false);
+  const [savingKey, setSavingKey] = useState(false);
+  const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
 
   const handleSaveAndTest = async () => {
     setTesting(true);
@@ -38,17 +56,150 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
     );
   };
 
+  const handleSaveApiKey = async () => {
+    setSavingKey(true);
+    setKeyStatusMsg(null);
+    try {
+      const updatedHealth = await saveAiApiKey(aiProviderChoice, apiKeyInput);
+      onHealthUpdated(updatedHealth);
+      setApiKeyInput("");
+      setKeyStatusMsg(
+        apiKeyInput.trim()
+          ? `Clé enregistrée ! Moteur IA actif : ${updatedHealth.aiProvider}`
+          : "Clé effacée : retour sur le détecteur local gratuit."
+      );
+    } catch (err) {
+      setKeyStatusMsg(
+        err instanceof Error
+          ? err.message
+          : "Erreur : vérifie que le serveur backend est bien en ligne."
+      );
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div>
         <h2 className="text-xl font-black tracking-tight text-white lg:text-2xl">
-          Moteur Vidéo &amp; Déploiement
+          Moteur Vidéo &amp; Clé IA
         </h2>
         <p className="text-xs text-zinc-400 lg:text-sm">
-          Connecte ton serveur FFmpeg (Railway / Render / Mac) et installe
-          ClipPulse sur ton iPhone 18 Pro.
+          Colle ta clé API gratuite Gemini ici en 1 clic, sans toucher au code.
         </p>
       </div>
+
+      {/* NEW: Direct API Key Configuration Card */}
+      <section className="studio-card rounded-3xl border-pulse-cyan/25 bg-gradient-to-br from-pulse-cyan/[0.08] via-[#11111B] to-pulse-violet/[0.08] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-pulse-cyan/15 text-pulse-cyan ring-1 ring-pulse-cyan/30">
+              <KeyRound className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                Clé API IA (détection des meilleures scènes)
+              </h3>
+              <p className="text-xs text-zinc-400">
+                Actuellement actif :{" "}
+                <span className="font-bold text-pulse-cyan">
+                  {health.aiProvider}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <a
+            href="https://aistudio.google.com/apikey"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-full border border-pulse-cyan/35 bg-pulse-cyan/10 px-3 py-1.5 text-[11px] font-bold text-pulse-cyan transition hover:bg-pulse-cyan/20"
+          >
+            Obtenir une clé Gemini gratuite
+            <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
+          {/* Provider Switcher */}
+          <div className="flex rounded-2xl border border-white/10 bg-black/45 p-1 md:col-span-4">
+            <button
+              type="button"
+              onClick={() => setAiProviderChoice("gemini")}
+              className={`flex-1 rounded-xl py-2 text-xs font-bold transition ${
+                aiProviderChoice === "gemini"
+                  ? "bg-pulse-cyan text-black shadow"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              Gemini (Gratuit)
+            </button>
+            <button
+              type="button"
+              onClick={() => setAiProviderChoice("openai")}
+              className={`flex-1 rounded-xl py-2 text-xs font-bold transition ${
+                aiProviderChoice === "openai"
+                  ? "bg-white text-black shadow"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              OpenAI
+            </button>
+          </div>
+
+          {/* Masked API Key Input */}
+          <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-black/50 px-3 md:col-span-5 focus-within:border-pulse-cyan">
+            <input
+              type={showKey ? "text" : "password"}
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+              placeholder={
+                aiProviderChoice === "gemini"
+                  ? "Colle ta clé AIzaSy..."
+                  : "Colle ta clé sk-..."
+              }
+              className="w-full bg-transparent py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              aria-label="Afficher ou masquer la clé"
+              onClick={() => setShowKey((s) => !s)}
+              className="text-zinc-400 hover:text-white"
+            >
+              {showKey ? (
+                <EyeOff className="h-4 w-4" />
+              ) : (
+                <Eye className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+
+          {/* Save Button */}
+          <button
+            type="button"
+            disabled={savingKey || health.status !== "ok"}
+            onClick={handleSaveApiKey}
+            className="btn-tiktok flex items-center justify-center gap-1.5 rounded-2xl px-4 py-2.5 text-xs font-extrabold text-white shadow-neonPink disabled:cursor-not-allowed disabled:opacity-40 md:col-span-3"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {savingKey ? "Activation..." : "Activer la clé"}
+          </button>
+        </div>
+
+        {keyStatusMsg && (
+          <p className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            {keyStatusMsg}
+          </p>
+        )}
+
+        <p className="mt-3 text-[11px] text-zinc-400">
+          Sauvegardée uniquement en local dans{" "}
+          <code className="text-zinc-200">backend/.env</code> (ignorée par Git).
+          Activation immédiate sans redémarrer.
+        </p>
+      </section>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Backend Connection Card */}
@@ -90,7 +241,6 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
             </span>
           </div>
 
-          {/* Capabilities Grid */}
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-2xl border border-white/[0.08] bg-black/40 p-2.5 text-center">
               <p className="text-[10px] text-zinc-500">FFmpeg 9:16</p>
@@ -132,13 +282,13 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
 
           <div className="mt-5 space-y-3">
             <label className="block text-xs font-semibold text-zinc-300">
-              URL du serveur backend (Railway, Render ou local)
+              URL du serveur distant (laisser vide en local sur ton Mac)
             </label>
             <input
               type="url"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="https://clippulse-api.up.railway.app"
+              placeholder="Automatique en local (ou https://ton-api.up.railway.app)"
               className="w-full rounded-2xl border border-white/10 bg-black/50 px-4 py-3 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
             />
             <button
@@ -184,15 +334,15 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
               </span>{" "}
               Déploie le dossier <code className="text-white">/backend</code>{" "}
               (Dockerfile prêt) et ajoute ta clé{" "}
-              <code className="text-white">GEMINI_API_KEY</code>.
+              <code className="text-white">GEMINI_API_KEY</code> dans les
+              variables d&apos;environnement.
             </li>
             <li className="rounded-2xl border border-white/[0.06] bg-black/35 p-3">
               <span className="font-bold text-emerald-400">
                 3. Installation iPhone 18 Pro :
               </span>{" "}
               Ouvre l&apos;URL dans Safari → <strong>Partager</strong> →{" "}
-              <strong>Sur l&apos;écran d&apos;accueil</strong> (plein écran
-              Dynamic Island + dock flottant Liquid Glass).
+              <strong>Sur l&apos;écran d&apos;accueil</strong>.
             </li>
           </ol>
 
@@ -200,11 +350,10 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
             <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3 text-[11px] text-zinc-400">
               <Music2 className="h-4 w-4 shrink-0 text-pulse-cyan" />
               <span>
-                Tu peux aussi déposer tes propres MP3 dans{" "}
+                Dépose tes propres MP3 dans{" "}
                 <code className="text-zinc-200">backend/assets/music/</code>{" "}
-                (ex: <code className="text-zinc-200">phonk_drive.mp3</code>).
-                Sinon le synthétiseur intégré génère automatiquement une piste
-                libre de droits mixée avec Auto-Ducking.
+                (ex: <code className="text-zinc-200">phonk_drive.mp3</code>) ou
+                profite des pistes intégrées avec Auto-Ducking.
               </span>
             </div>
 
@@ -212,15 +361,14 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
               <Cpu className="h-4 w-4 shrink-0 text-pulse-violet" />
               <span>
                 Export MP4 H.264 1080×1920 30fps, audio AAC 160kbps normalisé
-                (-14 LUFS) prêt pour Pellicule iOS, TikTok &amp; Reels.
+                (-14 LUFS) prêt pour TikTok, Reels &amp; Shorts.
               </span>
             </div>
 
             <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.07] bg-white/[0.03] p-3 text-[11px] text-zinc-400">
               <Smartphone className="h-4 w-4 shrink-0 text-pulse-pink" />
               <span>
-                Interface testée pour les grands écrans Desktop (2–3 colonnes +
-                aperçu 9:16 en direct) et le format portrait iPhone 18 Pro.
+                Connecté automatiquement sur Mac et iPhone sur le même Wi-Fi.
               </span>
             </div>
           </div>

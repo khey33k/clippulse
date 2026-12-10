@@ -100,6 +100,30 @@ function mapClipFromApi(raw: Record<string, any>): ClipItem {
   };
 }
 
+export async function saveAiApiKey(
+  provider: "gemini" | "openai",
+  apiKey: string
+): Promise<BackendHealth> {
+  const res = await fetch(buildApiUrl("/api/config/ai-key"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider, api_key: apiKey.trim() }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Impossible d'enregistrer la clé API");
+  }
+  const data = await res.json();
+  return {
+    status: "ok",
+    ffmpeg: Boolean(data.ffmpeg),
+    ytDlp: Boolean(data.yt_dlp),
+    aiProvider: data.ai_provider || "heuristic",
+    musicEngine: Boolean(data.music_engine ?? true),
+    version: data.version,
+  };
+}
+
 export async function startClipJob(
   config: ClipGenerationConfig
 ): Promise<{ jobId: string }> {

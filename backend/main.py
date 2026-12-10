@@ -12,6 +12,8 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from pydantic import BaseModel
+
 from models import ClipModel, CreateJobRequest, JobResponse, ScoreBreakdown
 from services.analyzer import detect_viral_scenes, get_active_ai_provider
 from services.editor import render_tiktok_clip
@@ -216,6 +218,27 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
         shutil.rmtree(job_work_dir, ignore_errors=True)
 
 
+class AiKeyRequest(BaseModel):
+    provider: str = "gemini"
+    api_key: str = ""
+
+
+def _write_env_key(env_name: str, value: str) -> None:
+    env_path = BASE_DIR / ".env"
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
+    updated = False
+    new_lines: List[str] = []
+    for line in lines:
+        if line.strip().startswith(f"{env_name}="):
+            new_lines.append(f"{env_name}={value}")
+            updated = True
+        else:
+            new_lines.append(line)
+    if not updated:
+        new_lines.append(f"{env_name}={value}")
+    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+
 @app.get("/api/health")
 def health():
     return {
@@ -223,9 +246,28 @@ def health():
         "ffmpeg": shutil.which("ffmpeg") is not None,
         "yt_dlp": shutil.which("yt-dlp") is not None,
         "ai_provider": get_active_ai_provider(),
+        "has_gemini_key": bool(os.getenv("GEMINI_API_KEY")),
+        "has_openai_key": bool(os.getenv("OPENAI_API_KEY")),
         "music_engine": True,
         "version": "1.1.0",
     }
+
+
+@app.post("/api/config/ai-key")
+def save_ai_key(payload: AiKeyRequest):
+    provider = payload.provider.strip().lower()
+    key = payload.api_key.strip()
+    if provider not in ("gemini", "openai"):
+        raise HTTPException(status_code=400, detail="Provider invalide (gemini ou openai).")
+
+    env_name = "GEMINI_API_KEY" if provider == "gemini" else "OPENAI_API_KEY"
+    if key:
+        os.environ[env_name] = key
+    else:
+        os.environ.pop(env_name, None)
+
+    _write_env_key(env_name, key)
+    return health()
 
 
 @app.post("/api/jobs")
