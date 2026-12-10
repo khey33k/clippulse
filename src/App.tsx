@@ -4,6 +4,7 @@ import { BottomNav } from "@/components/BottomNav";
 import { ClipsView } from "@/components/ClipsView";
 import { CreateView } from "@/components/CreateView";
 import { IphoneInstallBanner } from "@/components/IphoneInstallBanner";
+import { LegalPage } from "@/components/LegalPage";
 import { ScheduleView } from "@/components/ScheduleView";
 import { SettingsView } from "@/components/SettingsView";
 import { SidebarNav } from "@/components/SidebarNav";
@@ -53,6 +54,9 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
 };
 
 export default function App() {
+  const [routePath, setRoutePath] = useState<string>(() =>
+    window.location.pathname.replace(/\/+$/, "") || "/"
+  );
   const [activeTab, setActiveTab] = useState<AppTab>("create");
   const [config, setConfig] = useState<ClipGenerationConfig>(DEFAULT_CONFIG);
   const [clips, setClips] = useState<ClipItem[]>(() => {
@@ -274,6 +278,35 @@ export default function App() {
     setActiveTab("create");
     showToast("Vidéo et durée idéale pré-remplies !");
   };
+
+  const handleBackHome = () => {
+    window.history.pushState({}, "", "/");
+    setRoutePath("/");
+  };
+
+  if (routePath === "/terms") {
+    return (
+      <div className="min-h-screen bg-[#07070B]">
+        <LegalPage mode="terms" onBackHome={handleBackHome} />
+      </div>
+    );
+  }
+
+  if (routePath === "/privacy") {
+    return (
+      <div className="min-h-screen bg-[#07070B]">
+        <LegalPage mode="privacy" onBackHome={handleBackHome} />
+      </div>
+    );
+  }
+
+  if (routePath === "/auth/tiktok/callback") {
+    return (
+      <div className="min-h-screen bg-[#07070B]">
+        <LegalPage mode="tiktok_callback" onBackHome={handleBackHome} />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#07070B] text-white">

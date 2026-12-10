@@ -555,6 +555,35 @@ export function ScheduleView({
                 Créer ton app gratuite sur TikTok Developers
                 <ExternalLink className="h-3 w-3" />
               </a>
+
+              {/* Ready-to-copy URLs for TikTok Developers form */}
+              <div className="mt-2 space-y-1.5 rounded-xl border border-white/10 bg-black/45 p-2.5 text-[10px] text-zinc-300">
+                <p className="font-bold text-white">
+                  URLs légales déjà intégrées dans ClipPulse :
+                </p>
+                <p className="truncate">
+                  <span className="text-zinc-500">Web URL :</span>{" "}
+                  <code className="text-pulse-cyan">{window.location.origin}</code>
+                </p>
+                <p className="truncate">
+                  <span className="text-zinc-500">Terms :</span>{" "}
+                  <code className="text-pulse-cyan">
+                    {window.location.origin}/terms
+                  </code>
+                </p>
+                <p className="truncate">
+                  <span className="text-zinc-500">Privacy :</span>{" "}
+                  <code className="text-pulse-cyan">
+                    {window.location.origin}/privacy
+                  </code>
+                </p>
+                <p className="truncate">
+                  <span className="text-zinc-500">Callback OAuth :</span>{" "}
+                  <code className="text-pulse-cyan">
+                    {window.location.origin}/auth/tiktok/callback
+                  </code>
+                </p>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-1">
