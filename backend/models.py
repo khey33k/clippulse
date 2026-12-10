@@ -1,0 +1,105 @@
+from typing import List, Literal, Optional
+from pydantic import BaseModel, Field
+
+
+CaptionStyle = Literal["hormozi", "mrbeast", "neon", "minimal", "none"]
+FramingMode = Literal["auto_9_16", "blur_cinema", "split_screen"]
+TargetPlatform = Literal["tiktok", "reels", "shorts"]
+MusicPreset = Literal[
+    "auto_ai",
+    "phonk_drive",
+    "suspense_story",
+    "luxury_trap",
+    "hype_electro",
+    "lofi_podcast",
+    "none",
+]
+
+
+class CreateJobRequest(BaseModel):
+    youtube_url: str
+    min_duration: int = Field(default=25, ge=8, le=180)
+    max_duration: int = Field(default=45, ge=10, le=240)
+    clip_count: int = Field(default=3, ge=1, le=8)
+    caption_style: CaptionStyle = "hormozi"
+    framing_mode: FramingMode = "auto_9_16"
+    pacing_speed: float = Field(default=1.05, ge=1.0, le=1.25)
+    add_hook_banner: bool = True
+    auto_zoom: bool = True
+    enhance_audio: bool = True
+    target_platform: TargetPlatform = "tiktok"
+    music_preset: MusicPreset = "auto_ai"
+    music_volume: float = Field(default=0.22, ge=0.05, le=0.6)
+    music_auto_duck: bool = True
+    add_sfx_hook: bool = True
+
+
+class ScoreBreakdown(BaseModel):
+    hook: int
+    retention: int
+    emotion: int
+    pacing: int
+
+
+class ClipModel(BaseModel):
+    id: str
+    title: str
+    hook_text: str
+    viral_score: int
+    score_breakdown: ScoreBreakdown
+    start_time: float
+    end_time: float
+    duration: float
+    video_url: str
+    thumbnail_url: str
+    source_title: str
+    source_url: str
+    caption_text: str
+    hashtags: List[str]
+    reason: str
+    transcript_excerpt: str
+    caption_style: CaptionStyle
+    framing_mode: FramingMode
+    music_preset: MusicPreset = "auto_ai"
+    created_at: str
+
+
+class JobResponse(BaseModel):
+    job_id: str
+    status: Literal[
+        "queued",
+        "downloading",
+        "transcribing",
+        "analyzing",
+        "rendering",
+        "completed",
+        "failed",
+    ]
+    progress: float
+    step_label: str
+    source_title: Optional[str] = None
+    source_thumbnail: Optional[str] = None
+    source_channel: Optional[str] = None
+    clips: List[ClipModel] = []
+    error: Optional[str] = None
+
+
+class TranscriptSegment(BaseModel):
+    start: float
+    end: float
+    text: str
+
+
+class ViralSuggestionModel(BaseModel):
+    id: str
+    title: str
+    channel: str
+    youtube_url: str
+    thumbnail: str
+    duration_label: str
+    views_label: str
+    niche: str
+    viral_potential: int
+    recommended_duration: str
+    why_it_works: str
+    suggested_hooks: List[str]

@@ -1,0 +1,309 @@
+import { useEffect, useState } from "react";
+import { Sparkles, Wifi, WifiOff } from "lucide-react";
+import { BottomNav } from "@/components/BottomNav";
+import { ClipsView } from "@/components/ClipsView";
+import { CreateView } from "@/components/CreateView";
+import { IphoneInstallBanner } from "@/components/IphoneInstallBanner";
+import { SettingsView } from "@/components/SettingsView";
+import { SidebarNav } from "@/components/SidebarNav";
+import { TrendsView } from "@/components/TrendsView";
+import { buildDemoClips, DURATION_PRESETS } from "@/data/demoData";
+import {
+  checkBackendHealth,
+  deleteServerClip,
+  fetchServerClips,
+  getJobStatus,
+  startClipJob,
+} from "@/lib/api";
+import {
+  AppTab,
+  BackendHealth,
+  ClipGenerationConfig,
+  ClipItem,
+  DurationPreset,
+  JobStatus,
+} from "@/types/clip";
+
+const STORAGE_KEY_CLIPS = "clippulse_saved_clips_v1";
+
+const DEFAULT_CONFIG: ClipGenerationConfig = {
+  youtubeUrl: "",
+  durationPreset: "30",
+  minDuration: 25,
+  maxDuration: 35,
+  clipCount: 3,
+  captionStyle: "hormozi",
+  framingMode: "auto_9_16",
+  pacingSpeed: 1.05,
+  addHookBanner: true,
+  autoZoom: true,
+  enhanceAudio: true,
+  targetPlatform: "tiktok",
+  musicPreset: "auto_ai",
+  musicVolume: 0.22,
+  musicAutoDuck: true,
+  addSfxHook: true,
+};
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>("create");
+  const [config, setConfig] = useState<ClipGenerationConfig>(DEFAULT_CONFIG);
+  const [clips, setClips] = useState<ClipItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_CLIPS);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [health, setHealth] = useState<BackendHealth>({
+    status: "offline",
+    ffmpeg: false,
+    ytDlp: false,
+    aiProvider: "demo",
+  });
+  const [activeJob, setActiveJob] = useState<JobStatus | null>(null);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3200);
+  };
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY_CLIPS, JSON.stringify(clips));
+  }, [clips]);
+
+  useEffect(() => {
+    checkBackendHealth().then(async (h) => {
+      setHealth(h);
+      if (h.status === "ok") {
+        const remoteClips = await fetchServerClips();
+        if (remoteClips.length > 0) {
+          setClips((prev) => {
+            const existingIds = new Set(remoteClips.map((c) => c.id));
+            return [
+              ...remoteClips,
+              ...prev.filter((p) => !existingIds.has(p.id) && p.isDemo),
+            ];
+          });
+        }
+      }
+    });
+  }, []);
+
+  const runDemoGeneration = async () => {
+    setIsGenerating(true);
+    const steps: Array<{ progress: number; label: string }> = [
+      { progress: 18, label: "Analyse de la vidéo YouTube..." },
+      { progress: 42, label: "Extraction de la transcription horodatée..." },
+      { progress: 65, label: "Détection IA des scènes les plus virales..." },
+      {
+        progress: 86,
+        label: "Mixage musique de fond + Auto-Ducking voix...",
+      },
+      { progress: 96, label: "Montage 9:16, hooks & sous-titres TikTok..." },
+    ];
+
+    for (const s of steps) {
+      setActiveJob({
+        jobId: "demo-job",
+        status: "rendering",
+        progress: s.progress,
+        stepLabel: s.label,
+        clips: [],
+      });
+      await new Promise((r) => setTimeout(r, 520));
+    }
+
+    const generated = buildDemoClips(config);
+    setClips((prev) => [...generated, ...prev]);
+    setActiveJob(null);
+    setIsGenerating(false);
+    setActiveTab("clips");
+    showToast(`${generated.length} clips viraux prêts (Mode Démo) !`);
+  };
+
+  const handleGenerate = async () => {
+    if (isGenerating) return;
+
+    if (health.status !== "ok") {
+      await runDemoGeneration();
+      return;
+    }
+
+    setIsGenerating(true);
+    setActiveJob({
+      jobId: "starting",
+      status: "queued",
+      progress: 5,
+      stepLabel: "Lancement du moteur vidéo & audio...",
+      clips: [],
+    });
+
+    try {
+      const { jobId } = await startClipJob(config);
+
+      const poll = async () => {
+        const status = await getJobStatus(jobId);
+        setActiveJob(status);
+
+        if (status.status === "completed") {
+          setClips((prev) => [...status.clips, ...prev]);
+          setIsGenerating(false);
+          setActiveJob(null);
+          setActiveTab("clips");
+          showToast(`${status.clips.length} clips MP4 9:16 générés !`);
+          return;
+        }
+
+        if (status.status === "failed") {
+          setIsGenerating(false);
+          setActiveJob(null);
+          showToast(status.error || "Erreur lors de la génération.");
+          return;
+        }
+
+        setTimeout(poll, 1800);
+      };
+
+      setTimeout(poll, 1000);
+    } catch (err) {
+      setIsGenerating(false);
+      setActiveJob(null);
+      const message = err instanceof Error ? err.message : "Erreur réseau";
+      showToast(message);
+    }
+  };
+
+  const handleDeleteClip = (id: string) => {
+    const target = clips.find((c) => c.id === id);
+    setClips((prev) => prev.filter((c) => c.id !== id));
+    if (target && !target.isDemo) {
+      deleteServerClip(id);
+    }
+  };
+
+  const handlePickTrendVideo = (
+    youtubeUrl: string,
+    recommendedDuration: DurationPreset
+  ) => {
+    const preset = DURATION_PRESETS.find((p) => p.id === recommendedDuration);
+    setConfig((prev) => ({
+      ...prev,
+      youtubeUrl,
+      durationPreset: recommendedDuration,
+      minDuration: preset ? preset.min : prev.minDuration,
+      maxDuration: preset ? preset.max : prev.maxDuration,
+    }));
+    setActiveTab("create");
+    showToast("Vidéo et durée idéale pré-remplies !");
+  };
+
+  return (
+    <div className="min-h-screen bg-[#07070B] text-white">
+      {/* Subtle Ambient Studio Glow */}
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(37,244,238,0.09),transparent_45%),radial-gradient(ellipse_at_top_left,rgba(254,44,85,0.12),transparent_42%)]" />
+
+      {/* Desktop Pro Left Sidebar (>= 1024px) */}
+      <SidebarNav
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        clipCount={clips.length}
+        health={health}
+      />
+
+      {/* iPhone 18 Pro / Mobile Sticky Frosted Header (< 1024px) */}
+      <header className="sticky top-0 z-30 border-b border-white/[0.08] glass-panel pt-safe lg:hidden">
+        <div className="mx-auto flex max-w-2xl items-center justify-between px-4 pb-3 pt-1">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-tr from-pulse-pink via-pulse-violet to-pulse-cyan shadow-neonPink">
+              <Sparkles className="h-4 w-4 text-white" />
+            </div>
+            <div>
+              <h1 className="text-base font-black tracking-tight">
+                Clip<span className="gradient-text">Pulse</span>
+              </h1>
+              <p className="text-[10px] font-medium text-zinc-400">
+                Studio TikTok • Reels • Shorts
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("settings")}
+            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+              health.status === "ok"
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                : "border-white/10 bg-white/[0.05] text-zinc-300"
+            }`}
+          >
+            {health.status === "ok" ? (
+              <>
+                <Wifi className="h-3 w-3" />
+                Moteur Pro
+              </>
+            ) : (
+              <>
+                <WifiOff className="h-3 w-3 text-amber-400" />
+                Mode Démo
+              </>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Adaptive Content Area: Centered mobile on iPhone 18 Pro, Full Pro Studio beside Sidebar on Desktop */}
+      <div className="relative z-10 lg:pl-64">
+        <main className="mx-auto max-w-2xl px-4 pb-28 pt-4 sm:px-6 lg:max-w-7xl lg:px-8 lg:pb-12 lg:pt-8">
+          <IphoneInstallBanner />
+
+          {activeTab === "create" && (
+            <CreateView
+              config={config}
+              onChangeConfig={setConfig}
+              onGenerate={handleGenerate}
+              activeJob={activeJob}
+              isGenerating={isGenerating}
+              isBackendOnline={health.status === "ok"}
+              onOpenTrends={() => setActiveTab("trends")}
+            />
+          )}
+
+          {activeTab === "clips" && (
+            <ClipsView
+              clips={clips}
+              onDeleteClip={handleDeleteClip}
+              onGoCreate={() => setActiveTab("create")}
+            />
+          )}
+
+          {activeTab === "trends" && (
+            <TrendsView onSelectVideo={handlePickTrendVideo} />
+          )}
+
+          {activeTab === "settings" && (
+            <SettingsView health={health} onHealthUpdated={setHealth} />
+          )}
+        </main>
+      </div>
+
+      {/* Floating Toast Notification */}
+      {toast && (
+        <div className="fixed left-1/2 top-20 z-50 w-[90%] max-w-sm -translate-x-1/2 rounded-2xl border border-pulse-cyan/40 bg-[#12121D]/95 px-4 py-3 text-center text-xs font-bold text-white shadow-2xl backdrop-blur-xl lg:left-auto lg:right-6 lg:top-6 lg:translate-x-0">
+          {toast}
+        </div>
+      )}
+
+      {/* iPhone 18 Pro Liquid-Glass Floating Dock (< 1024px) */}
+      <BottomNav
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        clipCount={clips.length}
+        isBackendOnline={health.status === "ok"}
+      />
+    </div>
+  );
+}

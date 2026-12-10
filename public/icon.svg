@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141422"/>
+      <stop offset="100%" stop-color="#09090E"/>
+    </linearGradient>
+    <linearGradient id="neon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#25F4EE"/>
+      <stop offset="50%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#FE2C55"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="url(#neon)" stroke-width="14" opacity="0.85"/>
+  <!-- 9:16 vertical clip frame -->
+  <rect x="160" y="96" width="192" height="320" rx="34" fill="#181828" stroke="url(#neon)" stroke-width="12"/>
+  <!-- Play triangle -->
+  <path d="M232 204 L310 256 L232 308 Z" fill="url(#neon)"/>
+  <!-- Sparkle accent -->
+  <path d="M388 124 L398 152 L426 162 L398 172 L388 200 L378 172 L350 162 L378 152 Z" fill="#25F4EE"/>
+</svg>

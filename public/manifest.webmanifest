@@ -1,0 +1,32 @@
+{
+  "name": "ClipPulse — Studio Clips Viraux",
+  "short_name": "ClipPulse",
+  "description": "Crée automatiquement des clips viraux TikTok, Reels et Shorts depuis YouTube avec montage IA et sous-titres dynamiques.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#09090E",
+  "theme_color": "#09090E",
+  "lang": "fr",
+  "categories": ["video", "social", "productivity"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
