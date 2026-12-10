@@ -50,7 +50,6 @@ export function LivePhonePreview({
 
   return (
     <div className="flex flex-col items-center">
-      {/* Studio Preview Header */}
       <div className="mb-3 flex w-full items-center justify-between">
         <div>
           <p className="text-xs font-bold tracking-tight text-white">
@@ -81,14 +80,11 @@ export function LivePhonePreview({
           compact ? "max-w-[238px]" : "max-w-[292px]"
         } rounded-[2.9rem] border-[4px] border-zinc-700/80 bg-[#050508] p-2 shadow-[0_28px_70px_-18px_rgba(0,0,0,0.9),0_0_0_1px_rgba(255,255,255,0.08)]`}
       >
-        {/* Dynamic Island */}
         <div className="pointer-events-none absolute left-1/2 top-4 z-30 flex h-5 w-20 -translate-x-1/2 items-center justify-end rounded-full bg-black px-2 shadow-inner">
           <span className="h-2 w-2 rounded-full bg-zinc-800 ring-1 ring-zinc-700" />
         </div>
 
-        {/* 9:16 Viewport Screen */}
         <div className="relative aspect-[9/19.5] w-full overflow-hidden rounded-[2.35rem] bg-black">
-          {/* Framing Mode Rendering */}
           {config.framingMode === "blur_cinema" ? (
             <>
               <img
@@ -131,10 +127,8 @@ export function LivePhonePreview({
             />
           )}
 
-          {/* Cinematic Vignette */}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/55 via-transparent to-black/85" />
 
-          {/* Status Bar */}
           <div className="absolute inset-x-5 top-2.5 z-20 flex items-center justify-between text-[9px] font-semibold text-white/90">
             <span>9:41</span>
             <span className="text-[8px] uppercase tracking-wider text-pulse-cyan">
@@ -142,8 +136,7 @@ export function LivePhonePreview({
             </span>
           </div>
 
-          {/* Hook 3s Top Banner */}
-          {config.addHookBanner && (
+          {config.addHookBanner && config.titleOverlayMode !== "none" && (
             <div className="absolute inset-x-4 top-12 z-20 flex justify-center">
               <div className="rounded-xl bg-gradient-to-r from-pulse-pink to-rose-500 px-3 py-1.5 text-center text-[10px] font-black uppercase tracking-wide text-white shadow-neonPink">
                 ATTENDS LA FIN 🔥
@@ -151,7 +144,6 @@ export function LivePhonePreview({
             </div>
           )}
 
-          {/* Animated Karaoke Captions in TikTok Safe Zone */}
           {config.captionStyle !== "none" && (
             <div className="absolute inset-x-4 bottom-24 z-20 flex flex-wrap items-center justify-center gap-1.5 px-2 text-center">
               {visibleTriplet.map((word, idx) => {
@@ -170,7 +162,15 @@ export function LivePhonePreview({
             </div>
           )}
 
-          {/* Optional TikTok UI Safe-Zone Overlay */}
+          {/* Small Bottom-Center Watermark (@clip.rd) */}
+          {config.watermarkText.trim() && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-14 z-20 flex justify-center">
+              <span className="text-[9px] font-bold tracking-wide text-white/80 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                {config.watermarkText}
+              </span>
+            </div>
+          )}
+
           {showSafeZone && (
             <>
               <div className="absolute bottom-20 right-2.5 z-20 flex flex-col items-center gap-3 text-white/90">
@@ -197,9 +197,10 @@ export function LivePhonePreview({
                 )}
               </div>
 
-              {/* Bottom Creator Metadata + Music Ticker */}
-              <div className="absolute bottom-5 left-3 right-12 z-20 space-y-1 text-left">
-                <p className="text-[10px] font-bold text-white">@toncompte.clips</p>
+              <div className="absolute bottom-4 left-3 right-12 z-20 space-y-1 text-left">
+                <p className="text-[10px] font-bold text-white">
+                  {config.watermarkText || "@clip.rd"}
+                </p>
                 <p className="line-clamp-1 text-[9px] text-white/80">
                   Le moment qui change tout 🔥 #pourtoi #fyp
                 </p>
@@ -213,7 +214,6 @@ export function LivePhonePreview({
                       </div>
                       <span className="truncate text-[9px] font-semibold text-pulse-cyan">
                         {musicMeta.name} ({Math.round(config.musicVolume * 100)}%)
-                        {config.musicAutoDuck ? " • Duck IA" : ""}
                       </span>
                     </>
                   ) : (
@@ -226,7 +226,6 @@ export function LivePhonePreview({
             </>
           )}
 
-          {/* Home Indicator */}
           <div className="pointer-events-none absolute bottom-1.5 left-1/2 h-1 w-24 -translate-x-1/2 rounded-full bg-white/55" />
         </div>
       </div>

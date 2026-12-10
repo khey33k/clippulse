@@ -8,6 +8,8 @@ export type PacingSpeed = 1.0 | 1.05 | 1.1;
 
 export type TargetPlatform = "tiktok" | "reels" | "shorts";
 
+export type TitleOverlayMode = "hook_3s" | "full_video" | "none";
+
 export type MusicPreset =
   | "auto_ai"
   | "phonk_drive"
@@ -29,13 +31,33 @@ export interface ClipGenerationConfig {
   framingMode: FramingMode;
   pacingSpeed: PacingSpeed;
   addHookBanner: boolean;
+  titleOverlayMode: TitleOverlayMode;
+  watermarkText: string;
   autoZoom: boolean;
   enhanceAudio: boolean;
   targetPlatform: TargetPlatform;
   musicPreset: MusicPreset;
-  musicVolume: number; // 0.05 to 0.55
+  musicVolume: number;
   musicAutoDuck: boolean;
   addSfxHook: boolean;
+}
+
+export interface EditClipPayload {
+  title: string;
+  hookText: string;
+  titleOverlayMode: TitleOverlayMode;
+  watermarkText: string;
+  captionText: string;
+  hashtags: string[];
+  captionStyle: CaptionStyle;
+  framingMode: FramingMode;
+  musicPreset: MusicPreset;
+  musicVolume: number;
+  musicAutoDuck: boolean;
+  pacingSpeed: PacingSpeed;
+  startTime: number;
+  endTime: number;
+  rerenderVideo: boolean;
 }
 
 export interface ScoreBreakdown {
@@ -65,6 +87,8 @@ export interface ClipItem {
   captionStyle: CaptionStyle;
   framingMode: FramingMode;
   musicPreset?: MusicPreset;
+  watermarkText?: string;
+  titleOverlayMode?: TitleOverlayMode;
   createdAt: string;
   isDemo?: boolean;
 }

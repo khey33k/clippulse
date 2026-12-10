@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 CaptionStyle = Literal["hormozi", "mrbeast", "neon", "minimal", "none"]
 FramingMode = Literal["auto_9_16", "blur_cinema", "split_screen"]
 TargetPlatform = Literal["tiktok", "reels", "shorts"]
+TitleOverlayMode = Literal["hook_3s", "full_video", "none"]
 MusicPreset = Literal[
     "auto_ai",
     "phonk_drive",
@@ -25,6 +26,8 @@ class CreateJobRequest(BaseModel):
     framing_mode: FramingMode = "auto_9_16"
     pacing_speed: float = Field(default=1.05, ge=1.0, le=1.25)
     add_hook_banner: bool = True
+    title_overlay_mode: TitleOverlayMode = "hook_3s"
+    watermark_text: str = "@clip.rd"
     auto_zoom: bool = True
     enhance_audio: bool = True
     target_platform: TargetPlatform = "tiktok"
@@ -32,6 +35,24 @@ class CreateJobRequest(BaseModel):
     music_volume: float = Field(default=0.22, ge=0.05, le=0.6)
     music_auto_duck: bool = True
     add_sfx_hook: bool = True
+
+
+class EditClipRequest(BaseModel):
+    title: str
+    hook_text: str
+    title_overlay_mode: TitleOverlayMode = "full_video"
+    watermark_text: str = "@clip.rd"
+    caption_text: str = ""
+    hashtags: List[str] = []
+    caption_style: CaptionStyle = "hormozi"
+    framing_mode: FramingMode = "auto_9_16"
+    music_preset: MusicPreset = "auto_ai"
+    music_volume: float = Field(default=0.22, ge=0.05, le=0.6)
+    music_auto_duck: bool = True
+    pacing_speed: float = Field(default=1.05, ge=1.0, le=1.25)
+    start_time: Optional[float] = None
+    end_time: Optional[float] = None
+    rerender_video: bool = True
 
 
 class ScoreBreakdown(BaseModel):
@@ -61,6 +82,8 @@ class ClipModel(BaseModel):
     caption_style: CaptionStyle
     framing_mode: FramingMode
     music_preset: MusicPreset = "auto_ai"
+    watermark_text: str = "@clip.rd"
+    title_overlay_mode: TitleOverlayMode = "hook_3s"
     created_at: str
 
 

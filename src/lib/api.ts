@@ -2,6 +2,7 @@ import {
   BackendHealth,
   ClipGenerationConfig,
   ClipItem,
+  EditClipPayload,
   JobStatus,
   ViralSuggestion,
 } from "@/types/clip";
@@ -95,6 +96,8 @@ function mapClipFromApi(raw: Record<string, any>): ClipItem {
     captionStyle: raw.caption_style || raw.captionStyle || "hormozi",
     framingMode: raw.framing_mode || raw.framingMode || "auto_9_16",
     musicPreset: raw.music_preset || raw.musicPreset || "auto_ai",
+    watermarkText: raw.watermark_text ?? raw.watermarkText ?? "@clip.rd",
+    titleOverlayMode: raw.title_overlay_mode || raw.titleOverlayMode || "hook_3s",
     createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
     isDemo: false,
   };
@@ -139,6 +142,8 @@ export async function startClipJob(
       framing_mode: config.framingMode,
       pacing_speed: config.pacingSpeed,
       add_hook_banner: config.addHookBanner,
+      title_overlay_mode: config.addHookBanner ? config.titleOverlayMode : "none",
+      watermark_text: config.watermarkText,
       auto_zoom: config.autoZoom,
       enhance_audio: config.enhanceAudio,
       target_platform: config.targetPlatform,
@@ -156,6 +161,41 @@ export async function startClipJob(
 
   const data = await res.json();
   return { jobId: data.job_id };
+}
+
+export async function editServerClip(
+  clipId: string,
+  payload: EditClipPayload
+): Promise<ClipItem> {
+  const res = await fetch(buildApiUrl(`/api/clips/${clipId}/edit`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: payload.title,
+      hook_text: payload.hookText,
+      title_overlay_mode: payload.titleOverlayMode,
+      watermark_text: payload.watermarkText,
+      caption_text: payload.captionText,
+      hashtags: payload.hashtags,
+      caption_style: payload.captionStyle,
+      framing_mode: payload.framingMode,
+      music_preset: payload.musicPreset,
+      music_volume: payload.musicVolume,
+      music_auto_duck: payload.musicAutoDuck,
+      pacing_speed: payload.pacingSpeed,
+      start_time: payload.startTime,
+      end_time: payload.endTime,
+      rerender_video: payload.rerenderVideo,
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Erreur lors de l'édition (${res.status})`);
+  }
+
+  const data = await res.json();
+  return mapClipFromApi(data.clip);
 }
 
 export async function getJobStatus(jobId: string): Promise<JobStatus> {

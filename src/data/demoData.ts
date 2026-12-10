@@ -495,6 +495,8 @@ export function buildDemoClips(config: ClipGenerationConfig): ClipItem[] {
         captionStyle: config.captionStyle,
         framingMode: config.framingMode,
         musicPreset: config.musicPreset,
+        watermarkText: config.watermarkText,
+        titleOverlayMode: config.addHookBanner ? config.titleOverlayMode : "none",
         createdAt: new Date().toISOString(),
         isDemo: true,
       };

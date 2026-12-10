@@ -2,23 +2,35 @@ import json
 import os
 import shutil
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-
 from pydantic import BaseModel
 
-from models import ClipModel, CreateJobRequest, JobResponse, ScoreBreakdown
+from models import (
+    ClipModel,
+    CreateJobRequest,
+    EditClipRequest,
+    JobResponse,
+    ScoreBreakdown,
+    TranscriptSegment,
+)
 from services.analyzer import detect_viral_scenes, get_active_ai_provider
 from services.editor import render_tiktok_clip
 from services.trends import discover_viral_videos
-from services.youtube import download_video, fetch_transcript, fetch_video_metadata
+from services.youtube import (
+    download_video,
+    extract_video_id,
+    fetch_transcript,
+    fetch_video_metadata,
+)
 
 load_dotenv()
 
@@ -27,12 +39,13 @@ STORAGE_DIR = BASE_DIR / "storage"
 CLIPS_DIR = STORAGE_DIR / "clips"
 THUMBS_DIR = STORAGE_DIR / "thumbs"
 WORK_DIR = STORAGE_DIR / "work"
+CACHE_DIR = STORAGE_DIR / "cache"
 CLIPS_INDEX = STORAGE_DIR / "clips_index.json"
 
-for d in (STORAGE_DIR, CLIPS_DIR, THUMBS_DIR, WORK_DIR):
+for d in (STORAGE_DIR, CLIPS_DIR, THUMBS_DIR, WORK_DIR, CACHE_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="ClipPulse Video Engine API", version="1.1.0")
+app = FastAPI(title="ClipPulse Video Engine API", version="1.2.0")
 
 allowed_origins = os.getenv("CORS_ORIGINS", "*").split(",")
 app.add_middleware(
@@ -78,6 +91,54 @@ def _update_job(job_id: str, **kwargs) -> None:
     JOBS[job_id] = updated
 
 
+def _ensure_cached_source(youtube_url: str, fallback_work_dir: Path) -> Tuple[Path, List[TranscriptSegment], Dict]:
+    """
+    Caches downloaded source video + normalized transcript per YouTube ID so
+    editing & re-rendering clips takes only a few seconds!
+    """
+    vid = extract_video_id(youtube_url)
+    vcache = CACHE_DIR / vid
+    vcache.mkdir(parents=True, exist_ok=True)
+
+    meta_file = vcache / "meta.json"
+    transcript_file = vcache / "transcript.json"
+
+    if meta_file.exists():
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    else:
+        meta = fetch_video_metadata(youtube_url)
+        meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+    cached_videos = sorted(vcache.glob(f"{vid}.*"), key=lambda p: p.stat().st_size, reverse=True)
+    cached_videos = [p for p in cached_videos if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")]
+    if cached_videos:
+        source_video = cached_videos[0]
+    else:
+        source_video = download_video(youtube_url, vcache)
+
+    if transcript_file.exists():
+        raw_segs = json.loads(transcript_file.read_text(encoding="utf-8"))
+        segments = [TranscriptSegment(**s) for s in raw_segs]
+    else:
+        segments, _ = fetch_transcript(youtube_url, fallback_work_dir, meta.get("duration", 0))
+        transcript_file.write_text(
+            json.dumps([s.model_dump() for s in segments], ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    # Prune old cached videos if more than 4 exist to keep disk clean
+    all_caches = sorted(
+        [p for p in CACHE_DIR.iterdir() if p.is_dir()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for stale in all_caches[4:]:
+        if stale.name != vid:
+            shutil.rmtree(stale, ignore_errors=True)
+
+    return source_video, segments, meta
+
+
 def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
     job_work_dir = WORK_DIR / job_id
     job_work_dir.mkdir(parents=True, exist_ok=True)
@@ -86,37 +147,20 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
         _update_job(
             job_id,
             status="downloading",
-            progress=10,
-            step_label="Analyse des métadonnées YouTube...",
+            progress=12,
+            step_label="Téléchargement & mise en cache YouTube HD...",
         )
-        meta = fetch_video_metadata(req.youtube_url)
+        source_video, segments, meta = _ensure_cached_source(req.youtube_url, job_work_dir)
         _update_job(
             job_id,
             source_title=meta["title"],
             source_thumbnail=meta["thumbnail"],
             source_channel=meta["channel"],
-            progress=18,
-            step_label="Téléchargement de la vidéo HD...",
-        )
-
-        source_video = download_video(req.youtube_url, job_work_dir)
-
-        _update_job(
-            job_id,
-            status="transcribing",
-            progress=40,
-            step_label="Extraction des sous-titres & timestamps...",
-        )
-        segments, _transcript_source = fetch_transcript(
-            req.youtube_url, job_work_dir, meta["duration"]
-        )
-
-        _update_job(
-            job_id,
             status="analyzing",
-            progress=58,
+            progress=52,
             step_label=f"Détection IA des {req.clip_count} meilleures scènes virales...",
         )
+
         scenes = detect_viral_scenes(
             segments=segments,
             video_duration=meta["duration"],
@@ -129,14 +173,19 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
 
         rendered_clips: List[ClipModel] = []
         total_scenes = max(1, len(scenes))
+        effective_title_mode = (
+            req.title_overlay_mode
+            if req.add_hook_banner
+            else "none"
+        )
 
         for idx, scene in enumerate(scenes):
-            pct = 62 + ((idx) / total_scenes) * 34
+            pct = 60 + ((idx) / total_scenes) * 36
             _update_job(
                 job_id,
                 status="rendering",
                 progress=round(pct, 1),
-                step_label=f"Montage 9:16 + mixage musique — Clip {idx + 1}/{total_scenes}...",
+                step_label=f"Montage 9:16 + {req.watermark_text} — Clip {idx + 1}/{total_scenes}...",
             )
             clip_id = f"clip-{uuid.uuid4().hex[:10]}"
             out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
@@ -155,6 +204,8 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
                 pacing_speed=req.pacing_speed,
                 hook_text=scene["hook_text"],
                 add_hook_banner=req.add_hook_banner,
+                title_overlay_mode=effective_title_mode,
+                watermark_text=req.watermark_text,
                 auto_zoom=req.auto_zoom,
                 enhance_audio=req.enhance_audio,
                 work_dir=job_work_dir,
@@ -194,6 +245,8 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
                     caption_style=req.caption_style,
                     framing_mode=req.framing_mode,
                     music_preset=req.music_preset,
+                    watermark_text=req.watermark_text,
+                    title_overlay_mode=effective_title_mode,
                     created_at=datetime.now(timezone.utc).isoformat(),
                 )
             )
@@ -249,7 +302,7 @@ def health():
         "has_gemini_key": bool(os.getenv("GEMINI_API_KEY")),
         "has_openai_key": bool(os.getenv("OPENAI_API_KEY")),
         "music_engine": True,
-        "version": "1.1.0",
+        "version": "1.2.0",
     }
 
 
@@ -302,6 +355,87 @@ def get_job(job_id: str):
 @app.get("/api/clips")
 def list_clips():
     return {"clips": [c.model_dump() for c in _load_saved_clips()]}
+
+
+@app.post("/api/clips/{clip_id}/edit")
+def edit_clip(clip_id: str, req: EditClipRequest):
+    clips = _load_saved_clips()
+    idx = next((i for i, c in enumerate(clips) if c.id == clip_id), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+
+    clip = clips[idx]
+    new_start = req.start_time if req.start_time is not None else clip.start_time
+    new_end = req.end_time if req.end_time is not None else clip.end_time
+    if new_end <= new_start + 3:
+        raise HTTPException(status_code=400, detail="La fin du clip doit être au moins 3s après le début.")
+
+    new_duration = clip.duration
+    video_url = clip.video_url
+    thumb_url = clip.thumbnail_url
+
+    if req.rerender_video:
+        edit_work_dir = WORK_DIR / f"edit-{uuid.uuid4().hex[:8]}"
+        edit_work_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            source_video, segments, _meta = _ensure_cached_source(clip.source_url, edit_work_dir)
+            out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+            out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+            _, _, new_duration = render_tiktok_clip(
+                source_video=source_video,
+                segments=segments,
+                start_time=new_start,
+                end_time=new_end,
+                output_mp4=out_mp4,
+                output_thumb=out_thumb,
+                caption_style=req.caption_style,
+                framing_mode=req.framing_mode,
+                pacing_speed=req.pacing_speed,
+                hook_text=req.hook_text,
+                add_hook_banner=req.title_overlay_mode != "none",
+                title_overlay_mode=req.title_overlay_mode,
+                watermark_text=req.watermark_text,
+                auto_zoom=True,
+                enhance_audio=True,
+                work_dir=edit_work_dir,
+                music_preset=req.music_preset,
+                music_volume=req.music_volume,
+                music_auto_duck=req.music_auto_duck,
+                add_sfx_hook=True,
+                clip_title=req.title,
+                emotion_score=clip.score_breakdown.emotion,
+                pacing_score=clip.score_breakdown.pacing,
+            )
+            bust = int(time.time())
+            video_url = f"/media/clips/{clip_id}.mp4?v={bust}"
+            if out_thumb.exists():
+                thumb_url = f"/media/thumbs/{clip_id}.jpg?v={bust}"
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Erreur lors du re-montage : {exc}")
+        finally:
+            shutil.rmtree(edit_work_dir, ignore_errors=True)
+
+    updated = clip.model_copy(
+        update={
+            "title": req.title.strip() or clip.title,
+            "hook_text": req.hook_text.strip(),
+            "title_overlay_mode": req.title_overlay_mode,
+            "watermark_text": req.watermark_text.strip(),
+            "caption_text": req.caption_text,
+            "hashtags": req.hashtags,
+            "caption_style": req.caption_style,
+            "framing_mode": req.framing_mode,
+            "music_preset": req.music_preset,
+            "start_time": round(new_start, 2),
+            "end_time": round(new_end, 2),
+            "duration": new_duration,
+            "video_url": video_url,
+            "thumbnail_url": thumb_url,
+        }
+    )
+    clips[idx] = updated
+    _save_clips_index(clips)
+    return {"clip": updated.model_dump()}
 
 
 @app.delete("/api/clips/{clip_id}")

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AudioLines,
+  AtSign,
   CheckCircle2,
   ClipboardPaste,
   Clock,
@@ -759,6 +760,57 @@ export function CreateView({
                       </button>
                     );
                   })}
+                </div>
+              </div>
+            </div>
+
+            {/* Signature / Watermark (@clip.rd) + Title Overlay Mode */}
+            <div className="mb-4 grid grid-cols-1 gap-3 rounded-2xl border border-white/[0.08] bg-black/35 p-3.5 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-white">
+                  <AtSign className="h-3.5 w-3.5 text-pulse-cyan" />
+                  Watermark en bas au milieu
+                </label>
+                <input
+                  type="text"
+                  value={config.watermarkText}
+                  onChange={(e) =>
+                    onChangeConfig({ ...config, watermarkText: e.target.value })
+                  }
+                  placeholder="@clip.rd"
+                  className="w-full rounded-xl border border-white/10 bg-black/55 px-3 py-2 text-xs font-semibold text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <span className="mb-1.5 block text-xs font-bold text-white">
+                  Affichage du titre en haut
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { id: "hook_3s" as const, label: "Hook 3,5s" },
+                    { id: "full_video" as const, label: "Permanent" },
+                    { id: "none" as const, label: "Aucun" },
+                  ].map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig({
+                          ...config,
+                          titleOverlayMode: m.id,
+                          addHookBanner: m.id !== "none",
+                        })
+                      }
+                      className={`rounded-xl py-2 text-[11px] font-bold transition ${
+                        config.titleOverlayMode === m.id
+                          ? "bg-pulse-pink text-white shadow"
+                          : "bg-white/[0.06] text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>

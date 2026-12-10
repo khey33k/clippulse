@@ -11,6 +11,7 @@ import { buildDemoClips, DURATION_PRESETS } from "@/data/demoData";
 import {
   checkBackendHealth,
   deleteServerClip,
+  editServerClip,
   fetchServerClips,
   getJobStatus,
   startClipJob,
@@ -21,6 +22,7 @@ import {
   ClipGenerationConfig,
   ClipItem,
   DurationPreset,
+  EditClipPayload,
   JobStatus,
 } from "@/types/clip";
 
@@ -36,6 +38,8 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
   framingMode: "auto_9_16",
   pacingSpeed: 1.05,
   addHookBanner: true,
+  titleOverlayMode: "hook_3s",
+  watermarkText: "@clip.rd",
   autoZoom: true,
   enhanceAudio: true,
   targetPlatform: "tiktok",
@@ -185,6 +189,50 @@ export default function App() {
     }
   };
 
+  const handleEditClip = async (id: string, payload: EditClipPayload) => {
+    const target = clips.find((c) => c.id === id);
+    if (!target) return;
+
+    if (target.isDemo || health.status !== "ok") {
+      setClips((prev) =>
+        prev.map((c) =>
+          c.id === id
+            ? {
+                ...c,
+                title: payload.title,
+                hookText: payload.hookText,
+                titleOverlayMode: payload.titleOverlayMode,
+                watermarkText: payload.watermarkText,
+                captionText: payload.captionText,
+                hashtags: payload.hashtags,
+                captionStyle: payload.captionStyle,
+                framingMode: payload.framingMode,
+                musicPreset: payload.musicPreset,
+                startTime: payload.startTime,
+                endTime: payload.endTime,
+                duration: Math.max(
+                  1,
+                  Math.round(
+                    (payload.endTime - payload.startTime) / payload.pacingSpeed
+                  )
+                ),
+              }
+            : c
+        )
+      );
+      showToast("Modifications enregistrées !");
+      return;
+    }
+
+    const updated = await editServerClip(id, payload);
+    setClips((prev) => prev.map((c) => (c.id === id ? updated : c)));
+    showToast(
+      payload.rerenderVideo
+        ? "Vidéo MP4 re-montée avec ton nouveau titre & @clip.rd !"
+        : "Texte & hashtags mis à jour !"
+    );
+  };
+
   const handlePickTrendVideo = (
     youtubeUrl: string,
     recommendedDuration: DurationPreset
@@ -276,6 +324,7 @@ export default function App() {
             <ClipsView
               clips={clips}
               onDeleteClip={handleDeleteClip}
+              onEditClip={handleEditClip}
               onGoCreate={() => setActiveTab("create")}
             />
           )}
