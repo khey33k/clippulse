@@ -1,5 +1,6 @@
 import html
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -49,10 +50,11 @@ def fetch_video_metadata(youtube_url: str) -> Dict:
 def download_video(youtube_url: str, output_dir: Path) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     out_template = str(output_dir / "%(id)s.%(ext)s")
+    max_h = 720 if os.getenv("LOW_MEMORY_MODE") == "1" else 1080
     cmd = [
         "yt-dlp",
         "-f",
-        "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+        f"bestvideo[height<={max_h}][ext=mp4]+bestaudio[ext=m4a]/best[height<={max_h}][ext=mp4]/best",
         "--merge-output-format",
         "mp4",
         "--no-playlist",

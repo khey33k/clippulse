@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 import subprocess
@@ -668,32 +669,36 @@ def render_tiktok_clip(
 
     pts_factor = f"{1.0 / effective_speed:.5f}"
 
+    low_mem = os.getenv("LOW_MEMORY_MODE") == "1"
+    out_w, out_h = (720, 1280) if low_mem else (1080, 1920)
+    half_h = out_h // 2
+
     if framing_mode == "blur_cinema":
         base_filter = (
             "[0:v]split=2[bg][fg];"
-            "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=22:8[bgb];"
-            "[fg]scale=1080:-2:force_original_aspect_ratio=decrease[fgscaled];"
+            f"[bg]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},boxblur=18:6[bgb];"
+            f"[fg]scale={out_w}:-2:force_original_aspect_ratio=decrease[fgscaled];"
             "[bgb][fgscaled]overlay=(W-w)/2:(H-h)/2[vbase]"
         )
     elif framing_mode == "split_screen":
         base_filter = (
             "[0:v]split=2[top][bot];"
-            "[top]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960[topc];"
-            "[bot]scale=1620:1440:force_original_aspect_ratio=increase,crop=1080:960[botc];"
+            f"[top]scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h}[topc];"
+            f"[bot]scale={int(out_w * 1.5)}:{int(half_h * 1.5)}:force_original_aspect_ratio=increase,crop={out_w}:{half_h}[botc];"
             "[topc][botc]vstack=inputs=2[vbase]"
         )
     else:
-        if auto_zoom:
+        if auto_zoom and not low_mem:
             base_filter = (
-                "[0:v]scale=1160:2062:force_original_aspect_ratio=increase,"
-                "crop=1080:1920:(iw-1080)/2:(ih-1920)/2,"
-                "scale='trunc(1080*(1+0.03*abs(sin(t*0.55)))/2)*2':'trunc(1920*(1+0.03*abs(sin(t*0.55)))/2)*2':eval=frame,"
-                "crop=1080:1920[vbase]"
+                f"[0:v]scale=1160:2062:force_original_aspect_ratio=increase,"
+                f"crop={out_w}:{out_h}:(iw-{out_w})/2:(ih-{out_h})/2,"
+                f"scale='trunc({out_w}*(1+0.03*abs(sin(t*0.55)))/2)*2':'trunc({out_h}*(1+0.03*abs(sin(t*0.55)))/2)*2':eval=frame,"
+                f"crop={out_w}:{out_h}[vbase]"
             )
         else:
             base_filter = (
-                "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
-                "crop=1080:1920[vbase]"
+                f"[0:v]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
+                f"crop={out_w}:{out_h}[vbase]"
             )
 
     post_steps = [f"setpts={pts_factor}*PTS", "fps=30"]
@@ -791,18 +796,20 @@ def render_tiktok_clip(
 
     cmd.extend(
         [
+            "-threads",
+            "2" if low_mem else "0",
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            "ultrafast" if low_mem else "veryfast",
             "-crf",
-            "22",
+            "23" if low_mem else "22",
             "-movflags",
             "+faststart",
             "-c:a",
             "aac",
             "-b:a",
-            "160k",
+            "128k" if low_mem else "160k",
             str(output_mp4),
         ]
     )
