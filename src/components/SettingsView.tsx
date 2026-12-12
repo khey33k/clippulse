@@ -32,9 +32,9 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
   const [testing, setTesting] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
 
-  const [aiProviderChoice, setAiProviderChoice] = useState<"gemini" | "openai">(
-    "gemini"
-  );
+  const [aiProviderChoice, setAiProviderChoice] = useState<
+    "gemini" | "openai" | "huggingface"
+  >("gemini");
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
@@ -111,34 +111,51 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
           </div>
 
           <a
-            href="https://aistudio.google.com/apikey"
+            href={
+              aiProviderChoice === "huggingface"
+                ? "https://huggingface.co/settings/tokens"
+                : "https://aistudio.google.com/apikey"
+            }
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 rounded-full border border-pulse-cyan/35 bg-pulse-cyan/10 px-3 py-1.5 text-[11px] font-bold text-pulse-cyan transition hover:bg-pulse-cyan/20"
           >
-            Obtenir une clé Gemini gratuite
+            {aiProviderChoice === "huggingface"
+              ? "Token gratuit HuggingFace (Images FLUX)"
+              : "Obtenir une clé Gemini gratuite"}
             <ExternalLink className="h-3 w-3" />
           </a>
         </div>
 
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-12">
           {/* Provider Switcher */}
-          <div className="flex rounded-2xl border border-white/10 bg-black/45 p-1 md:col-span-4">
+          <div className="flex rounded-2xl border border-white/10 bg-black/45 p-1 md:col-span-5">
             <button
               type="button"
               onClick={() => setAiProviderChoice("gemini")}
-              className={`flex-1 rounded-xl py-2 text-xs font-bold transition ${
+              className={`flex-1 rounded-xl py-2 text-[11px] font-bold transition ${
                 aiProviderChoice === "gemini"
                   ? "bg-pulse-cyan text-black shadow"
                   : "text-zinc-400 hover:text-white"
               }`}
             >
-              Gemini (Gratuit)
+              Gemini (IA)
+            </button>
+            <button
+              type="button"
+              onClick={() => setAiProviderChoice("huggingface")}
+              className={`flex-1 rounded-xl py-2 text-[11px] font-bold transition ${
+                aiProviderChoice === "huggingface"
+                  ? "bg-amber-400 text-black shadow"
+                  : "text-zinc-400 hover:text-white"
+              }`}
+            >
+              FLUX (Images)
             </button>
             <button
               type="button"
               onClick={() => setAiProviderChoice("openai")}
-              className={`flex-1 rounded-xl py-2 text-xs font-bold transition ${
+              className={`flex-1 rounded-xl py-2 text-[11px] font-bold transition ${
                 aiProviderChoice === "openai"
                   ? "bg-white text-black shadow"
                   : "text-zinc-400 hover:text-white"
@@ -149,7 +166,7 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
           </div>
 
           {/* Masked API Key Input */}
-          <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-black/50 px-3 md:col-span-5 focus-within:border-pulse-cyan">
+          <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-black/50 px-3 md:col-span-4 focus-within:border-pulse-cyan">
             <input
               type={showKey ? "text" : "password"}
               value={apiKeyInput}
@@ -157,6 +174,8 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
               placeholder={
                 aiProviderChoice === "gemini"
                   ? "Colle ta clé AIzaSy..."
+                  : aiProviderChoice === "huggingface"
+                  ? "Colle ton token hf_..."
                   : "Colle ta clé sk-..."
               }
               className="w-full bg-transparent py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none"

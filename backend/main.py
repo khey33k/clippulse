@@ -725,9 +725,10 @@ def health():
         "ai_provider": get_active_ai_provider(),
         "has_gemini_key": bool(os.getenv("GEMINI_API_KEY")),
         "has_openai_key": bool(os.getenv("OPENAI_API_KEY")),
+        "has_hf_token": bool(os.getenv("HF_TOKEN")),
         "music_engine": True,
         "scheduler_active": True,
-        "version": "1.3.0",
+        "version": "1.4.0",
     }
 
 
@@ -735,12 +736,18 @@ def health():
 def save_ai_key(payload: AiKeyRequest):
     provider = payload.provider.strip().lower()
     key = payload.api_key.strip()
-    if provider not in ("gemini", "openai"):
+    if provider not in ("gemini", "openai", "huggingface"):
         raise HTTPException(
-            status_code=400, detail="Provider invalide (gemini ou openai)."
+            status_code=400,
+            detail="Provider invalide (gemini, openai ou huggingface).",
         )
 
-    env_name = "GEMINI_API_KEY" if provider == "gemini" else "OPENAI_API_KEY"
+    env_map = {
+        "gemini": "GEMINI_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "huggingface": "HF_TOKEN",
+    }
+    env_name = env_map[provider]
     if key:
         os.environ[env_name] = key
     else:

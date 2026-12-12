@@ -364,21 +364,26 @@ def try_fetch_ai_illustration(
     )
     full_prompt = f"{visual_prompt}, {style_suffix}"
 
-    # 1. Optional HuggingFace free inference token (unlimited Flux.1-schnell!)
+    # 1. Optional HuggingFace free inference token (FLUX.1-schnell via HF Router + legacy fallback)
     hf_token = os.getenv("HF_TOKEN", "").strip()
     if hf_token:
-        try:
-            with httpx.Client(timeout=30.0) as client:
-                r = client.post(
-                    "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell",
-                    headers={"Authorization": f"Bearer {hf_token}"},
-                    json={"inputs": full_prompt[:450]},
-                )
-                if r.status_code == 200 and "image" in r.headers.get("content-type", "") and len(r.content) > 15000:
-                    out_img.write_bytes(r.content)
-                    return out_img
-        except Exception:
-            pass
+        hf_endpoints = [
+            "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+            "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell",
+        ]
+        for hf_url in hf_endpoints:
+            try:
+                with httpx.Client(timeout=35.0, follow_redirects=True) as client:
+                    r = client.post(
+                        hf_url,
+                        headers={"Authorization": f"Bearer {hf_token}"},
+                        json={"inputs": full_prompt[:450]},
+                    )
+                    if r.status_code == 200 and "image" in r.headers.get("content-type", "") and len(r.content) > 15000:
+                        out_img.write_bytes(r.content)
+                        return out_img
+            except Exception:
+                continue
 
     # 2. Pollinations (note: anonymous quota may return 402 after 1st image -> falls back to 30fps animated character!)
     encoded = urllib.parse.quote(full_prompt[:450])

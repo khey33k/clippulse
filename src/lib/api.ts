@@ -146,7 +146,7 @@ function mapPublishConfigFromApi(raw: Record<string, any>): PublishConfig {
 }
 
 export async function saveAiApiKey(
-  provider: "gemini" | "openai",
+  provider: "gemini" | "openai" | "huggingface",
   apiKey: string
 ): Promise<BackendHealth> {
   const res = await fetch(buildApiUrl("/api/config/ai-key"), {
