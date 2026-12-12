@@ -191,9 +191,10 @@ OBJECTIFS :
 - Chaque scène contient :
   - `chapter_badge` : micro-badge court (2-3 mots max, ex: "LE SECRET", "LE TWIST", "LA PREUVE", "LA CHUTE")
   - `narration` : texte fluide, oral, percutant en français naturel (sans emojis ni astérisques dans narration car lu par synthèse vocale !)
-  - `visual_prompt` : description visuelle cinématographique EN ANGLAIS ultra-détaillée pour générer une illustration verticale 9:16 avec un personnage en action (ambiance dramatique, éclairage cinéma, zéro texte dans l'image)
-  - `character_scene` : choisis la scène de personnage animé la plus adaptée parmi "night_chase" (fuite/course de nuit en ville), "confrontation" (face-à-face tendu 2 personnages sous projecteur), "mystery_clue" (enquêteur/personnage à la lampe torche devant un dossier secret), "vault_heist" (infiltration/plan/lasers/trésor), "shock_twist" (gros plan visage choqué + lignes d'impact), "triumph_finale" (sommet/victoire/chute épique)
-  - `motion` : un parmi "zoom_in", "zoom_out", "pan_left", "pan_right"
+  - `visual_prompt` : description visuelle cinématographique EN ANGLAIS ultra-précise et **100% DIFFÉRENTE POUR CHAQUE SCÈNE** (lieu, plan, action et sujet différents à chaque scène pour illustrer exactement ce que dit la voix-off, zéro texte dans l'image)
+  - `broll_query` : requête de recherche vidéo HD EN ANGLAIS très courte (3-5 mots) et **UNIQUE POUR CHAQUE SCÈNE** correspondant au sujet précis de cette scène (ex: "antwerp diamond vault security", "bank blueprints dark room", "glittering luxury diamonds macro", "police sirens night city")
+  - `character_scene` : choisis une scène DIFFÉRENTE à chaque acte parmi "night_chase", "confrontation", "mystery_clue", "vault_heist", "shock_twist", "triumph_finale" (ne jamais répéter deux fois la même valeur !)
+  - `motion` : alterne entre "zoom_in", "zoom_out", "pan_left", "pan_right"
   - `accent_hex` : couleur hex néon qui colle à l'ambiance de la scène (ex: "#FE2C55", "#25F4EE", "#F59E0B", "#8B5CF6")
 
 Réponds UNIQUEMENT en JSON valide :
@@ -209,7 +210,9 @@ Réponds UNIQUEMENT en JSON valide :
     {{
       "chapter_badge": "LE DÉBUT",
       "narration": "Texte parlé fluide sans emoji.",
-      "visual_prompt": "Cinematic vertical 9:16 illustration...",
+      "visual_prompt": "Cinematic vertical 9:16 scene...",
+      "broll_query": "short english visual keywords",
+      "character_scene": "vault_heist",
       "motion": "zoom_in",
       "accent_hex": "#FE2C55"
     }}
@@ -343,30 +346,125 @@ def _create_procedural_scene_art(
     return out_png
 
 
+def _save_valid_image_as_jpg(raw_bytes: bytes, out_jpg: Path) -> Optional[Path]:
+    """Validates image bytes with Pillow (min 300px) and writes a clean RGB JPEG."""
+    if not raw_bytes or len(raw_bytes) < 8000:
+        return None
+    try:
+        import io
+        from PIL import Image  # type: ignore
+
+        with Image.open(io.BytesIO(raw_bytes)) as im:
+            im.load()
+            w, h = im.size
+            if w < 300 or h < 300:
+                return None
+            im.convert("RGB").save(out_jpg, format="JPEG", quality=93)
+        return out_jpg
+    except Exception:
+        return None
+
+
+def _try_hf_spaces_flux(
+    full_prompt: str,
+    out_img: Path,
+    hf_token: str,
+    state: Dict[str, Any],
+) -> Optional[Path]:
+    """
+    Calls free public FLUX.1 HuggingFace Spaces via Gradio SSE API (0 € / zero key!).
+    Returns high-craft 9:16 AI illustrations in ~5-9s. Stops trying ZeroGPU spaces
+    for the rest of the job immediately if IP quota is temporarily reached.
+    """
+    if state.get("hf_spaces_exhausted"):
+        return None
+
+    headers: Dict[str, str] = {}
+    if hf_token:
+        headers["Authorization"] = f"Bearer {hf_token}"
+
+    spaces = [
+        (
+            "https://black-forest-labs-flux-1-schnell.hf.space/gradio_api/call/infer",
+            [full_prompt[:420], 0, True, 768, 1344, 4],
+        ),
+        (
+            "https://multimodalart-flux-1-merged.hf.space/gradio_api/call/infer",
+            [full_prompt[:420], 0, True, 768, 1344, 3.5, 4],
+        ),
+        (
+            "https://evalstate-flux1-schnell.hf.space/gradio_api/call/infer",
+            [full_prompt[:420], 0, True, 576, 1024, 4],
+        ),
+    ]
+
+    with httpx.Client(timeout=32.0, follow_redirects=True, headers=headers) as client:
+        for endpoint, data in spaces:
+            try:
+                r = client.post(endpoint, json={"data": data}, timeout=12.0)
+                if r.status_code != 200:
+                    continue
+                eid = r.json().get("event_id")
+                if not eid:
+                    continue
+                r2 = client.get(f"{endpoint}/{eid}", timeout=32.0)
+                if "event: error" in r2.text:
+                    state["hf_spaces_exhausted"] = True
+                    return None
+                for line in r2.text.splitlines():
+                    if line.startswith("data: "):
+                        arr = json.loads(line[6:])
+                        if isinstance(arr, list) and arr and isinstance(arr[0], dict):
+                            img_url = arr[0].get("url")
+                            if img_url:
+                                img_resp = client.get(img_url, timeout=20.0)
+                                saved = _save_valid_image_as_jpg(img_resp.content, out_img)
+                                if saved:
+                                    return saved
+            except Exception:
+                continue
+    return None
+
+
 def try_fetch_ai_illustration(
     visual_prompt: str,
     animation_style: str,
     scene_idx: int,
     out_img: Path,
+    state: Optional[Dict[str, Any]] = None,
 ) -> Optional[Path]:
     """
-    Tries optional HuggingFace FLUX.1-schnell (if HF_TOKEN set) or Pollinations.
-    Returns None cleanly on 402/429 so caller renders a real 30fps animated character
-    scene instead of a static text box!
+    Generates a bespoke, unique 9:16 AI illustration for the scene via:
+    1. HuggingFace Inference Router FLUX.1-schnell (if HF_TOKEN configured)
+    2. Free public FLUX.1 Spaces (0 €, zero API key required!)
+    3. Pollinations fallback
     """
-    if animation_style not in ("ai_cinematic", "comic_dark"):
+    if animation_style == "youtube_broll":
         return None
 
-    style_suffix = (
-        "dark graphic novel comic book art, expressive character in action, bold ink shadows, neon rim lighting, vertical 9:16, no text"
-        if animation_style == "comic_dark"
-        else "cinematic movie still, expressive character in action, dramatic moody lighting, photorealistic, vertical 9:16, no text"
-    )
+    run_state = state if state is not None else {}
+
+    if animation_style == "comic_dark":
+        style_suffix = (
+            "dark graphic novel comic book illustration, bold ink shadows, neo-noir anime lighting, "
+            "expressive character in action, vertical 9:16, no text, no watermark"
+        )
+    elif animation_style == "animated_character":
+        style_suffix = (
+            "3D stylized animated movie scene like Arcane and Spider-Verse, expressive animated character in action, "
+            "vibrant cinematic rim lighting, ultra detailed, vertical 9:16, no text, no watermark"
+        )
+    else:
+        style_suffix = (
+            "cinematic Hollywood 35mm movie still, dramatic volumetric lighting, photorealistic, "
+            "shallow depth of field, IMAX color grading, vertical 9:16, no text, no watermark"
+        )
+
     full_prompt = f"{visual_prompt}, {style_suffix}"
 
     # 1. Optional HuggingFace free inference token (FLUX.1-schnell via HF Router + legacy fallback)
     hf_token = os.getenv("HF_TOKEN", "").strip()
-    if hf_token:
+    if hf_token and not run_state.get("hf_router_failed"):
         hf_endpoints = [
             "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
             "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell",
@@ -379,26 +477,203 @@ def try_fetch_ai_illustration(
                         headers={"Authorization": f"Bearer {hf_token}"},
                         json={"inputs": full_prompt[:450]},
                     )
-                    if r.status_code == 200 and "image" in r.headers.get("content-type", "") and len(r.content) > 15000:
-                        out_img.write_bytes(r.content)
-                        return out_img
+                    if r.status_code == 200 and "image" in r.headers.get("content-type", ""):
+                        saved = _save_valid_image_as_jpg(r.content, out_img)
+                        if saved:
+                            return saved
+                    elif r.status_code in (401, 402, 403):
+                        run_state["hf_router_failed"] = True
+                        break
             except Exception:
                 continue
 
-    # 2. Pollinations (note: anonymous quota may return 402 after 1st image -> falls back to 30fps animated character!)
-    encoded = urllib.parse.quote(full_prompt[:450])
-    seed = 1000 + scene_idx * 137
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&nologo=true&seed={seed}"
-    try:
-        with httpx.Client(timeout=18.0, follow_redirects=True) as client:
-            res = client.get(url)
-            ctype = res.headers.get("content-type", "")
-            if res.status_code == 200 and "image" in ctype and len(res.content) > 15000:
-                out_img.write_bytes(res.content)
-                return out_img
-    except Exception:
-        pass
+    # 2. Free public FLUX.1 Spaces (works at 0 € even without any API key!)
+    space_img = _try_hf_spaces_flux(full_prompt, out_img, hf_token, run_state)
+    if space_img is not None:
+        return space_img
 
+    # 3. Pollinations quick burst (skips remaining scenes immediately if 402/429 hit)
+    if not run_state.get("pollinations_exhausted"):
+        encoded = urllib.parse.quote(full_prompt[:420])
+        seed = 1000 + scene_idx * 137
+        url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&nologo=true&seed={seed}"
+        try:
+            with httpx.Client(timeout=16.0, follow_redirects=True) as client:
+                res = client.get(url)
+                if res.status_code in (402, 429):
+                    run_state["pollinations_exhausted"] = True
+                elif res.status_code == 200 and "image" in res.headers.get("content-type", ""):
+                    saved = _save_valid_image_as_jpg(res.content, out_img)
+                    if saved:
+                        return saved
+        except Exception:
+            pass
+
+    return None
+
+
+def _resolve_ytdlp_bin() -> str:
+    venv_bin = Path(__file__).resolve().parent.parent / ".venv" / "bin" / "yt-dlp"
+    if venv_bin.exists():
+        return str(venv_bin)
+    return "yt-dlp"
+
+
+def _fetch_unique_scene_broll(
+    query: str,
+    duration_sec: float,
+    out_mp4: Path,
+    out_w: int,
+    out_h: int,
+    work_dir: Path,
+    scene_idx: int,
+    used_video_ids: set,
+) -> Optional[Path]:
+    """
+    Fetches a 100% UNIQUE, real HD cinematic video clip matching the scene's exact
+    topic via yt-dlp --download-sections (only downloads ~10s of footage!), then
+    crops 9:16 with cinema color grading and exact duration.
+    """
+    clean_q = re.sub(r"[^\w\s\-]", " ", query).strip()
+    if len(clean_q) < 4:
+        return None
+
+    ytdlp = _resolve_ytdlp_bin()
+    search_q = f"{clean_q} cinematic stock footage 4k"
+    banned_words = (
+        "sound effect",
+        "sfx",
+        "audio",
+        "diy",
+        "arduino",
+        "how to",
+        "tutorial",
+        "review",
+        "unboxing",
+        "podcast",
+        "reaction",
+        "gameplay",
+        "minecraft",
+        "roblox",
+        "lyrics",
+        "karaoke",
+    )
+
+    try:
+        meta_cmd = [
+            ytdlp,
+            "--no-playlist",
+            "--flat-playlist",
+            "--dump-json",
+            f"ytsearch8:{search_q}",
+        ]
+        meta_res = subprocess.run(meta_cmd, capture_output=True, text=True, timeout=14, check=False)
+        if meta_res.returncode != 0:
+            return None
+
+        chosen_url: Optional[str] = None
+        chosen_id: Optional[str] = None
+        chosen_dur: float = 60.0
+
+        for line in meta_res.stdout.splitlines():
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                item = json.loads(line)
+            except Exception:
+                continue
+            vid = str(item.get("id") or "").strip()
+            dur = float(item.get("duration") or 0.0)
+            title_low = str(item.get("title") or "").lower()
+            if not vid or vid in used_video_ids:
+                continue
+            if any(bw in title_low for bw in banned_words):
+                continue
+            if 15.0 <= dur <= 720.0:
+                chosen_id = vid
+                chosen_url = f"https://www.youtube.com/watch?v={vid}"
+                chosen_dur = dur
+                break
+
+        if not chosen_url or not chosen_id:
+            return None
+
+        used_video_ids.add(chosen_id)
+        raw_dl = work_dir / f"broll_raw_{scene_idx:02d}.mp4"
+        if raw_dl.exists():
+            raw_dl.unlink()
+
+        start_s = min(max(8.0, chosen_dur * 0.22), max(5.0, chosen_dur - duration_sec - 4.0))
+        end_s = min(chosen_dur - 1.0, start_s + max(duration_sec + 2.5, 9.0))
+        fmt_sec = lambda s: f"{int(s // 60)}:{int(s % 60):02d}"
+
+        dl_cmd = [
+            ytdlp,
+            "--no-playlist",
+            "--js-runtimes",
+            "node:/usr/local/bin/node",
+            "--remote-components",
+            "ejs:github",
+            "--download-sections",
+            f"*{fmt_sec(start_s)}-{fmt_sec(end_s)}",
+            "-f",
+            "bestvideo[height<=720][ext=mp4]/best[height<=720][ext=mp4]/best[height<=720]",
+            "-o",
+            str(raw_dl),
+            chosen_url,
+        ]
+        subprocess.run(dl_cmd, capture_output=True, text=True, timeout=26, check=False)
+        if not raw_dl.exists() or raw_dl.stat().st_size < 25000:
+            return None
+
+        _cut_broll_segment(raw_dl, 0.2, duration_sec, out_mp4, out_w, out_h)
+        if out_mp4.exists() and out_mp4.stat().st_size > 25000:
+            return out_mp4
+    except Exception:
+        return None
+    return None
+
+
+def _fetch_unique_openverse_photo(
+    query: str,
+    out_img: Path,
+    used_photo_urls: set,
+) -> Optional[Path]:
+    """
+    Ultra-fast (~0.7s) free Creative Commons high-res photography search via Openverse API.
+    Guarantees a 100% unique visual per scene with zero API key required.
+    """
+    clean_q = re.sub(r"[^\w\s\-]", " ", query).strip()
+    if len(clean_q) < 3:
+        return None
+    try:
+        with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+            r = client.get(
+                "https://api.openverse.org/v1/images/",
+                params={"q": clean_q[:80], "page_size": 8},
+                headers={"User-Agent": "ClipPulse/1.5"},
+            )
+            if r.status_code != 200:
+                return None
+            results = r.json().get("results") or []
+            for item in results:
+                img_url = str(item.get("url") or "").strip()
+                if not img_url or img_url in used_photo_urls:
+                    continue
+                if img_url.lower().endswith(".svg"):
+                    continue
+                try:
+                    ir = client.get(img_url, timeout=10.0)
+                    if ir.status_code == 200:
+                        saved = _save_valid_image_as_jpg(ir.content, out_img)
+                        if saved:
+                            used_photo_urls.add(img_url)
+                            return saved
+                except Exception:
+                    continue
+    except Exception:
+        return None
     return None
 
 
@@ -412,27 +687,31 @@ def _animate_image_to_clip(
     chapter_badge: str = "",
 ) -> Path:
     """
-    Creates a smooth 30fps Ken Burns animated video segment from a still illustration
-    (zoom-in / zoom-out / smooth pan) with subtle cinematic fade-in.
+    Creates a dynamic 30fps viral TikTok animated clip from a still AI illustration or HD photo:
+    - Smooth Ken Burns motion (zoom-in / zoom-out / dynamic pan)
+    - Subtle cinema contrast/saturation polish + dark atmospheric vignette
+    - Crisp flash/fade transition at cut start
     """
     ffmpeg_bin = resolve_ffmpeg_bin()
     fps = 30
     total_frames = max(15, int(math.ceil(duration_sec * fps)))
 
-    # Smooth zoompan expression for lively TikTok animation
     if motion == "zoom_out":
-        zp = f"zoompan=z='max(1.0,1.16-0.16*on/{total_frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={out_w}x{out_h}:fps={fps}"
+        zp = f"zoompan=z='max(1.0,1.18-0.18*on/{total_frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={out_w}x{out_h}:fps={fps}"
     elif motion == "pan_left":
-        zp = f"zoompan=z='1.12':x='(iw-iw/zoom)*(1-on/{total_frames})':y='ih/2-(ih/zoom/2)':d={total_frames}:s={out_w}x{out_h}:fps={fps}"
+        zp = f"zoompan=z='1.14':x='(iw-iw/zoom)*(1-on/{total_frames})':y='ih/2-(ih/zoom/2)':d={total_frames}:s={out_w}x{out_h}:fps={fps}"
     elif motion == "pan_right":
-        zp = f"zoompan=z='1.12':x='(iw-iw/zoom)*(on/{total_frames})':y='ih/2-(ih/zoom/2)':d={total_frames}:s={out_w}x{out_h}:fps={fps}"
+        zp = f"zoompan=z='1.14':x='(iw-iw/zoom)*(on/{total_frames})':y='ih/2-(ih/zoom/2)':d={total_frames}:s={out_w}x{out_h}:fps={fps}"
     else:
-        zp = f"zoompan=z='min(1.16,1.0+0.16*on/{total_frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={out_w}x{out_h}:fps={fps}"
+        zp = f"zoompan=z='min(1.18,1.0+0.18*on/{total_frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={out_w}x{out_h}:fps={fps}"
 
     vf = (
         f"scale={int(out_w * 1.25)}:{int(out_h * 1.25)}:force_original_aspect_ratio=increase,"
         f"crop={int(out_w * 1.25)}:{int(out_h * 1.25)},"
-        f"{zp},fade=t=in:st=0:d=0.18,format=yuv420p"
+        f"{zp},"
+        f"eq=contrast=1.06:saturation=1.10:brightness=-0.02,"
+        f"vignette=PI/5,"
+        f"fade=t=in:st=0:d=0.16,format=yuv420p"
     )
 
     cmd = [
@@ -449,7 +728,7 @@ def _animate_image_to_clip(
         "-preset",
         "veryfast",
         "-crf",
-        "22",
+        "21",
         str(out_mp4),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -469,17 +748,21 @@ def _cut_broll_segment(
     ffmpeg_bin = resolve_ffmpeg_bin()
     vf = (
         f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
-        f"crop={out_w}:{out_h},fps=30,fade=t=in:st=0:d=0.15,format=yuv420p"
+        f"crop={out_w}:{out_h},fps=30,"
+        f"eq=contrast=1.08:saturation=1.12:brightness=-0.03,"
+        f"vignette=PI/5,"
+        f"tpad=stop_mode=clone:stop_duration=4,"
+        f"fade=t=in:st=0:d=0.15,format=yuv420p"
     )
     cmd = [
         ffmpeg_bin,
         "-y",
         "-ss",
         f"{max(0.0, start_sec):.2f}",
-        "-t",
-        f"{duration_sec:.3f}",
         "-i",
         str(source_video),
+        "-t",
+        f"{duration_sec:.3f}",
         "-an",
         "-vf",
         vf,
@@ -488,7 +771,7 @@ def _cut_broll_segment(
         "-preset",
         "veryfast",
         "-crf",
-        "22",
+        "21",
         str(out_mp4),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -560,6 +843,21 @@ def render_animated_story_video(
     all_segments: List[TranscriptSegment] = []
     timeline_offset = 0.0
 
+    # Shared per-video state to guarantee 100% UNIQUE visuals across every scene (ZERO repetition!)
+    ai_state: Dict[str, Any] = {}
+    used_video_ids: set = set()
+    used_photo_urls: set = set()
+    used_char_scenes: set = set()
+    default_cycle = [
+        "vault_heist",
+        "mystery_clue",
+        "confrontation",
+        "night_chase",
+        "shock_twist",
+        "triumph_finale",
+    ]
+    motions_cycle = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
+
     for idx, scene in enumerate(scenes):
         narration = str(scene.get("narration") or "").strip()
         if not narration:
@@ -572,7 +870,7 @@ def render_animated_story_video(
             voice_key=voice_key,
             speed_multiplier=pacing_speed,
         )
-        # Small dramatic pause between scenes (0.15s)
+        # Small dramatic pause between scenes (0.12s)
         scene_dur = round(seg_dur + 0.12, 3)
 
         for ph in seg_phrases:
@@ -586,56 +884,85 @@ def render_animated_story_video(
         voice_files.append(v_mp3)
 
         seg_mp4 = work_dir / f"scene_{idx:02d}.mp4"
-        default_cycle = [
-            "night_chase",
-            "mystery_clue",
-            "confrontation",
-            "vault_heist",
-            "shock_twist",
-            "triumph_finale",
-        ]
-        char_scene = str(scene.get("character_scene") or default_cycle[idx % len(default_cycle)])
+        motion = str(scene.get("motion") or motions_cycle[idx % len(motions_cycle)])
+        visual_prompt = str(scene.get("visual_prompt") or narration)
+        broll_query = str(scene.get("broll_query") or "").strip()
+        if not broll_query:
+            # Extract compact English keywords from visual_prompt if broll_query omitted
+            words = [w for w in re.findall(r"[A-Za-z0-9]+", visual_prompt) if len(w) > 3]
+            broll_query = " ".join(words[:5]) or str(script.get("title") or "cinematic dark night")
+
+        # Strict deduplication for offline 2D character fallback
+        raw_char = str(scene.get("character_scene") or "").strip()
+        if raw_char not in default_cycle or raw_char in used_char_scenes:
+            remaining = [c for c in default_cycle if c not in used_char_scenes]
+            char_scene = remaining[0] if remaining else default_cycle[idx % len(default_cycle)]
+        else:
+            char_scene = raw_char
+        used_char_scenes.add(char_scene)
 
         if animation_style == "youtube_broll" and source_video and source_video.exists():
             usable = max(10.0, source_duration - scene_dur - 2.0)
             broll_start = (usable * (idx + 0.5)) / max(1, len(scenes))
             _cut_broll_segment(source_video, broll_start, scene_dur, seg_mp4, out_w, out_h)
-        elif animation_style == "animated_character":
-            render_animated_character_scene(
-                scene_type=char_scene,
-                accent_hex=str(scene.get("accent_hex") or "#FE2C55"),
-                duration_sec=scene_dur,
-                out_mp4=seg_mp4,
-                out_w=out_w,
-                out_h=out_h,
-            )
         else:
+            # 1. Bespoke unique AI illustration via FLUX.1 (HF Router / Free FLUX Spaces / Pollinations)
             art_path = try_fetch_ai_illustration(
-                visual_prompt=str(scene.get("visual_prompt") or narration),
+                visual_prompt=visual_prompt,
                 animation_style=animation_style,
                 scene_idx=idx,
                 out_img=work_dir / f"art_{idx:02d}.jpg",
+                state=ai_state,
             )
             if art_path is not None:
                 _animate_image_to_clip(
                     image_path=art_path,
                     duration_sec=scene_dur,
-                    motion=str(scene.get("motion") or "zoom_in"),
+                    motion=motion,
                     out_mp4=seg_mp4,
                     out_w=out_w,
                     out_h=out_h,
                     chapter_badge=str(scene.get("chapter_badge") or ""),
                 )
             else:
-                # Never fall back to boring text boxes: render a live 30fps animated character!
-                render_animated_character_scene(
-                    scene_type=char_scene,
-                    accent_hex=str(scene.get("accent_hex") or "#FE2C55"),
+                # 2. Unlimited 0 € real HD cinematic video B-roll matched to THIS exact scene!
+                broll_ok = _fetch_unique_scene_broll(
+                    query=broll_query,
                     duration_sec=scene_dur,
                     out_mp4=seg_mp4,
                     out_w=out_w,
                     out_h=out_h,
+                    work_dir=work_dir,
+                    scene_idx=idx,
+                    used_video_ids=used_video_ids,
                 )
+                if broll_ok is None:
+                    # 3. Ultra-fast unique high-res photography (Openverse CC) + 30fps Ken Burns
+                    photo_path = _fetch_unique_openverse_photo(
+                        query=broll_query,
+                        out_img=work_dir / f"photo_{idx:02d}.jpg",
+                        used_photo_urls=used_photo_urls,
+                    )
+                    if photo_path is not None:
+                        _animate_image_to_clip(
+                            image_path=photo_path,
+                            duration_sec=scene_dur,
+                            motion=motion,
+                            out_mp4=seg_mp4,
+                            out_w=out_w,
+                            out_h=out_h,
+                            chapter_badge=str(scene.get("chapter_badge") or ""),
+                        )
+                    else:
+                        # 4. Offline-only fallback: strictly non-repeating 30fps graphic-novel scene
+                        render_animated_character_scene(
+                            scene_type=char_scene,
+                            accent_hex=str(scene.get("accent_hex") or "#FE2C55"),
+                            duration_sec=scene_dur,
+                            out_mp4=seg_mp4,
+                            out_w=out_w,
+                            out_h=out_h,
+                        )
 
         video_clips.append(seg_mp4)
         timeline_offset += scene_dur

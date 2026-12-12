@@ -44,19 +44,19 @@ const ANIMATION_STYLES: Array<{
   desc: string;
 }> = [
   {
-    id: "animated_character",
-    name: "Personnages Animés 30fps",
-    desc: "Scènes d'action 2D sans limite (recommandé)",
+    id: "ai_cinematic",
+    name: "Cinéma IA & Plans HD",
+    desc: "Scènes uniques FLUX.1 + vrais plans cinéma HD (recommandé)",
   },
   {
-    id: "ai_cinematic",
-    name: "Cinéma IA + Personnages",
-    desc: "Images IA + personnages animés 30fps",
+    id: "animated_character",
+    name: "3D Arcane / Spider-Verse IA",
+    desc: "Personnages 3D IA uniques + plans animés HD",
   },
   {
     id: "comic_dark",
-    name: "BD / Manga Sombre",
-    desc: "Style graphic novel + personnages",
+    name: "BD / Manga Noir IA",
+    desc: "Illustrations graphic novel uniques par scène",
   },
   {
     id: "youtube_broll",
