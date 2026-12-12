@@ -4,9 +4,12 @@ import {
   ClipItem,
   EditClipPayload,
   JobStatus,
+  MusicBreakdownConfig,
   PeakSlot,
   PublishConfig,
   ScheduledPost,
+  StoryGenerationConfig,
+  StoryIdea,
   ViralSuggestion,
 } from "@/types/clip";
 import { VIRAL_SUGGESTIONS } from "@/data/demoData";
@@ -102,6 +105,7 @@ function mapClipFromApi(raw: Record<string, any>): ClipItem {
     musicPreset: raw.music_preset || raw.musicPreset || "auto_ai",
     watermarkText: raw.watermark_text ?? raw.watermarkText ?? "@clip.rd",
     titleOverlayMode: raw.title_overlay_mode || raw.titleOverlayMode || "hook_3s",
+    montageMode: raw.montage_mode || raw.montageMode || "best_moments",
     createdAt: raw.created_at || raw.createdAt || new Date().toISOString(),
     isDemo: false,
   };
@@ -162,6 +166,86 @@ export async function saveAiApiKey(
     schedulerActive: Boolean(data.scheduler_active ?? true),
     version: data.version,
   };
+}
+
+export async function fetchStoryIdeas(category = "all"): Promise<StoryIdea[]> {
+  try {
+    const res = await fetch(
+      buildApiUrl(`/api/story/ideas?category=${encodeURIComponent(category)}`)
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.ideas || []).map((i: Record<string, any>) => ({
+      id: i.id || `idea-${Math.random().toString(36).slice(2, 8)}`,
+      category: i.category || "mystere",
+      title: i.title || "",
+      hook: i.hook || "",
+      durationRec: Number(i.duration_rec ?? 45),
+      musicRec: i.music_rec || "suspense_story",
+      why: i.why || "",
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function startStoryJob(
+  config: StoryGenerationConfig
+): Promise<{ jobId: string }> {
+  const res = await fetch(buildApiUrl("/api/jobs/story"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      topic: config.topic,
+      youtube_url: config.sourceMode === "url" ? config.youtubeUrl : "",
+      target_duration: config.targetDuration,
+      voice_key: config.voiceKey,
+      animation_style: config.animationStyle,
+      caption_style: config.captionStyle,
+      music_preset: config.musicPreset,
+      music_volume: config.musicVolume,
+      music_auto_duck: config.musicAutoDuck,
+      add_sfx_hook: config.addSfxHook,
+      pacing_speed: config.pacingSpeed,
+      title_overlay_mode: config.titleOverlayMode,
+      watermark_text: config.watermarkText,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Erreur serveur (${res.status})`);
+  }
+  const data = await res.json();
+  return { jobId: data.job_id };
+}
+
+export async function startMusicBreakdownJob(
+  config: MusicBreakdownConfig
+): Promise<{ jobId: string }> {
+  const res = await fetch(buildApiUrl("/api/jobs/music-breakdown"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      youtube_url: config.youtubeUrl,
+      angle: config.angle,
+      custom_focus: config.customFocus,
+      target_duration: config.targetDuration,
+      voice_key: config.voiceKey,
+      audio_mode: config.audioMode,
+      music_preset: config.musicPreset,
+      music_volume: config.musicVolume,
+      caption_style: config.captionStyle,
+      pacing_speed: config.pacingSpeed,
+      title_overlay_mode: config.titleOverlayMode,
+      watermark_text: config.watermarkText,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Erreur serveur (${res.status})`);
+  }
+  const data = await res.json();
+  return { jobId: data.job_id };
 }
 
 export async function startClipJob(

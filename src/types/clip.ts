@@ -25,6 +25,62 @@ export type ScheduleStatus = "scheduled" | "publishing" | "published" | "failed"
 
 export type TikTokPostMode = "inbox_draft" | "direct_post";
 
+export type MontageMode = "best_moments" | "story_voiceover" | "music_breakdown";
+
+export type VoiceKey = "henri" | "remy" | "denise" | "vivienne";
+
+export type StoryAnimationStyle = "ai_cinematic" | "comic_dark" | "youtube_broll";
+
+export type BreakdownAngle =
+  | "all_secrets"
+  | "hidden_symbols"
+  | "cinema_refs"
+  | "story_theory";
+
+export type BreakdownAudioMode = "original_clip_audio" | "royalty_free_bed";
+
+export interface StoryIdea {
+  id: string;
+  category: string;
+  title: string;
+  hook: string;
+  durationRec: number;
+  musicRec: MusicPreset;
+  why: string;
+}
+
+export interface StoryGenerationConfig {
+  sourceMode: "suggested" | "custom" | "url";
+  topic: string;
+  youtubeUrl: string;
+  targetDuration: number;
+  voiceKey: VoiceKey;
+  animationStyle: StoryAnimationStyle;
+  captionStyle: CaptionStyle;
+  musicPreset: MusicPreset;
+  musicVolume: number;
+  musicAutoDuck: boolean;
+  addSfxHook: boolean;
+  pacingSpeed: PacingSpeed;
+  titleOverlayMode: TitleOverlayMode;
+  watermarkText: string;
+}
+
+export interface MusicBreakdownConfig {
+  youtubeUrl: string;
+  angle: BreakdownAngle;
+  customFocus: string;
+  targetDuration: number;
+  voiceKey: VoiceKey;
+  audioMode: BreakdownAudioMode;
+  musicPreset: MusicPreset;
+  musicVolume: number;
+  captionStyle: CaptionStyle;
+  pacingSpeed: PacingSpeed;
+  titleOverlayMode: TitleOverlayMode;
+  watermarkText: string;
+}
+
 export interface ClipGenerationConfig {
   youtubeUrl: string;
   durationPreset: DurationPreset;
@@ -93,6 +149,7 @@ export interface ClipItem {
   musicPreset?: MusicPreset;
   watermarkText?: string;
   titleOverlayMode?: TitleOverlayMode;
+  montageMode?: MontageMode;
   createdAt: string;
   isDemo?: boolean;
 }

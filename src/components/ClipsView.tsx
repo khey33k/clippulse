@@ -215,14 +215,26 @@ export function ClipsView({
               <div className="flex min-w-0 flex-1 flex-col justify-between">
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full bg-gradient-to-r px-2.5 py-0.5 text-[11px] font-black ${scoreColor(
-                        clip.viralScore
-                      )}`}
-                    >
-                      <Flame className="h-3 w-3" />
-                      {clip.viralScore}/100
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full bg-gradient-to-r px-2.5 py-0.5 text-[11px] font-black ${scoreColor(
+                          clip.viralScore
+                        )}`}
+                      >
+                        <Flame className="h-3 w-3" />
+                        {clip.viralScore}/100
+                      </span>
+                      {clip.montageMode === "story_voiceover" && (
+                        <span className="rounded-full bg-pulse-violet/25 px-2 py-0.5 text-[9px] font-bold text-pulse-cyan">
+                          Histoire Voix-Off
+                        </span>
+                      )}
+                      {clip.montageMode === "music_breakdown" && (
+                        <span className="rounded-full bg-pulse-pink/25 px-2 py-0.5 text-[9px] font-bold text-pulse-pink">
+                          Décryptage Clip
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"

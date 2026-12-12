@@ -18,6 +18,8 @@ from models import (
     AutoQueueRequest,
     ClipModel,
     CreateJobRequest,
+    CreateMusicBreakdownRequest,
+    CreateStoryJobRequest,
     EditClipRequest,
     JobResponse,
     ScheduleClipRequest,
@@ -28,7 +30,17 @@ from models import (
 )
 from services.analyzer import detect_viral_scenes, get_active_ai_provider
 from services.editor import render_tiktok_clip
+from services.music_breakdown import (
+    analyze_music_video_with_vision,
+    extract_music_video_keyframes,
+    render_music_breakdown_video,
+)
 from services.scheduler import AutoPublishScheduler
+from services.story_engine import (
+    generate_story_ideas,
+    generate_story_script,
+    render_animated_story_video,
+)
 from services.trends import discover_viral_videos
 from services.youtube import (
     download_video,
@@ -304,6 +316,275 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
         shutil.rmtree(job_work_dir, ignore_errors=True)
 
 
+def _run_story_pipeline(job_id: str, req: CreateStoryJobRequest) -> None:
+    job_work_dir = WORK_DIR / job_id
+    job_work_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        source_video = None
+        source_duration = 0.0
+        source_context = ""
+        source_title = req.topic.strip() or "Histoire Virale"
+        source_url = req.youtube_url.strip()
+
+        if source_url:
+            _update_job(
+                job_id,
+                status="downloading",
+                progress=14,
+                step_label="Analyse de la vidéo source YouTube...",
+            )
+            source_video, segs, meta = _ensure_cached_source(source_url, job_work_dir)
+            source_duration = float(meta.get("duration") or 0)
+            source_title = req.topic.strip() or meta.get("title") or source_title
+            source_context = " ".join(s.text for s in segs if s.text)[:6500]
+            _update_job(
+                job_id,
+                source_title=source_title,
+                source_thumbnail=meta.get("thumbnail"),
+                source_channel=meta.get("channel"),
+            )
+
+        _update_job(
+            job_id,
+            status="analyzing",
+            progress=34,
+            step_label="Écriture IA du script viral scène par scène...",
+        )
+        script = generate_story_script(
+            topic=source_title,
+            target_duration=req.target_duration,
+            source_context=source_context,
+            animation_style=req.animation_style,
+        )
+
+        _update_job(
+            job_id,
+            status="rendering",
+            progress=58,
+            source_title=script.get("title") or source_title,
+            step_label="Voix off neurale FR + animations cinéma 9:16 + mixage...",
+        )
+
+        clip_id = f"story-{uuid.uuid4().hex[:10]}"
+        out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+        out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+
+        _, _, final_dur = render_animated_story_video(
+            script=script,
+            voice_key=req.voice_key,
+            animation_style=req.animation_style,
+            caption_style=req.caption_style,
+            music_preset=req.music_preset,
+            music_volume=req.music_volume,
+            music_auto_duck=req.music_auto_duck,
+            add_sfx_hook=req.add_sfx_hook,
+            pacing_speed=req.pacing_speed,
+            title_overlay_mode=req.title_overlay_mode,
+            watermark_text=req.watermark_text,
+            output_mp4=out_mp4,
+            output_thumb=out_thumb,
+            work_dir=job_work_dir,
+            source_video=source_video,
+            source_duration=source_duration,
+        )
+
+        sb = script.get("score_breakdown") or {}
+        excerpt = " ".join(
+            str(sc.get("narration") or "") for sc in (script.get("scenes") or [])[:2]
+        )[:160]
+
+        clip_item = ClipModel(
+            id=clip_id,
+            title=str(script.get("title") or source_title),
+            hook_text=str(script.get("hook_text") or source_title[:45]),
+            viral_score=int(script.get("viral_score") or 94),
+            score_breakdown=ScoreBreakdown(
+                hook=int(sb.get("hook", 96)),
+                retention=int(sb.get("retention", 94)),
+                emotion=int(sb.get("emotion", 93)),
+                pacing=int(sb.get("pacing", 95)),
+            ),
+            start_time=0.0,
+            end_time=final_dur,
+            duration=final_dur,
+            video_url=f"/media/clips/{clip_id}.mp4",
+            thumbnail_url=f"/media/thumbs/{clip_id}.jpg",
+            source_title=source_title,
+            source_url=source_url,
+            caption_text=str(script.get("caption_text") or ""),
+            hashtags=list(script.get("hashtags") or ["#pourtoi", "#fyp", "#storytime"]),
+            reason=str(script.get("reason") or "Histoire animée avec voix off neurale et sous-titres synchronisés."),
+            transcript_excerpt=excerpt,
+            caption_style=req.caption_style,
+            framing_mode="auto_9_16",
+            music_preset=req.music_preset,
+            watermark_text=req.watermark_text,
+            title_overlay_mode=req.title_overlay_mode,
+            montage_mode="story_voiceover",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+        _append_clips([clip_item])
+        _update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            step_label="Ton histoire animée avec voix off est prête !",
+            clips=[clip_item],
+        )
+    except Exception as exc:
+        _update_job(
+            job_id,
+            status="failed",
+            progress=100,
+            step_label="Échec de la création d'histoire",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(job_work_dir, ignore_errors=True)
+
+
+def _run_music_breakdown_pipeline(
+    job_id: str, req: CreateMusicBreakdownRequest
+) -> None:
+    job_work_dir = WORK_DIR / job_id
+    job_work_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        _update_job(
+            job_id,
+            status="downloading",
+            progress=14,
+            step_label="Téléchargement du clip de musique HD...",
+        )
+        source_video, segs, meta = _ensure_cached_source(req.youtube_url, job_work_dir)
+        video_dur = float(meta.get("duration") or 180.0)
+        _update_job(
+            job_id,
+            source_title=meta.get("title"),
+            source_thumbnail=meta.get("thumbnail"),
+            source_channel=meta.get("channel"),
+            status="transcribing",
+            progress=32,
+            step_label="Extraction des images clés du clip pour analyse visuelle...",
+        )
+
+        keyframes = extract_music_video_keyframes(
+            source_video=source_video,
+            video_duration=video_dur,
+            work_dir=job_work_dir,
+            count=8,
+        )
+
+        _update_job(
+            job_id,
+            status="analyzing",
+            progress=52,
+            step_label="Analyse visuelle IA (Gemini Vision) des symboles & détails cachés...",
+        )
+        lyrics_excerpt = " ".join(s.text for s in segs if s.text)[:2500]
+        script = analyze_music_video_with_vision(
+            source_title=str(meta.get("title") or "Clip Musical"),
+            channel=str(meta.get("channel") or "Artiste"),
+            video_duration=video_dur,
+            keyframes=keyframes,
+            lyrics_excerpt=lyrics_excerpt,
+            angle=req.angle,
+            target_duration=req.target_duration,
+            custom_focus=req.custom_focus,
+        )
+
+        _update_job(
+            job_id,
+            status="rendering",
+            progress=74,
+            step_label="Voix off FR + zooms synchronisés sur les plans du clip + mixage...",
+        )
+
+        clip_id = f"clip-bd-{uuid.uuid4().hex[:8]}"
+        out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+        out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+
+        _, _, final_dur = render_music_breakdown_video(
+            source_video=source_video,
+            video_duration=video_dur,
+            script=script,
+            voice_key=req.voice_key,
+            audio_mode=req.audio_mode,
+            music_preset=req.music_preset,
+            music_volume=req.music_volume,
+            caption_style=req.caption_style,
+            pacing_speed=req.pacing_speed,
+            title_overlay_mode=req.title_overlay_mode,
+            watermark_text=req.watermark_text,
+            output_mp4=out_mp4,
+            output_thumb=out_thumb,
+            work_dir=job_work_dir,
+        )
+
+        sb = script.get("score_breakdown") or {}
+        excerpt = " ".join(
+            str(sc.get("narration") or "") for sc in (script.get("scenes") or [])[:2]
+        )[:160]
+
+        clip_item = ClipModel(
+            id=clip_id,
+            title=str(script.get("title") or f"Décryptage : {meta.get('title')}"),
+            hook_text=str(script.get("hook_text") or "DÉTAILS CACHÉS DU CLIP"),
+            viral_score=int(script.get("viral_score") or 95),
+            score_breakdown=ScoreBreakdown(
+                hook=int(sb.get("hook", 97)),
+                retention=int(sb.get("retention", 95)),
+                emotion=int(sb.get("emotion", 93)),
+                pacing=int(sb.get("pacing", 95)),
+            ),
+            start_time=0.0,
+            end_time=final_dur,
+            duration=final_dur,
+            video_url=f"/media/clips/{clip_id}.mp4",
+            thumbnail_url=f"/media/thumbs/{clip_id}.jpg",
+            source_title=str(meta.get("title") or "Clip Musical"),
+            source_url=req.youtube_url,
+            caption_text=str(script.get("caption_text") or ""),
+            hashtags=list(
+                script.get("hashtags")
+                or ["#pourtoi", "#fyp", "#decryptage", "#clip", "#rapfrancais"]
+            ),
+            reason=str(
+                script.get("reason")
+                or "Décryptage visuel plan par plan synchronisé sur les scènes clés du clip."
+            ),
+            transcript_excerpt=excerpt,
+            caption_style=req.caption_style,
+            framing_mode="auto_9_16",
+            music_preset=req.music_preset,
+            watermark_text=req.watermark_text,
+            title_overlay_mode=req.title_overlay_mode,
+            montage_mode="music_breakdown",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+        _append_clips([clip_item])
+        _update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            step_label="Ton décryptage de clip est prêt !",
+            clips=[clip_item],
+        )
+    except Exception as exc:
+        _update_job(
+            job_id,
+            status="failed",
+            progress=100,
+            step_label="Échec du décryptage de clip",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(job_work_dir, ignore_errors=True)
+
+
 class AiKeyRequest(BaseModel):
     provider: str = "gemini"
     api_key: str = ""
@@ -341,6 +622,56 @@ def save_ai_key(payload: AiKeyRequest):
 
     _write_env_key(env_name, key)
     return health()
+
+
+@app.get("/api/story/ideas")
+def get_story_ideas(category: str = Query(default="all")):
+    return {"ideas": generate_story_ideas(category=category)}
+
+
+@app.post("/api/jobs/story")
+def create_story_job(req: CreateStoryJobRequest):
+    if shutil.which("ffmpeg") is None:
+        raise HTTPException(status_code=503, detail="ffmpeg non installé.")
+    if not req.topic.strip() and not req.youtube_url.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Indique une idée d'histoire, choisis une suggestion ou colle un lien YouTube.",
+        )
+
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = JobResponse(
+        job_id=job_id,
+        status="queued",
+        progress=5,
+        step_label="Préparation du studio Histoire Animée + Voix Off...",
+        clips=[],
+    )
+    threading.Thread(
+        target=_run_story_pipeline, args=(job_id, req), daemon=True
+    ).start()
+    return {"job_id": job_id}
+
+
+@app.post("/api/jobs/music-breakdown")
+def create_music_breakdown_job(req: CreateMusicBreakdownRequest):
+    if shutil.which("ffmpeg") is None or shutil.which("yt-dlp") is None:
+        raise HTTPException(
+            status_code=503, detail="ffmpeg ou yt-dlp non installé."
+        )
+
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = JobResponse(
+        job_id=job_id,
+        status="queued",
+        progress=5,
+        step_label="Initialisation du décryptage visuel de clip...",
+        clips=[],
+    )
+    threading.Thread(
+        target=_run_music_breakdown_pipeline, args=(job_id, req), daemon=True
+    ).start()
+    return {"job_id": job_id}
 
 
 @app.post("/api/jobs")

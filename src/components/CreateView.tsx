@@ -2,15 +2,18 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AudioLines,
   AtSign,
+  BookOpen,
   CheckCircle2,
   ClipboardPaste,
   Clock,
+  Disc3,
   Eye,
   Film,
   Loader2,
   Music2,
   Pause,
   Play,
+  Scissors,
   Sliders,
   Sparkles,
   Volume2,
@@ -19,6 +22,8 @@ import {
   Zap,
 } from "lucide-react";
 import { LivePhonePreview } from "@/components/LivePhonePreview";
+import { MusicBreakdownPanel } from "@/components/MusicBreakdownPanel";
+import { StoryStudioPanel } from "@/components/StoryStudioPanel";
 import {
   CAPTION_STYLES,
   CREATOR_PRESETS,
@@ -31,14 +36,23 @@ import {
   ClipGenerationConfig,
   FramingMode,
   JobStatus,
+  MontageMode,
+  MusicBreakdownConfig,
   MusicPreset,
   PacingSpeed,
+  StoryGenerationConfig,
   TargetPlatform,
 } from "@/types/clip";
 
 interface CreateViewProps {
+  montageMode: MontageMode;
+  onChangeMontageMode: (mode: MontageMode) => void;
   config: ClipGenerationConfig;
   onChangeConfig: (next: ClipGenerationConfig) => void;
+  storyConfig: StoryGenerationConfig;
+  onChangeStoryConfig: (next: StoryGenerationConfig) => void;
+  breakdownConfig: MusicBreakdownConfig;
+  onChangeBreakdownConfig: (next: MusicBreakdownConfig) => void;
   onGenerate: () => void;
   activeJob: JobStatus | null;
   isGenerating: boolean;
@@ -69,8 +83,14 @@ const PLATFORM_OPTIONS: Array<{ id: TargetPlatform; label: string }> = [
 ];
 
 export function CreateView({
+  montageMode,
+  onChangeMontageMode,
   config,
   onChangeConfig,
+  storyConfig,
+  onChangeStoryConfig,
+  breakdownConfig,
+  onChangeBreakdownConfig,
   onGenerate,
   activeJob,
   isGenerating,
@@ -84,6 +104,30 @@ export function CreateView({
     () => extractYoutubeId(config.youtubeUrl),
     [config.youtubeUrl]
   );
+
+  const breakdownYoutubeId = useMemo(
+    () => extractYoutubeId(breakdownConfig.youtubeUrl),
+    [breakdownConfig.youtubeUrl]
+  );
+
+  const storyReady =
+    storyConfig.sourceMode === "url"
+      ? Boolean(extractYoutubeId(storyConfig.youtubeUrl))
+      : Boolean(storyConfig.topic.trim());
+
+  const canGenerate =
+    montageMode === "best_moments"
+      ? Boolean(youtubeId)
+      : montageMode === "story_voiceover"
+      ? storyReady
+      : Boolean(breakdownYoutubeId);
+
+  const ctaLabel =
+    montageMode === "best_moments"
+      ? `Générer ${config.clipCount} clip${config.clipCount > 1 ? "s" : ""} Pour Toi`
+      : montageMode === "story_voiceover"
+      ? `Créer l'Histoire Animée (${storyConfig.targetDuration}s)`
+      : `Décrypter le Clip Musical (${breakdownConfig.targetDuration}s)`;
 
   useEffect(() => {
     return () => stopMusicPreview();
@@ -161,19 +205,19 @@ export function CreateView({
 
       <button
         type="button"
-        disabled={!youtubeId || isGenerating}
+        disabled={!canGenerate || isGenerating}
         onClick={onGenerate}
         className="btn-tiktok flex w-full items-center justify-center gap-2.5 rounded-2xl px-5 py-4 text-[15px] font-extrabold tracking-tight text-white shadow-neonPink disabled:cursor-not-allowed disabled:opacity-40"
       >
         {isGenerating ? (
           <>
             <Loader2 className="h-5 w-5 animate-spin" />
-            Création des clips viraux...
+            Production vidéo en cours...
           </>
         ) : (
           <>
             <Sparkles className="h-5 w-5" />
-            Générer {config.clipCount} clip{config.clipCount > 1 ? "s" : ""} Pour Toi
+            {ctaLabel}
           </>
         )}
       </button>
@@ -215,11 +259,111 @@ export function CreateView({
       {/* Collapsible Live iPhone 18 Pro Preview on Mobile */}
       {showMobilePreview && (
         <div className="studio-card rounded-3xl p-4 lg:hidden">
-          <LivePhonePreview config={config} compact />
+          <LivePhonePreview
+            config={config}
+            compact
+            montageMode={montageMode}
+            overrideYoutubeUrl={
+              montageMode === "music_breakdown"
+                ? breakdownConfig.youtubeUrl
+                : montageMode === "story_voiceover"
+                ? storyConfig.youtubeUrl
+                : config.youtubeUrl
+            }
+            overrideTitle={
+              montageMode === "story_voiceover" ? storyConfig.topic : undefined
+            }
+            overrideWatermark={
+              montageMode === "story_voiceover"
+                ? storyConfig.watermarkText
+                : montageMode === "music_breakdown"
+                ? breakdownConfig.watermarkText
+                : config.watermarkText
+            }
+            overrideDuration={
+              montageMode === "story_voiceover"
+                ? storyConfig.targetDuration
+                : montageMode === "music_breakdown"
+                ? breakdownConfig.targetDuration
+                : undefined
+            }
+          />
         </div>
       )}
 
-      {/* 1-Click Pro Creator Presets Rail */}
+      {/* 3-MODE PRO STUDIO SWITCHER */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        {[
+          {
+            id: "best_moments" as const,
+            title: "Meilleurs Moments",
+            subtitle: "Lien YouTube → Clips viraux 9:16",
+            icon: Scissors,
+            badge: "Auto-Cut IA",
+          },
+          {
+            id: "story_voiceover" as const,
+            title: "Histoire + Voix Off",
+            subtitle: "Idées IA / sujet / lien → Animation",
+            icon: BookOpen,
+            badge: "Voix Neurale FR",
+          },
+          {
+            id: "music_breakdown" as const,
+            title: "Décryptage Clip",
+            subtitle: "Ex : PNL, Rap → Secrets & Zooms",
+            icon: Disc3,
+            badge: "Gemini Vision",
+          },
+        ].map((mode) => {
+          const Icon = mode.icon;
+          const active = montageMode === mode.id;
+          return (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => onChangeMontageMode(mode.id)}
+              className={`group flex items-start gap-3 rounded-3xl border p-3.5 text-left transition active:scale-[0.99] ${
+                active
+                  ? "border-pulse-cyan/70 bg-gradient-to-br from-pulse-pink/15 via-[#131320] to-pulse-cyan/15 shadow-neonCyan"
+                  : "border-white/10 bg-white/[0.03] hover:border-white/20"
+              }`}
+            >
+              <div
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl transition ${
+                  active
+                    ? "bg-gradient-to-tr from-pulse-pink to-pulse-cyan text-white shadow"
+                    : "bg-white/[0.06] text-zinc-400 group-hover:text-white"
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate text-sm font-black text-white">
+                    {mode.title}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-zinc-400">
+                  {mode.subtitle}
+                </p>
+                <span
+                  className={`mt-1.5 inline-block rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+                    active
+                      ? "bg-pulse-cyan/20 text-pulse-cyan"
+                      : "bg-white/[0.06] text-zinc-500"
+                  }`}
+                >
+                  {mode.badge}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 1-Click Pro Creator Presets Rail (for Best Moments mode) */}
+      {montageMode === "best_moments" && (
       <div className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto pb-1">
         {CREATOR_PRESETS.map((preset) => (
           <button
@@ -236,11 +380,28 @@ export function CreateView({
           </button>
         ))}
       </div>
+      )}
 
       {/* Responsive 2-Column Desktop Studio / Single-Column iPhone 18 Pro */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         {/* LEFT COLUMN: Controls (8 cols on Desktop) */}
         <div className="space-y-5 lg:col-span-7 xl:col-span-8">
+          {montageMode === "story_voiceover" && (
+            <StoryStudioPanel
+              config={storyConfig}
+              onChange={onChangeStoryConfig}
+            />
+          )}
+
+          {montageMode === "music_breakdown" && (
+            <MusicBreakdownPanel
+              config={breakdownConfig}
+              onChange={onChangeBreakdownConfig}
+            />
+          )}
+
+          {montageMode === "best_moments" && (
+          <>
           {/* 1. YouTube Source Card */}
           <section className="studio-card rounded-3xl p-4 sm:p-5">
             <div className="mb-3.5 flex items-center justify-between gap-2">
@@ -877,6 +1038,8 @@ export function CreateView({
               })}
             </div>
           </section>
+          </>
+          )}
 
           {/* Mobile CTA (visible on iPhone / tablet only) */}
           <div className="pb-2 lg:hidden">{renderGenerateButton()}</div>
@@ -885,7 +1048,34 @@ export function CreateView({
         {/* RIGHT COLUMN: Sticky Live iPhone 18 Pro Studio Preview + CTA (Desktop only) */}
         <aside className="hidden lg:sticky lg:top-6 lg:col-span-5 lg:block xl:col-span-4">
           <div className="studio-card space-y-5 rounded-3xl p-5">
-            <LivePhonePreview config={config} />
+            <LivePhonePreview
+              config={config}
+              montageMode={montageMode}
+              overrideYoutubeUrl={
+                montageMode === "music_breakdown"
+                  ? breakdownConfig.youtubeUrl
+                  : montageMode === "story_voiceover"
+                  ? storyConfig.youtubeUrl
+                  : config.youtubeUrl
+              }
+              overrideTitle={
+                montageMode === "story_voiceover" ? storyConfig.topic : undefined
+              }
+              overrideWatermark={
+                montageMode === "story_voiceover"
+                  ? storyConfig.watermarkText
+                  : montageMode === "music_breakdown"
+                  ? breakdownConfig.watermarkText
+                  : config.watermarkText
+              }
+              overrideDuration={
+                montageMode === "story_voiceover"
+                  ? storyConfig.targetDuration
+                  : montageMode === "music_breakdown"
+                  ? breakdownConfig.targetDuration
+                  : undefined
+              }
+            />
             <div className="border-t border-white/[0.08] pt-4">
               {renderGenerateButton()}
             </div>

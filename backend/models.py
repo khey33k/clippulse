@@ -17,6 +17,11 @@ MusicPreset = Literal[
 ]
 ScheduleStatus = Literal["scheduled", "publishing", "published", "failed"]
 TikTokPostMode = Literal["inbox_draft", "direct_post"]
+MontageMode = Literal["best_moments", "story_voiceover", "music_breakdown"]
+VoiceKey = Literal["henri", "remy", "denise", "vivienne"]
+StoryAnimationStyle = Literal["ai_cinematic", "comic_dark", "youtube_broll"]
+BreakdownAngle = Literal["all_secrets", "hidden_symbols", "cinema_refs", "story_theory"]
+BreakdownAudioMode = Literal["original_clip_audio", "royalty_free_bed"]
 
 
 class CreateJobRequest(BaseModel):
@@ -37,6 +42,37 @@ class CreateJobRequest(BaseModel):
     music_volume: float = Field(default=0.22, ge=0.05, le=0.6)
     music_auto_duck: bool = True
     add_sfx_hook: bool = True
+
+
+class CreateStoryJobRequest(BaseModel):
+    topic: str = ""
+    youtube_url: str = ""
+    target_duration: int = Field(default=45, ge=15, le=120)
+    voice_key: VoiceKey = "henri"
+    animation_style: StoryAnimationStyle = "ai_cinematic"
+    caption_style: CaptionStyle = "hormozi"
+    music_preset: MusicPreset = "suspense_story"
+    music_volume: float = Field(default=0.22, ge=0.05, le=0.55)
+    music_auto_duck: bool = True
+    add_sfx_hook: bool = True
+    pacing_speed: float = Field(default=1.05, ge=1.0, le=1.2)
+    title_overlay_mode: TitleOverlayMode = "hook_3s"
+    watermark_text: str = "@clip.rd"
+
+
+class CreateMusicBreakdownRequest(BaseModel):
+    youtube_url: str
+    angle: BreakdownAngle = "all_secrets"
+    custom_focus: str = ""
+    target_duration: int = Field(default=45, ge=20, le=120)
+    voice_key: VoiceKey = "henri"
+    audio_mode: BreakdownAudioMode = "original_clip_audio"
+    music_preset: MusicPreset = "luxury_trap"
+    music_volume: float = Field(default=0.2, ge=0.05, le=0.45)
+    caption_style: CaptionStyle = "hormozi"
+    pacing_speed: float = Field(default=1.05, ge=1.0, le=1.2)
+    title_overlay_mode: TitleOverlayMode = "full_video"
+    watermark_text: str = "@clip.rd"
 
 
 class EditClipRequest(BaseModel):
@@ -86,6 +122,7 @@ class ClipModel(BaseModel):
     music_preset: MusicPreset = "auto_ai"
     watermark_text: str = "@clip.rd"
     title_overlay_mode: TitleOverlayMode = "hook_3s"
+    montage_mode: MontageMode = "best_moments"
     created_at: str
 
 

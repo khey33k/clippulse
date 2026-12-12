@@ -9,11 +9,16 @@ import {
   Volume2,
 } from "lucide-react";
 import { CAPTION_STYLES, extractYoutubeId, MUSIC_TRACKS } from "@/data/demoData";
-import { ClipGenerationConfig } from "@/types/clip";
+import { ClipGenerationConfig, MontageMode } from "@/types/clip";
 
 interface LivePhonePreviewProps {
   config: ClipGenerationConfig;
   compact?: boolean;
+  montageMode?: MontageMode;
+  overrideYoutubeUrl?: string;
+  overrideTitle?: string;
+  overrideWatermark?: string;
+  overrideDuration?: number;
 }
 
 const DEMO_WORDS = ["CE", "MOMENT", "VA", "PERCER", "LES", "POUR TOI"];
@@ -21,6 +26,11 @@ const DEMO_WORDS = ["CE", "MOMENT", "VA", "PERCER", "LES", "POUR TOI"];
 export function LivePhonePreview({
   config,
   compact = false,
+  montageMode = "best_moments",
+  overrideYoutubeUrl,
+  overrideTitle,
+  overrideWatermark,
+  overrideDuration,
 }: LivePhonePreviewProps) {
   const [activeWordIdx, setActiveWordIdx] = useState(0);
   const [showSafeZone, setShowSafeZone] = useState(true);
@@ -32,14 +42,32 @@ export function LivePhonePreview({
     return () => window.clearInterval(id);
   }, [config.pacingSpeed]);
 
-  const youtubeId = useMemo(
-    () => extractYoutubeId(config.youtubeUrl),
-    [config.youtubeUrl]
-  );
+  const effectiveUrl = overrideYoutubeUrl ?? config.youtubeUrl;
+  const youtubeId = useMemo(() => extractYoutubeId(effectiveUrl), [effectiveUrl]);
+  const effectiveWatermark = overrideWatermark ?? config.watermarkText;
 
   const previewImage = youtubeId
     ? `https://img.youtube.com/vi/${youtubeId}/hqdefault.jpg`
+    : montageMode === "story_voiceover"
+    ? "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=720&auto=format&fit=crop&q=80"
+    : montageMode === "music_breakdown"
+    ? "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=720&auto=format&fit=crop&q=80"
     : "https://images.unsplash.com/photo-1590602847861-f357a9332bbc?w=720&auto=format&fit=crop&q=80";
+
+  const hookBannerLabel =
+    overrideTitle?.trim() ||
+    (montageMode === "music_breakdown"
+      ? "LES SECRETS CACHÉS DE CE CLIP 🔥"
+      : montageMode === "story_voiceover"
+      ? "L'HISTOIRE VRAIE QUE PERSONNE CONNAÎT"
+      : "ATTENDS LA FIN 🔥");
+
+  const chapterBadge =
+    montageMode === "music_breakdown"
+      ? "SYMBOLE CACHÉ #1"
+      : montageMode === "story_voiceover"
+      ? "ACTE 1 • LE SECRET"
+      : null;
 
   const captionStyleMeta =
     CAPTION_STYLES.find((c) => c.id === config.captionStyle) || CAPTION_STYLES[0];
@@ -56,8 +84,11 @@ export function LivePhonePreview({
             Aperçu Live 9:16
           </p>
           <p className="text-[11px] text-zinc-400">
-            Format iPhone 18 Pro • {config.minDuration}s–{config.maxDuration}s •{" "}
-            {config.pacingSpeed}x
+            iPhone 18 Pro •{" "}
+            {overrideDuration
+              ? `~${overrideDuration}s`
+              : `${config.minDuration}s–${config.maxDuration}s`}{" "}
+            • {config.pacingSpeed}x
           </p>
         </div>
         <button
@@ -137,10 +168,15 @@ export function LivePhonePreview({
           </div>
 
           {config.addHookBanner && config.titleOverlayMode !== "none" && (
-            <div className="absolute inset-x-4 top-12 z-20 flex justify-center">
-              <div className="rounded-xl bg-gradient-to-r from-pulse-pink to-rose-500 px-3 py-1.5 text-center text-[10px] font-black uppercase tracking-wide text-white shadow-neonPink">
-                ATTENDS LA FIN 🔥
+            <div className="absolute inset-x-4 top-12 z-20 flex flex-col items-center gap-1.5">
+              <div className="line-clamp-2 rounded-xl bg-gradient-to-r from-pulse-pink to-rose-500 px-3 py-1.5 text-center text-[10px] font-black uppercase tracking-wide text-white shadow-neonPink">
+                {hookBannerLabel}
               </div>
+              {chapterBadge && (
+                <div className="rounded-full border border-pulse-cyan/60 bg-black/75 px-2.5 py-0.5 text-[8px] font-black tracking-wider text-pulse-cyan backdrop-blur">
+                  {chapterBadge}
+                </div>
+              )}
             </div>
           )}
 
@@ -163,10 +199,10 @@ export function LivePhonePreview({
           )}
 
           {/* Small Bottom-Center Watermark (@clip.rd) */}
-          {config.watermarkText.trim() && (
+          {effectiveWatermark.trim() && (
             <div className="pointer-events-none absolute inset-x-0 bottom-14 z-20 flex justify-center">
               <span className="text-[9px] font-bold tracking-wide text-white/80 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-                {config.watermarkText}
+                {effectiveWatermark}
               </span>
             </div>
           )}

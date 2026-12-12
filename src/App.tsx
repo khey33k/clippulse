@@ -19,6 +19,8 @@ import {
   getJobStatus,
   scheduleClipOnServer,
   startClipJob,
+  startMusicBreakdownJob,
+  startStoryJob,
 } from "@/lib/api";
 import {
   AppTab,
@@ -28,6 +30,9 @@ import {
   DurationPreset,
   EditClipPayload,
   JobStatus,
+  MontageMode,
+  MusicBreakdownConfig,
+  StoryGenerationConfig,
 } from "@/types/clip";
 
 const STORAGE_KEY_CLIPS = "clippulse_saved_clips_v1";
@@ -53,12 +58,51 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
   addSfxHook: true,
 };
 
+const DEFAULT_STORY_CONFIG: StoryGenerationConfig = {
+  sourceMode: "suggested",
+  topic: "Le braquage impossible des diamants d'Anvers (100M€ volés sans arme)",
+  youtubeUrl: "",
+  targetDuration: 45,
+  voiceKey: "henri",
+  animationStyle: "ai_cinematic",
+  captionStyle: "hormozi",
+  musicPreset: "suspense_story",
+  musicVolume: 0.22,
+  musicAutoDuck: true,
+  addSfxHook: true,
+  pacingSpeed: 1.05,
+  titleOverlayMode: "hook_3s",
+  watermarkText: "@clip.rd",
+};
+
+const DEFAULT_BREAKDOWN_CONFIG: MusicBreakdownConfig = {
+  youtubeUrl: "",
+  angle: "all_secrets",
+  customFocus: "",
+  targetDuration: 45,
+  voiceKey: "henri",
+  audioMode: "original_clip_audio",
+  musicPreset: "luxury_trap",
+  musicVolume: 0.2,
+  captionStyle: "hormozi",
+  pacingSpeed: 1.05,
+  titleOverlayMode: "full_video",
+  watermarkText: "@clip.rd",
+};
+
 export default function App() {
   const [routePath, setRoutePath] = useState<string>(() =>
     window.location.pathname.replace(/\/+$/, "") || "/"
   );
   const [activeTab, setActiveTab] = useState<AppTab>("create");
+  const [montageMode, setMontageMode] = useState<MontageMode>("best_moments");
   const [config, setConfig] = useState<ClipGenerationConfig>(DEFAULT_CONFIG);
+  const [storyConfig, setStoryConfig] = useState<StoryGenerationConfig>(
+    DEFAULT_STORY_CONFIG
+  );
+  const [breakdownConfig, setBreakdownConfig] = useState<MusicBreakdownConfig>(
+    DEFAULT_BREAKDOWN_CONFIG
+  );
   const [clips, setClips] = useState<ClipItem[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_CLIPS);
@@ -163,7 +207,12 @@ export default function App() {
     });
 
     try {
-      const { jobId } = await startClipJob(config);
+      const { jobId } =
+        montageMode === "story_voiceover"
+          ? await startStoryJob(storyConfig)
+          : montageMode === "music_breakdown"
+          ? await startMusicBreakdownJob(breakdownConfig)
+          : await startClipJob(config);
 
       const poll = async () => {
         const status = await getJobStatus(jobId);
@@ -174,7 +223,13 @@ export default function App() {
           setIsGenerating(false);
           setActiveJob(null);
           setActiveTab("clips");
-          showToast(`${status.clips.length} clips MP4 9:16 générés !`);
+          showToast(
+            montageMode === "story_voiceover"
+              ? "Ton histoire animée + voix off est prête !"
+              : montageMode === "music_breakdown"
+              ? "Ton décryptage visuel du clip est prêt !"
+              : `${status.clips.length} clips MP4 9:16 générés !`
+          );
           return;
         }
 
@@ -370,8 +425,14 @@ export default function App() {
 
           {activeTab === "create" && (
             <CreateView
+              montageMode={montageMode}
+              onChangeMontageMode={setMontageMode}
               config={config}
               onChangeConfig={setConfig}
+              storyConfig={storyConfig}
+              onChangeStoryConfig={setStoryConfig}
+              breakdownConfig={breakdownConfig}
+              onChangeBreakdownConfig={setBreakdownConfig}
               onGenerate={handleGenerate}
               activeJob={activeJob}
               isGenerating={isGenerating}
