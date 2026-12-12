@@ -17,7 +17,7 @@ MusicPreset = Literal[
 ]
 ScheduleStatus = Literal["scheduled", "publishing", "published", "failed"]
 TikTokPostMode = Literal["inbox_draft", "direct_post"]
-MontageMode = Literal["best_moments", "story_voiceover", "music_breakdown"]
+MontageMode = Literal["best_moments", "story_voiceover", "music_breakdown", "motion_2d"]
 VoiceKey = Literal["henri", "remy", "denise", "vivienne"]
 StoryAnimationStyle = Literal["ai_cinematic", "comic_dark", "youtube_broll"]
 BreakdownAngle = Literal["all_secrets", "hidden_symbols", "cinema_refs", "story_theory"]
@@ -72,6 +72,18 @@ class CreateMusicBreakdownRequest(BaseModel):
     caption_style: CaptionStyle = "hormozi"
     pacing_speed: float = Field(default=1.05, ge=1.0, le=1.2)
     title_overlay_mode: TitleOverlayMode = "full_video"
+    watermark_text: str = "@clip.rd"
+
+
+class CreateMoraleJobRequest(BaseModel):
+    topic: str = ""
+    youtube_url: str = ""
+    target_duration: int = Field(default=50, ge=20, le=120)
+    voice_key: VoiceKey = "henri"
+    music_preset: MusicPreset = "suspense_story"
+    music_volume: float = Field(default=0.18, ge=0.05, le=0.45)
+    music_auto_duck: bool = True
+    pacing_speed: float = Field(default=1.0, ge=0.95, le=1.15)
     watermark_text: str = "@clip.rd"
 
 

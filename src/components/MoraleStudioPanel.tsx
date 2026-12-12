@@ -1,0 +1,322 @@
+import { useEffect, useState } from "react";
+import {
+  AtSign,
+  Brain,
+  ClipboardPaste,
+  Clock,
+  Lightbulb,
+  Loader2,
+  Mic,
+  Music2,
+  RefreshCw,
+  Sparkles,
+  Youtube,
+} from "lucide-react";
+import { extractYoutubeId, MUSIC_TRACKS } from "@/data/demoData";
+import { fetchMoraleIdeas } from "@/lib/api";
+import { MoraleGenerationConfig, MoraleIdea, VoiceKey } from "@/types/clip";
+
+interface MoraleStudioPanelProps {
+  config: MoraleGenerationConfig;
+  onChange: (next: MoraleGenerationConfig) => void;
+}
+
+const CATEGORIES = [
+  { id: "all", label: "Tout 🔥" },
+  { id: "psycho", label: "Psychologie" },
+  { id: "mindset", label: "Mindset" },
+  { id: "relations", label: "Relations" },
+  { id: "discipline", label: "Discipline" },
+  { id: "philo", label: "Philosophie" },
+];
+
+const VOICES: Array<{ id: VoiceKey; name: string; desc: string }> = [
+  { id: "henri", name: "Henri (Grave)", desc: "Voix calme MoraleCachée" },
+  { id: "remy", name: "Rémy (Moderne)", desc: "Narration fluide" },
+  { id: "denise", name: "Denise (Douce)", desc: "Psychologie & bien-être" },
+  { id: "vivienne", name: "Vivienne", desc: "Expressive & posée" },
+];
+
+export function MoraleStudioPanel({ config, onChange }: MoraleStudioPanelProps) {
+  const [category, setCategory] = useState("all");
+  const [ideas, setIdeas] = useState<MoraleIdea[]>([]);
+  const [loadingIdeas, setLoadingIdeas] = useState(false);
+
+  const ytId = extractYoutubeId(config.youtubeUrl);
+
+  const loadIdeas = async (cat: string) => {
+    setLoadingIdeas(true);
+    const list = await fetchMoraleIdeas(cat);
+    setIdeas(list);
+    setLoadingIdeas(false);
+  };
+
+  useEffect(() => {
+    loadIdeas(category);
+  }, [category]);
+
+  return (
+    <div className="space-y-5">
+      {/* 1. Source de la Parabole / Morale */}
+      <section className="studio-card rounded-3xl p-4 sm:p-5">
+        <div className="mb-3.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/30">
+              <Brain className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                1. Parabole / Leçon style « Morale Cachée »
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Animation 2D 30fps : grille sombre, thermomètre, jauges, personnage
+                &amp; texte blanc/jaune en haut
+              </p>
+            </div>
+          </div>
+          <span className="hidden rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-300 sm:inline-flex">
+            2D Vector 30fps
+          </span>
+        </div>
+
+        {/* 3 Source Mode Tabs */}
+        <div className="mb-4 grid grid-cols-3 gap-1.5 rounded-2xl border border-white/10 bg-black/45 p-1">
+          {[
+            { id: "suggested" as const, label: "Idées Morale IA", icon: Lightbulb },
+            { id: "custom" as const, label: "Mon sujet", icon: Sparkles },
+            { id: "url" as const, label: "Lien YouTube", icon: Youtube },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = config.sourceMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onChange({ ...config, sourceMode: tab.id })}
+                className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+                  active
+                    ? "bg-amber-400 text-black shadow"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {config.sourceMode === "suggested" && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+                {CATEGORIES.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCategory(c.id)}
+                    className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                      category === c.id
+                        ? "border-amber-400 bg-amber-400/15 text-amber-200"
+                        : "border-white/10 bg-white/[0.03] text-zinc-400"
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => loadIdeas(category)}
+                className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-white/10"
+              >
+                <RefreshCw className={`h-3 w-3 ${loadingIdeas ? "animate-spin" : ""}`} />
+                Idées IA
+              </button>
+            </div>
+
+            {loadingIdeas ? (
+              <div className="flex items-center justify-center py-8 text-xs text-zinc-400">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-300" />
+                Recherche de paraboles virales...
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {ideas.map((idea) => {
+                  const selected = config.topic === idea.title;
+                  return (
+                    <button
+                      key={idea.id}
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          ...config,
+                          topic: idea.title,
+                          targetDuration: idea.durationRec || 50,
+                        })
+                      }
+                      className={`flex flex-col justify-between rounded-2xl border p-3 text-left transition ${
+                        selected
+                          ? "border-amber-400 bg-amber-400/10 shadow-[0_0_20px_-6px_rgba(250,204,21,0.4)]"
+                          : "border-white/10 bg-black/40 hover:border-white/25"
+                      }`}
+                    >
+                      <div>
+                        <span className="inline-block rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
+                          {idea.hook}
+                        </span>
+                        <p className="mt-1.5 text-xs font-bold leading-snug text-white">
+                          {idea.title}
+                        </p>
+                      </div>
+                      <p className="mt-2 line-clamp-2 text-[10px] text-zinc-400">
+                        {idea.why}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {config.sourceMode === "custom" && (
+          <textarea
+            rows={3}
+            value={config.topic}
+            onChange={(e) => onChange({ ...config, topic: e.target.value })}
+            placeholder="Ex : Pourquoi la grenouille ne saute pas hors de l'eau chaude, ou L'histoire du bambou chinois qui met 5 ans à pousser..."
+            className="w-full rounded-2xl border border-white/10 bg-black/50 p-3.5 text-sm text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+          />
+        )}
+
+        {config.sourceMode === "url" && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2 rounded-2xl border border-white/10 bg-black/45 p-1.5">
+              <input
+                type="url"
+                value={config.youtubeUrl}
+                onChange={(e) => onChange({ ...config, youtubeUrl: e.target.value })}
+                placeholder="Colle un lien YouTube à transformer en animation 2D Morale..."
+                className="w-full bg-transparent px-3 py-2 text-sm text-white placeholder:text-zinc-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const txt = await navigator.clipboard.readText();
+                    if (txt) onChange({ ...config, youtubeUrl: txt.trim() });
+                  } catch {}
+                }}
+                className="flex shrink-0 items-center gap-1 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold text-white"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5 text-amber-300" />
+                Coller
+              </button>
+            </div>
+            {ytId && (
+              <p className="text-xs text-emerald-400">
+                ✓ Vidéo détectée ({ytId}) — l&apos;IA va en extraire la morale en
+                animation 2D !
+              </p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 2. Voix Off + Durée + Fond sonore + @clip.rd */}
+      <section className="studio-card space-y-4 rounded-3xl p-4 sm:p-5">
+        <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+          <Mic className="h-4 w-4 text-amber-300" />
+          2. Voix Off posée, Durée &amp; Ambiance
+        </h3>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {VOICES.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              onClick={() => onChange({ ...config, voiceKey: v.id })}
+              className={`rounded-2xl border p-2.5 text-left transition ${
+                config.voiceKey === v.id
+                  ? "border-amber-400 bg-amber-400/15"
+                  : "border-white/10 bg-black/35"
+              }`}
+            >
+              <p className="text-xs font-bold text-white">{v.name}</p>
+              <p className="mt-0.5 text-[10px] text-zinc-400">{v.desc}</p>
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-zinc-400">
+            <Clock className="h-3.5 w-3.5 text-amber-300" /> Durée cible
+          </p>
+          <div className="grid grid-cols-4 gap-2">
+            {[
+              { sec: 35, tag: "Court" },
+              { sec: 50, tag: "Idéal Reels" },
+              { sec: 65, tag: "Monétisable" },
+              { sec: 80, tag: "Format 75s" },
+            ].map((d) => (
+              <button
+                key={d.sec}
+                type="button"
+                onClick={() => onChange({ ...config, targetDuration: d.sec })}
+                className={`rounded-2xl border p-2 text-center transition ${
+                  config.targetDuration === d.sec
+                    ? "border-amber-400 bg-amber-400/15 text-white"
+                    : "border-white/10 bg-black/35 text-zinc-400"
+                }`}
+              >
+                <div className="text-sm font-black">{d.sec}s</div>
+                <div className="text-[10px] opacity-80">{d.tag}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 flex items-center gap-1 text-xs font-bold text-zinc-300">
+              <Music2 className="h-3.5 w-3.5 text-amber-300" /> Musique douce en
+              fond
+            </label>
+            <select
+              value={config.musicPreset}
+              onChange={(e) =>
+                onChange({
+                  ...config,
+                  musicPreset: e.target.value as MoraleGenerationConfig["musicPreset"],
+                })
+              }
+              className="w-full rounded-xl border border-white/10 bg-black/55 px-3 py-2 text-xs text-white"
+            >
+              {MUSIC_TRACKS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} — {m.vibe}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1.5 flex items-center gap-1 text-xs font-bold text-zinc-300">
+              <AtSign className="h-3.5 w-3.5 text-pulse-cyan" /> Watermark
+              bas-milieu
+            </label>
+            <input
+              type="text"
+              value={config.watermarkText}
+              onChange={(e) =>
+                onChange({ ...config, watermarkText: e.target.value })
+              }
+              className="w-full rounded-xl border border-white/10 bg-black/55 px-3 py-2 text-xs font-semibold text-white"
+            />
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

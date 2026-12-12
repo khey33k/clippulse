@@ -234,6 +234,11 @@ export function ClipsView({
                           Décryptage Clip
                         </span>
                       )}
+                      {clip.montageMode === "motion_2d" && (
+                        <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[9px] font-bold text-amber-300">
+                          Morale 2D
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1">
                       <button

@@ -4,6 +4,8 @@ import {
   ClipItem,
   EditClipPayload,
   JobStatus,
+  MoraleGenerationConfig,
+  MoraleIdea,
   MusicBreakdownConfig,
   PeakSlot,
   PublishConfig,
@@ -166,6 +168,52 @@ export async function saveAiApiKey(
     schedulerActive: Boolean(data.scheduler_active ?? true),
     version: data.version,
   };
+}
+
+export async function fetchMoraleIdeas(category = "all"): Promise<MoraleIdea[]> {
+  try {
+    const res = await fetch(
+      buildApiUrl(`/api/morale/ideas?category=${encodeURIComponent(category)}`)
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.ideas || []).map((i: Record<string, any>) => ({
+      id: i.id || `m-${Math.random().toString(36).slice(2, 8)}`,
+      category: i.category || "psycho",
+      title: i.title || "",
+      hook: i.hook || "",
+      durationRec: Number(i.duration_rec ?? 50),
+      why: i.why || "",
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function startMoraleJob(
+  config: MoraleGenerationConfig
+): Promise<{ jobId: string }> {
+  const res = await fetch(buildApiUrl("/api/jobs/morale"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      topic: config.topic,
+      youtube_url: config.sourceMode === "url" ? config.youtubeUrl : "",
+      target_duration: config.targetDuration,
+      voice_key: config.voiceKey,
+      music_preset: config.musicPreset,
+      music_volume: config.musicVolume,
+      music_auto_duck: config.musicAutoDuck,
+      pacing_speed: config.pacingSpeed,
+      watermark_text: config.watermarkText,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Erreur serveur (${res.status})`);
+  }
+  const data = await res.json();
+  return { jobId: data.job_id };
 }
 
 export async function fetchStoryIdeas(category = "all"): Promise<StoryIdea[]> {

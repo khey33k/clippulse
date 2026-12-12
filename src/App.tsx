@@ -19,6 +19,7 @@ import {
   getJobStatus,
   scheduleClipOnServer,
   startClipJob,
+  startMoraleJob,
   startMusicBreakdownJob,
   startStoryJob,
 } from "@/lib/api";
@@ -31,6 +32,7 @@ import {
   EditClipPayload,
   JobStatus,
   MontageMode,
+  MoraleGenerationConfig,
   MusicBreakdownConfig,
   StoryGenerationConfig,
 } from "@/types/clip";
@@ -90,6 +92,19 @@ const DEFAULT_BREAKDOWN_CONFIG: MusicBreakdownConfig = {
   watermarkText: "@clip.rd",
 };
 
+const DEFAULT_MORALE_CONFIG: MoraleGenerationConfig = {
+  sourceMode: "suggested",
+  topic: "Pourquoi la grenouille ne saute pas hors de l'eau qui chauffe",
+  youtubeUrl: "",
+  targetDuration: 60,
+  voiceKey: "henri",
+  musicPreset: "suspense_story",
+  musicVolume: 0.18,
+  musicAutoDuck: true,
+  pacingSpeed: 1.0,
+  watermarkText: "@clip.rd",
+};
+
 export default function App() {
   const [routePath, setRoutePath] = useState<string>(() =>
     window.location.pathname.replace(/\/+$/, "") || "/"
@@ -102,6 +117,9 @@ export default function App() {
   );
   const [breakdownConfig, setBreakdownConfig] = useState<MusicBreakdownConfig>(
     DEFAULT_BREAKDOWN_CONFIG
+  );
+  const [moraleConfig, setMoraleConfig] = useState<MoraleGenerationConfig>(
+    DEFAULT_MORALE_CONFIG
   );
   const [clips, setClips] = useState<ClipItem[]>(() => {
     try {
@@ -210,6 +228,8 @@ export default function App() {
       const { jobId } =
         montageMode === "story_voiceover"
           ? await startStoryJob(storyConfig)
+          : montageMode === "motion_2d"
+          ? await startMoraleJob(moraleConfig)
           : montageMode === "music_breakdown"
           ? await startMusicBreakdownJob(breakdownConfig)
           : await startClipJob(config);
@@ -226,6 +246,8 @@ export default function App() {
           showToast(
             montageMode === "story_voiceover"
               ? "Ton histoire animée + voix off est prête !"
+              : montageMode === "motion_2d"
+              ? "Ton animation 2D Morale Cachée est prête !"
               : montageMode === "music_breakdown"
               ? "Ton décryptage visuel du clip est prêt !"
               : `${status.clips.length} clips MP4 9:16 générés !`
@@ -433,6 +455,8 @@ export default function App() {
               onChangeStoryConfig={setStoryConfig}
               breakdownConfig={breakdownConfig}
               onChangeBreakdownConfig={setBreakdownConfig}
+              moraleConfig={moraleConfig}
+              onChangeMoraleConfig={setMoraleConfig}
               onGenerate={handleGenerate}
               activeJob={activeJob}
               isGenerating={isGenerating}

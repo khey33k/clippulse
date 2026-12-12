@@ -25,7 +25,11 @@ export type ScheduleStatus = "scheduled" | "publishing" | "published" | "failed"
 
 export type TikTokPostMode = "inbox_draft" | "direct_post";
 
-export type MontageMode = "best_moments" | "story_voiceover" | "music_breakdown";
+export type MontageMode =
+  | "best_moments"
+  | "story_voiceover"
+  | "music_breakdown"
+  | "motion_2d";
 
 export type VoiceKey = "henri" | "remy" | "denise" | "vivienne";
 
@@ -78,6 +82,28 @@ export interface MusicBreakdownConfig {
   captionStyle: CaptionStyle;
   pacingSpeed: PacingSpeed;
   titleOverlayMode: TitleOverlayMode;
+  watermarkText: string;
+}
+
+export interface MoraleIdea {
+  id: string;
+  category: string;
+  title: string;
+  hook: string;
+  durationRec: number;
+  why: string;
+}
+
+export interface MoraleGenerationConfig {
+  sourceMode: "suggested" | "custom" | "url";
+  topic: string;
+  youtubeUrl: string;
+  targetDuration: number;
+  voiceKey: VoiceKey;
+  musicPreset: MusicPreset;
+  musicVolume: number;
+  musicAutoDuck: boolean;
+  pacingSpeed: PacingSpeed;
   watermarkText: string;
 }
 

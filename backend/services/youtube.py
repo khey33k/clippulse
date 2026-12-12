@@ -23,9 +23,17 @@ def extract_video_id(url: str) -> str:
     raise ValueError("Lien YouTube invalide.")
 
 
+def _ytdlp_js_args() -> List[str]:
+    for node_path in ("/usr/local/bin/node", "/opt/homebrew/bin/node"):
+        if Path(node_path).exists():
+            return ["--js-runtimes", f"node:{node_path}", "--remote-components", "ejs:github"]
+    return []
+
+
 def fetch_video_metadata(youtube_url: str) -> Dict:
     cmd = [
         "yt-dlp",
+        *_ytdlp_js_args(),
         "--dump-single-json",
         "--no-playlist",
         "--no-warnings",
@@ -53,8 +61,9 @@ def download_video(youtube_url: str, output_dir: Path) -> Path:
     max_h = 720 if os.getenv("LOW_MEMORY_MODE") == "1" else 1080
     cmd = [
         "yt-dlp",
+        *_ytdlp_js_args(),
         "-f",
-        f"bestvideo[height<={max_h}][ext=mp4]+bestaudio[ext=m4a]/best[height<={max_h}][ext=mp4]/best",
+        f"bestvideo[height<={max_h}][ext=mp4]+bestaudio[ext=m4a]/best[height<={max_h}][ext=mp4]/b",
         "--merge-output-format",
         "mp4",
         "--no-playlist",

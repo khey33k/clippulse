@@ -3,6 +3,7 @@ import {
   AudioLines,
   AtSign,
   BookOpen,
+  Brain,
   CheckCircle2,
   ClipboardPaste,
   Clock,
@@ -22,6 +23,7 @@ import {
   Zap,
 } from "lucide-react";
 import { LivePhonePreview } from "@/components/LivePhonePreview";
+import { MoraleStudioPanel } from "@/components/MoraleStudioPanel";
 import { MusicBreakdownPanel } from "@/components/MusicBreakdownPanel";
 import { StoryStudioPanel } from "@/components/StoryStudioPanel";
 import {
@@ -37,6 +39,7 @@ import {
   FramingMode,
   JobStatus,
   MontageMode,
+  MoraleGenerationConfig,
   MusicBreakdownConfig,
   MusicPreset,
   PacingSpeed,
@@ -53,6 +56,8 @@ interface CreateViewProps {
   onChangeStoryConfig: (next: StoryGenerationConfig) => void;
   breakdownConfig: MusicBreakdownConfig;
   onChangeBreakdownConfig: (next: MusicBreakdownConfig) => void;
+  moraleConfig: MoraleGenerationConfig;
+  onChangeMoraleConfig: (next: MoraleGenerationConfig) => void;
   onGenerate: () => void;
   activeJob: JobStatus | null;
   isGenerating: boolean;
@@ -91,6 +96,8 @@ export function CreateView({
   onChangeStoryConfig,
   breakdownConfig,
   onChangeBreakdownConfig,
+  moraleConfig,
+  onChangeMoraleConfig,
   onGenerate,
   activeJob,
   isGenerating,
@@ -115,11 +122,18 @@ export function CreateView({
       ? Boolean(extractYoutubeId(storyConfig.youtubeUrl))
       : Boolean(storyConfig.topic.trim());
 
+  const moraleReady =
+    moraleConfig.sourceMode === "url"
+      ? Boolean(extractYoutubeId(moraleConfig.youtubeUrl))
+      : Boolean(moraleConfig.topic.trim());
+
   const canGenerate =
     montageMode === "best_moments"
       ? Boolean(youtubeId)
       : montageMode === "story_voiceover"
       ? storyReady
+      : montageMode === "motion_2d"
+      ? moraleReady
       : Boolean(breakdownYoutubeId);
 
   const ctaLabel =
@@ -127,6 +141,8 @@ export function CreateView({
       ? `Générer ${config.clipCount} clip${config.clipCount > 1 ? "s" : ""} Pour Toi`
       : montageMode === "story_voiceover"
       ? `Créer l'Histoire Animée (${storyConfig.targetDuration}s)`
+      : montageMode === "motion_2d"
+      ? `Créer l'Animation 2D Morale (${moraleConfig.targetDuration}s)`
       : `Décrypter le Clip Musical (${breakdownConfig.targetDuration}s)`;
 
   useEffect(() => {
@@ -291,27 +307,34 @@ export function CreateView({
         </div>
       )}
 
-      {/* 3-MODE PRO STUDIO SWITCHER */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      {/* 4-MODE PRO STUDIO SWITCHER */}
+      <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
         {[
           {
             id: "best_moments" as const,
             title: "Meilleurs Moments",
-            subtitle: "Lien YouTube → Clips viraux 9:16",
+            subtitle: "Lien YouTube → Clips 9:16",
             icon: Scissors,
             badge: "Auto-Cut IA",
           },
           {
+            id: "motion_2d" as const,
+            title: "Morale 2D Animée",
+            subtitle: "Style MoraleCachée 30fps",
+            icon: Brain,
+            badge: "2D Vector",
+          },
+          {
             id: "story_voiceover" as const,
             title: "Histoire + Voix Off",
-            subtitle: "Idées IA / sujet / lien → Animation",
+            subtitle: "Illustrations IA + Narration",
             icon: BookOpen,
-            badge: "Voix Neurale FR",
+            badge: "Voix Neurale",
           },
           {
             id: "music_breakdown" as const,
             title: "Décryptage Clip",
-            subtitle: "Ex : PNL, Rap → Secrets & Zooms",
+            subtitle: "PNL, Rap → Secrets & Zooms",
             icon: Disc3,
             badge: "Gemini Vision",
           },
@@ -386,6 +409,13 @@ export function CreateView({
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         {/* LEFT COLUMN: Controls (8 cols on Desktop) */}
         <div className="space-y-5 lg:col-span-7 xl:col-span-8">
+          {montageMode === "motion_2d" && (
+            <MoraleStudioPanel
+              config={moraleConfig}
+              onChange={onChangeMoraleConfig}
+            />
+          )}
+
           {montageMode === "story_voiceover" && (
             <StoryStudioPanel
               config={storyConfig}

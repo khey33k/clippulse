@@ -116,7 +116,65 @@ export function LivePhonePreview({
         </div>
 
         <div className="relative aspect-[9/19.5] w-full overflow-hidden rounded-[2.35rem] bg-black">
-          {config.framingMode === "blur_cinema" ? (
+          {montageMode === "motion_2d" ? (
+            <div
+              className="relative h-full w-full"
+              style={{
+                backgroundColor: "#2d1d1b",
+                backgroundImage:
+                  "linear-gradient(rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.05) 1px, transparent 1px)",
+                backgroundSize: "24px 24px",
+              }}
+            >
+              {/* Top MoraleCachée bold white/yellow narrative caption */}
+              <div className="absolute inset-x-4 top-12 z-20 text-center">
+                <p className="text-[12px] font-black leading-snug text-white drop-shadow-[0_2px_2px_rgba(0,0,0,0.95)]">
+                  Une liberté qu&apos;on te retire commence toujours par{" "}
+                  <span className="text-amber-300">« ce n&apos;est pas grave »</span>.
+                </p>
+              </div>
+
+              {/* Mini stacked warning pills + minimalist character + thermometer */}
+              <div className="absolute inset-x-0 bottom-16 top-28 flex items-end justify-center gap-3 px-4 pb-6">
+                {/* Minimalist character */}
+                <div className="flex flex-col items-center">
+                  <div className="relative h-6 w-6 rounded-full bg-zinc-950">
+                    <span className="absolute right-1 top-2 h-1 w-1 rounded-full bg-white" />
+                  </div>
+                  <div className="mt-0.5 h-10 w-6 rounded-xl bg-zinc-100" />
+                  <div className="flex gap-0.5">
+                    <div className="h-6 w-2 bg-zinc-900" />
+                    <div className="h-6 w-2 bg-zinc-800" />
+                  </div>
+                </div>
+
+                {/* Stacked pills */}
+                <div className="mb-8 flex flex-col gap-1.5">
+                  <span className="rounded-md bg-red-600 px-2 py-0.5 text-center text-[7px] font-black text-white shadow">
+                    CE N&apos;EST PAS GRAVE
+                  </span>
+                  <span className="rounded-md bg-red-600/90 px-2 py-0.5 text-center text-[7px] font-black text-white shadow">
+                    JUSTE CETTE FOIS
+                  </span>
+                  <span className="rounded-md bg-red-600/80 px-2 py-0.5 text-center text-[7px] font-black text-white shadow">
+                    PETITES CHOSES
+                  </span>
+                </div>
+
+                {/* Thermometer */}
+                <div className="flex flex-col items-center">
+                  <span className="mb-1 text-[8px] font-black text-white">72°</span>
+                  <div className="flex h-24 w-3 flex-col justify-end overflow-hidden rounded-full border border-zinc-400 bg-zinc-200 p-0.5">
+                    <div className="h-3/4 w-full rounded-full bg-gradient-to-t from-red-600 to-rose-400" />
+                  </div>
+                  <div className="-mt-1 h-4 w-4 rounded-full border border-zinc-400 bg-red-600" />
+                </div>
+              </div>
+
+              {/* Floor strip */}
+              <div className="absolute inset-x-0 bottom-0 h-20 bg-[#46291e]" />
+            </div>
+          ) : config.framingMode === "blur_cinema" ? (
             <>
               <img
                 src={previewImage}
@@ -167,7 +225,7 @@ export function LivePhonePreview({
             </span>
           </div>
 
-          {config.addHookBanner && config.titleOverlayMode !== "none" && (
+          {montageMode !== "motion_2d" && config.addHookBanner && config.titleOverlayMode !== "none" && (
             <div className="absolute inset-x-4 top-12 z-20 flex flex-col items-center gap-1.5">
               <div className="line-clamp-2 rounded-xl bg-gradient-to-r from-pulse-pink to-rose-500 px-3 py-1.5 text-center text-[10px] font-black uppercase tracking-wide text-white shadow-neonPink">
                 {hookBannerLabel}
@@ -180,7 +238,7 @@ export function LivePhonePreview({
             </div>
           )}
 
-          {config.captionStyle !== "none" && (
+          {montageMode !== "motion_2d" && config.captionStyle !== "none" && (
             <div className="absolute inset-x-4 bottom-24 z-20 flex flex-wrap items-center justify-center gap-1.5 px-2 text-center">
               {visibleTriplet.map((word, idx) => {
                 const isActive = idx === activeWordIdx;

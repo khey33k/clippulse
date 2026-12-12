@@ -18,6 +18,7 @@ from models import (
     AutoQueueRequest,
     ClipModel,
     CreateJobRequest,
+    CreateMoraleJobRequest,
     CreateMusicBreakdownRequest,
     CreateStoryJobRequest,
     EditClipRequest,
@@ -30,6 +31,11 @@ from models import (
 )
 from services.analyzer import detect_viral_scenes, get_active_ai_provider
 from services.editor import render_tiktok_clip
+from services.motion_explainer import (
+    generate_morale_ideas,
+    generate_morale_script,
+    render_motion_explainer_video,
+)
 from services.music_breakdown import (
     analyze_music_video_with_vision,
     extract_music_video_keyframes,
@@ -585,6 +591,126 @@ def _run_music_breakdown_pipeline(
         shutil.rmtree(job_work_dir, ignore_errors=True)
 
 
+def _run_morale_pipeline(job_id: str, req: CreateMoraleJobRequest) -> None:
+    job_work_dir = WORK_DIR / job_id
+    job_work_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        source_context = ""
+        source_title = req.topic.strip() or "Parabole Morale Cachée"
+        source_url = req.youtube_url.strip()
+
+        if source_url:
+            _update_job(
+                job_id,
+                status="downloading",
+                progress=14,
+                step_label="Lecture de la vidéo source pour extraire la morale...",
+            )
+            _, segs, meta = _ensure_cached_source(source_url, job_work_dir)
+            source_title = req.topic.strip() or meta.get("title") or source_title
+            source_context = " ".join(s.text for s in segs if s.text)[:4500]
+
+        _update_job(
+            job_id,
+            status="analyzing",
+            progress=34,
+            source_title=source_title,
+            step_label="Écriture IA de la parabole & choix des animations 2D...",
+        )
+        script = generate_morale_script(
+            topic=source_title,
+            target_duration=req.target_duration,
+            source_context=source_context,
+        )
+
+        _update_job(
+            job_id,
+            status="rendering",
+            progress=60,
+            source_title=str(script.get("title") or source_title),
+            step_label="Rendu Animation 2D 30fps (grille, jauges, personnage) + Voix FR...",
+        )
+
+        clip_id = f"morale-{uuid.uuid4().hex[:9]}"
+        out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+        out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+
+        _, _, final_dur = render_motion_explainer_video(
+            script=script,
+            voice_key=req.voice_key,
+            music_preset=req.music_preset,
+            music_volume=req.music_volume,
+            music_auto_duck=req.music_auto_duck,
+            pacing_speed=req.pacing_speed,
+            watermark_text=req.watermark_text,
+            output_mp4=out_mp4,
+            output_thumb=out_thumb,
+            work_dir=job_work_dir,
+        )
+
+        sb = script.get("score_breakdown") or {}
+        excerpt = " ".join(
+            str(sc.get("narration") or "") for sc in (script.get("scenes") or [])[:2]
+        )[:160]
+
+        clip_item = ClipModel(
+            id=clip_id,
+            title=str(script.get("title") or source_title),
+            hook_text=str(script.get("hook_text") or source_title[:48]),
+            viral_score=int(script.get("viral_score") or 96),
+            score_breakdown=ScoreBreakdown(
+                hook=int(sb.get("hook", 97)),
+                retention=int(sb.get("retention", 96)),
+                emotion=int(sb.get("emotion", 96)),
+                pacing=int(sb.get("pacing", 94)),
+            ),
+            start_time=0.0,
+            end_time=final_dur,
+            duration=final_dur,
+            video_url=f"/media/clips/{clip_id}.mp4",
+            thumbnail_url=f"/media/thumbs/{clip_id}.jpg",
+            source_title=source_title,
+            source_url=source_url,
+            caption_text=str(script.get("caption_text") or ""),
+            hashtags=list(
+                script.get("hashtags")
+                or ["#pourtoi", "#fyp", "#psychologie", "#morale", "#cliprd"]
+            ),
+            reason=str(
+                script.get("reason")
+                or "Animation 2D minimaliste style MoraleCachée à très fort taux d'enregistrement."
+            ),
+            transcript_excerpt=excerpt,
+            caption_style="hormozi",
+            framing_mode="auto_9_16",
+            music_preset=req.music_preset,
+            watermark_text=req.watermark_text,
+            title_overlay_mode="none",
+            montage_mode="motion_2d",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+        _append_clips([clip_item])
+        _update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            step_label="Ton animation 2D Morale Cachée est prête !",
+            clips=[clip_item],
+        )
+    except Exception as exc:
+        _update_job(
+            job_id,
+            status="failed",
+            progress=100,
+            step_label="Échec de l'animation 2D",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(job_work_dir, ignore_errors=True)
+
+
 class AiKeyRequest(BaseModel):
     provider: str = "gemini"
     api_key: str = ""
@@ -622,6 +748,35 @@ def save_ai_key(payload: AiKeyRequest):
 
     _write_env_key(env_name, key)
     return health()
+
+
+@app.get("/api/morale/ideas")
+def get_morale_ideas(category: str = Query(default="all")):
+    return {"ideas": generate_morale_ideas(category=category)}
+
+
+@app.post("/api/jobs/morale")
+def create_morale_job(req: CreateMoraleJobRequest):
+    if shutil.which("ffmpeg") is None:
+        raise HTTPException(status_code=503, detail="ffmpeg non installé.")
+    if not req.topic.strip() and not req.youtube_url.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Choisis une parabole suggérée, écris ton idée ou colle un lien YouTube.",
+        )
+
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = JobResponse(
+        job_id=job_id,
+        status="queued",
+        progress=5,
+        step_label="Initialisation du moteur Animation 2D Morale Cachée...",
+        clips=[],
+    )
+    threading.Thread(
+        target=_run_morale_pipeline, args=(job_id, req), daemon=True
+    ).start()
+    return {"job_id": job_id}
 
 
 @app.get("/api/story/ideas")
