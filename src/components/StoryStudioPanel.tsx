@@ -43,9 +43,26 @@ const ANIMATION_STYLES: Array<{
   name: string;
   desc: string;
 }> = [
-  { id: "ai_cinematic", name: "Cinéma IA Animé", desc: "Illustrations 9:16 + Ken Burns" },
-  { id: "comic_dark", name: "BD / Manga Sombre", desc: "Style graphic novel néon" },
-  { id: "youtube_broll", name: "Plans Vidéo Source", desc: "Découpe la vidéo YouTube" },
+  {
+    id: "animated_character",
+    name: "Personnages Animés 30fps",
+    desc: "Scènes d'action 2D sans limite (recommandé)",
+  },
+  {
+    id: "ai_cinematic",
+    name: "Cinéma IA + Personnages",
+    desc: "Images IA + personnages animés 30fps",
+  },
+  {
+    id: "comic_dark",
+    name: "BD / Manga Sombre",
+    desc: "Style graphic novel + personnages",
+  },
+  {
+    id: "youtube_broll",
+    name: "Plans Vidéo Source",
+    desc: "Découpe la vidéo YouTube collée",
+  },
 ];
 
 const CATEGORIES = [
@@ -302,7 +319,7 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
           <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-zinc-400">
             <Film className="h-3.5 w-3.5" /> Visuels &amp; Animation 9:16
           </p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2">
             {ANIMATION_STYLES.map((st) => (
               <button
                 key={st.id}

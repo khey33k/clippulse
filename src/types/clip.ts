@@ -33,7 +33,11 @@ export type MontageMode =
 
 export type VoiceKey = "henri" | "remy" | "denise" | "vivienne";
 
-export type StoryAnimationStyle = "ai_cinematic" | "comic_dark" | "youtube_broll";
+export type StoryAnimationStyle =
+  | "animated_character"
+  | "ai_cinematic"
+  | "comic_dark"
+  | "youtube_broll";
 
 export type BreakdownAngle =
   | "all_secrets"

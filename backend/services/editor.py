@@ -731,13 +731,13 @@ def render_tiktok_clip(
 
     hook_input_idx: Optional[int] = None
     if hook_overlay is not None:
-        cmd.extend(["-i", str(hook_overlay[0])])
+        cmd.extend(["-loop", "1", "-i", str(hook_overlay[0])])
         hook_input_idx = next_input_idx
         next_input_idx += 1
 
     watermark_input_idx: Optional[int] = None
     if watermark_png is not None and watermark_png.exists():
-        cmd.extend(["-i", str(watermark_png)])
+        cmd.extend(["-loop", "1", "-i", str(watermark_png)])
         watermark_input_idx = next_input_idx
         next_input_idx += 1
 
@@ -753,12 +753,12 @@ def render_tiktok_clip(
     if hook_input_idx is not None and hook_overlay is not None:
         _, h_start, h_end = hook_overlay
         filter_parts.append(
-            f"[{last_label}][{hook_input_idx}:v]overlay=0:0:enable='between(t,{h_start:.2f},{h_end:.2f})'[v_hook]"
+            f"[{last_label}][{hook_input_idx}:v]overlay=0:0:shortest=1:enable='between(t,{h_start:.2f},{h_end:.2f})'[v_hook]"
         )
         last_label = "v_hook"
 
     if watermark_input_idx is not None:
-        filter_parts.append(f"[{last_label}][{watermark_input_idx}:v]overlay=0:0[v_wm]")
+        filter_parts.append(f"[{last_label}][{watermark_input_idx}:v]overlay=0:0:shortest=1[v_wm]")
         last_label = "v_wm"
 
     filter_parts.append(f"[{last_label}]format=yuv420p[vout]")

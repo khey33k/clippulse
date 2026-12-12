@@ -15,6 +15,7 @@ from models import (
     TitleOverlayMode,
     TranscriptSegment,
 )
+from services.character_animator import render_animated_character_scene
 from services.editor import (
     _build_concat_caption_stream,
     _escape_ffmpeg_path,
@@ -190,7 +191,8 @@ OBJECTIFS :
 - Chaque scène contient :
   - `chapter_badge` : micro-badge court (2-3 mots max, ex: "LE SECRET", "LE TWIST", "LA PREUVE", "LA CHUTE")
   - `narration` : texte fluide, oral, percutant en français naturel (sans emojis ni astérisques dans narration car lu par synthèse vocale !)
-  - `visual_prompt` : description visuelle cinématographique EN ANGLAIS ultra-détaillée pour générer une illustration verticale 9:16 (ambiance dramatique, éclairage cinéma, zéro texte dans l'image)
+  - `visual_prompt` : description visuelle cinématographique EN ANGLAIS ultra-détaillée pour générer une illustration verticale 9:16 avec un personnage en action (ambiance dramatique, éclairage cinéma, zéro texte dans l'image)
+  - `character_scene` : choisis la scène de personnage animé la plus adaptée parmi "night_chase" (fuite/course de nuit en ville), "confrontation" (face-à-face tendu 2 personnages sous projecteur), "mystery_clue" (enquêteur/personnage à la lampe torche devant un dossier secret), "vault_heist" (infiltration/plan/lasers/trésor), "shock_twist" (gros plan visage choqué + lignes d'impact), "triumph_finale" (sommet/victoire/chute épique)
   - `motion` : un parmi "zoom_in", "zoom_out", "pan_left", "pan_right"
   - `accent_hex` : couleur hex néon qui colle à l'ambiance de la scène (ex: "#FE2C55", "#25F4EE", "#F59E0B", "#8B5CF6")
 
@@ -341,46 +343,58 @@ def _create_procedural_scene_art(
     return out_png
 
 
-def generate_scene_illustration(
+def try_fetch_ai_illustration(
     visual_prompt: str,
     animation_style: str,
-    chapter_badge: str,
-    title_hint: str,
-    accent_hex: str,
     scene_idx: int,
     out_img: Path,
-) -> Path:
+) -> Optional[Path]:
     """
-    Fetches a real vertical 9:16 AI illustration (Pollinations Flux, 0€ no key)
-    and seamlessly falls back to cinematic procedural motion-graphics if unavailable.
+    Tries optional HuggingFace FLUX.1-schnell (if HF_TOKEN set) or Pollinations.
+    Returns None cleanly on 402/429 so caller renders a real 30fps animated character
+    scene instead of a static text box!
     """
-    if animation_style in ("ai_cinematic", "comic_dark"):
-        style_suffix = (
-            "dark graphic novel comic book art, bold ink shadows, dramatic neon rim lighting, vertical 9:16, no text, no watermark"
-            if animation_style == "comic_dark"
-            else "cinematic movie still, photorealistic, dramatic moody lighting, 8k, shallow depth of field, vertical 9:16, no text, no watermark"
-        )
-        full_prompt = f"{visual_prompt}, {style_suffix}"
-        encoded = urllib.parse.quote(full_prompt[:450])
-        seed = 1000 + scene_idx * 137
-        url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&nologo=true&seed={seed}"
+    if animation_style not in ("ai_cinematic", "comic_dark"):
+        return None
+
+    style_suffix = (
+        "dark graphic novel comic book art, expressive character in action, bold ink shadows, neon rim lighting, vertical 9:16, no text"
+        if animation_style == "comic_dark"
+        else "cinematic movie still, expressive character in action, dramatic moody lighting, photorealistic, vertical 9:16, no text"
+    )
+    full_prompt = f"{visual_prompt}, {style_suffix}"
+
+    # 1. Optional HuggingFace free inference token (unlimited Flux.1-schnell!)
+    hf_token = os.getenv("HF_TOKEN", "").strip()
+    if hf_token:
         try:
-            with httpx.Client(timeout=18.0, follow_redirects=True) as client:
-                res = client.get(url)
-                ctype = res.headers.get("content-type", "")
-                if res.status_code == 200 and "image" in ctype and len(res.content) > 15000:
-                    out_img.write_bytes(res.content)
+            with httpx.Client(timeout=30.0) as client:
+                r = client.post(
+                    "https://api-inference.huggingface.co/models/black-forest-labs/FLUX.1-schnell",
+                    headers={"Authorization": f"Bearer {hf_token}"},
+                    json={"inputs": full_prompt[:450]},
+                )
+                if r.status_code == 200 and "image" in r.headers.get("content-type", "") and len(r.content) > 15000:
+                    out_img.write_bytes(r.content)
                     return out_img
         except Exception:
             pass
 
-    return _create_procedural_scene_art(
-        out_png=out_img,
-        chapter_badge=chapter_badge,
-        title_hint=title_hint,
-        accent_hex=accent_hex,
-        scene_idx=scene_idx,
-    )
+    # 2. Pollinations (note: anonymous quota may return 402 after 1st image -> falls back to 30fps animated character!)
+    encoded = urllib.parse.quote(full_prompt[:450])
+    seed = 1000 + scene_idx * 137
+    url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&nologo=true&seed={seed}"
+    try:
+        with httpx.Client(timeout=18.0, follow_redirects=True) as client:
+            res = client.get(url)
+            ctype = res.headers.get("content-type", "")
+            if res.status_code == 200 and "image" in ctype and len(res.content) > 15000:
+                out_img.write_bytes(res.content)
+                return out_img
+    except Exception:
+        pass
+
+    return None
 
 
 def _animate_image_to_clip(
@@ -567,30 +581,56 @@ def render_animated_story_video(
         voice_files.append(v_mp3)
 
         seg_mp4 = work_dir / f"scene_{idx:02d}.mp4"
+        default_cycle = [
+            "night_chase",
+            "mystery_clue",
+            "confrontation",
+            "vault_heist",
+            "shock_twist",
+            "triumph_finale",
+        ]
+        char_scene = str(scene.get("character_scene") or default_cycle[idx % len(default_cycle)])
+
         if animation_style == "youtube_broll" and source_video and source_video.exists():
             usable = max(10.0, source_duration - scene_dur - 2.0)
             broll_start = (usable * (idx + 0.5)) / max(1, len(scenes))
             _cut_broll_segment(source_video, broll_start, scene_dur, seg_mp4, out_w, out_h)
-        else:
-            art_path = work_dir / f"art_{idx:02d}.jpg"
-            generate_scene_illustration(
-                visual_prompt=str(scene.get("visual_prompt") or narration),
-                animation_style=animation_style,
-                chapter_badge=str(scene.get("chapter_badge") or f"ACTE {idx + 1}"),
-                title_hint=str(script.get("title") or ""),
+        elif animation_style == "animated_character":
+            render_animated_character_scene(
+                scene_type=char_scene,
                 accent_hex=str(scene.get("accent_hex") or "#FE2C55"),
-                scene_idx=idx,
-                out_img=art_path,
-            )
-            _animate_image_to_clip(
-                image_path=art_path,
                 duration_sec=scene_dur,
-                motion=str(scene.get("motion") or "zoom_in"),
                 out_mp4=seg_mp4,
                 out_w=out_w,
                 out_h=out_h,
-                chapter_badge=str(scene.get("chapter_badge") or ""),
             )
+        else:
+            art_path = try_fetch_ai_illustration(
+                visual_prompt=str(scene.get("visual_prompt") or narration),
+                animation_style=animation_style,
+                scene_idx=idx,
+                out_img=work_dir / f"art_{idx:02d}.jpg",
+            )
+            if art_path is not None:
+                _animate_image_to_clip(
+                    image_path=art_path,
+                    duration_sec=scene_dur,
+                    motion=str(scene.get("motion") or "zoom_in"),
+                    out_mp4=seg_mp4,
+                    out_w=out_w,
+                    out_h=out_h,
+                    chapter_badge=str(scene.get("chapter_badge") or ""),
+                )
+            else:
+                # Never fall back to boring text boxes: render a live 30fps animated character!
+                render_animated_character_scene(
+                    scene_type=char_scene,
+                    accent_hex=str(scene.get("accent_hex") or "#FE2C55"),
+                    duration_sec=scene_dur,
+                    out_mp4=seg_mp4,
+                    out_w=out_w,
+                    out_h=out_h,
+                )
 
         video_clips.append(seg_mp4)
         timeline_offset += scene_dur
@@ -698,13 +738,13 @@ def render_animated_story_video(
 
     hook_idx: Optional[int] = None
     if hook_overlay:
-        cmd.extend(["-i", str(hook_overlay[0])])
+        cmd.extend(["-loop", "1", "-i", str(hook_overlay[0])])
         hook_idx = next_idx
         next_idx += 1
 
     wm_idx: Optional[int] = None
     if watermark_png and watermark_png.exists():
-        cmd.extend(["-i", str(watermark_png)])
+        cmd.extend(["-loop", "1", "-i", str(watermark_png)])
         wm_idx = next_idx
         next_idx += 1
 
@@ -721,11 +761,11 @@ def render_animated_story_video(
         if hook_idx is not None and hook_overlay:
             _, hs, he = hook_overlay
             filter_parts.append(f"[{hook_idx}:v]scale={out_w}:{out_h}[hook_s]")
-            filter_parts.append(f"[{last_v}][hook_s]overlay=0:0:enable='between(t,{hs:.2f},{he:.2f})'[v_hook]")
+            filter_parts.append(f"[{last_v}][hook_s]overlay=0:0:shortest=1:enable='between(t,{hs:.2f},{he:.2f})'[v_hook]")
             last_v = "v_hook"
         if wm_idx is not None:
             filter_parts.append(f"[{wm_idx}:v]scale={out_w}:{out_h}[wm_s]")
-            filter_parts.append(f"[{last_v}][wm_s]overlay=0:0[v_wm]")
+            filter_parts.append(f"[{last_v}][wm_s]overlay=0:0:shortest=1[v_wm]")
             last_v = "v_wm"
 
     filter_parts.append(f"[{last_v}]format=yuv420p[vout]")

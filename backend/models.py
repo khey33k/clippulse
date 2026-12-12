@@ -19,7 +19,7 @@ ScheduleStatus = Literal["scheduled", "publishing", "published", "failed"]
 TikTokPostMode = Literal["inbox_draft", "direct_post"]
 MontageMode = Literal["best_moments", "story_voiceover", "music_breakdown", "motion_2d"]
 VoiceKey = Literal["henri", "remy", "denise", "vivienne"]
-StoryAnimationStyle = Literal["ai_cinematic", "comic_dark", "youtube_broll"]
+StoryAnimationStyle = Literal["animated_character", "ai_cinematic", "comic_dark", "youtube_broll"]
 BreakdownAngle = Literal["all_secrets", "hidden_symbols", "cinema_refs", "story_theory"]
 BreakdownAudioMode = Literal["original_clip_audio", "royalty_free_bed"]
 
@@ -49,7 +49,7 @@ class CreateStoryJobRequest(BaseModel):
     youtube_url: str = ""
     target_duration: int = Field(default=45, ge=15, le=120)
     voice_key: VoiceKey = "henri"
-    animation_style: StoryAnimationStyle = "ai_cinematic"
+    animation_style: StoryAnimationStyle = "animated_character"
     caption_style: CaptionStyle = "hormozi"
     music_preset: MusicPreset = "suspense_story"
     music_volume: float = Field(default=0.22, ge=0.05, le=0.55)

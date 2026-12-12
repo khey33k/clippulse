@@ -478,19 +478,19 @@ def render_music_breakdown_video(
 
     hook_idx: Optional[int] = None
     if hook_overlay:
-        cmd.extend(["-i", str(hook_overlay[0])])
+        cmd.extend(["-loop", "1", "-i", str(hook_overlay[0])])
         hook_idx = next_idx
         next_idx += 1
 
     wm_idx: Optional[int] = None
     if watermark_png and watermark_png.exists():
-        cmd.extend(["-i", str(watermark_png)])
+        cmd.extend(["-loop", "1", "-i", str(watermark_png)])
         wm_idx = next_idx
         next_idx += 1
 
     badge_inputs: List[Tuple[int, float, float]] = []
     for b_png, bs, be in badge_overlays:
-        cmd.extend(["-i", str(b_png)])
+        cmd.extend(["-loop", "1", "-i", str(b_png)])
         badge_inputs.append((next_idx, bs, be))
         next_idx += 1
 
@@ -501,7 +501,7 @@ def render_music_breakdown_video(
     for bi, (b_inp, bs, be) in enumerate(badge_inputs):
         filter_parts.append(f"[{b_inp}:v]scale={out_w}:{out_h}[bdg{bi}]")
         filter_parts.append(
-            f"[{last_v}][bdg{bi}]overlay=0:0:enable='between(t,{bs:.2f},{be:.2f})'[vb{bi}]"
+            f"[{last_v}][bdg{bi}]overlay=0:0:shortest=1:enable='between(t,{bs:.2f},{be:.2f})'[vb{bi}]"
         )
         last_v = f"vb{bi}"
 
@@ -517,12 +517,12 @@ def render_music_breakdown_video(
             _, hs, he = hook_overlay
             filter_parts.append(f"[{hook_idx}:v]scale={out_w}:{out_h}[hook_s]")
             filter_parts.append(
-                f"[{last_v}][hook_s]overlay=0:0:enable='between(t,{hs:.2f},{he:.2f})'[v_hook]"
+                f"[{last_v}][hook_s]overlay=0:0:shortest=1:enable='between(t,{hs:.2f},{he:.2f})'[v_hook]"
             )
             last_v = "v_hook"
         if wm_idx is not None:
             filter_parts.append(f"[{wm_idx}:v]scale={out_w}:{out_h}[wm_s]")
-            filter_parts.append(f"[{last_v}][wm_s]overlay=0:0[v_wm]")
+            filter_parts.append(f"[{last_v}][wm_s]overlay=0:0:shortest=1[v_wm]")
             last_v = "v_wm"
 
     filter_parts.append(f"[{last_v}]format=yuv420p[vout]")

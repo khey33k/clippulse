@@ -66,7 +66,7 @@ const DEFAULT_STORY_CONFIG: StoryGenerationConfig = {
   youtubeUrl: "",
   targetDuration: 45,
   voiceKey: "henri",
-  animationStyle: "ai_cinematic",
+  animationStyle: "animated_character",
   captionStyle: "hormozi",
   musicPreset: "suspense_story",
   musicVolume: 0.22,
