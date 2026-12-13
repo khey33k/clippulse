@@ -502,6 +502,99 @@ def _scan_audio_energy_peaks(
         env_wav.unlink(missing_ok=True)
 
 
+def _score_frame_visual_interest(video_path: Path, timestamp_sec: float) -> float:
+    """
+    Fast OpenCV visual-interest scorer (~35ms): skips dark/black intro frames and
+    strongly rewards frames where a real person/face (e.g. Maes!) is clearly visible.
+    """
+    try:
+        import cv2  # type: ignore
+
+        cap = cv2.VideoCapture(str(video_path))
+        if not cap.isOpened():
+            return 0.0
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, timestamp_sec * 1000.0))
+        ok, frame = cap.read()
+        cap.release()
+        if not ok or frame is None:
+            return -10.0
+
+        small = cv2.resize(frame, (320, 180))
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        mean_lum = float(np.mean(gray))
+        std_contrast = float(np.std(gray))
+        if mean_lum < 16.0 or std_contrast < 12.0:
+            return -5.0  # Black fade / title card
+
+        score = min(35.0, std_contrast * 0.55) + (12.0 if 35.0 <= mean_lum <= 210.0 else 0.0)
+
+        # Bonus if YuNet detects a prominent human face on screen (avoids empty mountain B-roll!)
+        model_path = Path(__file__).resolve().parent.parent / "assets" / "models" / "face_detection_yunet_2023mar.onnx"
+        if model_path.exists() and hasattr(cv2, "FaceDetectorYN"):
+            det = cv2.FaceDetectorYN.create(str(model_path), "", (320, 180), 0.55, 0.3, 5)
+            _, faces = det.detect(small)
+            if faces is not None and len(faces) > 0:
+                best_area = max(float(f[2] * f[3]) for f in faces)
+                score += 60.0 + min(30.0, (best_area / (320.0 * 180.0)) * 400.0)
+        return score
+    except Exception:
+        return 0.0
+
+
+def _pick_visual_hero_starts(
+    video_path: Optional[Path],
+    video_dur: float,
+    count: int,
+    shot_len: float,
+    work_dir: Path,
+    exclude_starts: Optional[List[float]] = None,
+) -> List[float]:
+    """
+    Picks `count` distinct lively moments spread across [10%..90%] of a video.
+    Combines audio energy peaks + fast OpenCV face/contrast visual scoring so shots
+    prefer Maes/the subject on screen over black fades or empty scenery!
+    """
+    if count <= 0:
+        return []
+    excl = exclude_starts or []
+    u0 = min(max(8.0, video_dur * 0.10), max(0.0, video_dur - shot_len - 2.0))
+    u1 = max(u0 + shot_len + 1.0, video_dur * 0.90 - shot_len)
+    if u1 <= u0 + 1.0:
+        return [round(max(0.0, u0), 2)] * count
+
+    # Start with audio energy candidates if cached locally
+    if video_path is not None and video_path.exists():
+        base_picks = _scan_audio_energy_peaks(video_path, video_dur, count, shot_len, work_dir)
+    else:
+        zone = (u1 - u0) / float(count)
+        base_picks = [round(u0 + (i + 0.45) * zone, 2) for i in range(count)]
+
+    # Refine each zone with visual face/contrast scoring if local file is available
+    zone = (u1 - u0) / float(count)
+    refined: List[float] = []
+    for i in range(count):
+        z_lo = u0 + i * zone
+        z_hi = min(u1, u0 + (i + 1) * zone)
+        candidates = [
+            base_picks[i] if i < len(base_picks) else (z_lo + z_hi) * 0.5,
+            z_lo + (z_hi - z_lo) * 0.28,
+            z_lo + (z_hi - z_lo) * 0.72,
+        ]
+        # Filter out candidates too close to already chosen timestamps
+        valid_cands = [
+            max(0.0, min(max(0.0, video_dur - shot_len - 0.5), c))
+            for c in candidates
+            if all(abs(c - ex) >= 4.5 for ex in excl + refined)
+        ] or [max(0.0, min(max(0.0, video_dur - shot_len - 0.5), candidates[0]))]
+
+        if video_path is not None and video_path.exists():
+            best_c = max(valid_cands, key=lambda ts: _score_frame_visual_interest(video_path, ts + 0.5))
+        else:
+            best_c = valid_cands[0]
+        refined.append(round(best_c, 2))
+    return refined
+
+
 def select_core_moments(
     sources: List[Dict[str, Any]],
     vibe: CoreVibe,
@@ -511,36 +604,24 @@ def select_core_moments(
     work_dir: Path,
 ) -> Dict[str, Any]:
     """
-    Selects `clip_count` iconic micro-moments across 1..4 YouTube episodes/videos
-    (e.g., La Réelle Vie de Maes Ep. 1, 2, 3) using Gemini 2.5 Flash + audio peak fallback.
-    Returns:
-      {
-        "core_title": str,
-        "title": str,
-        "caption_text": str,
-        "hashtags": List[str],
-        "viral_score": int,
-        "reason": str,
-        "moments": [
-          {"source_idx": int, "start_time": float, "end_time": float, "quote": str, "role": str}
-        ]
-      }
+    Selects `clip_count` iconic micro-moments STRICTLY BALANCED across ALL 1..4 YouTube
+    episodes/videos (e.g., 3 videos × 3 clips = 9 cuts interleaved S0->S1->S2->S0->S1->S2!).
     """
     vibe_briefs = {
         "nostalgie_core": (
             "Style TIKTOK CORE / NOSTALGIE (ex: 'Maes Core 🥀', 'La Réelle Vie Core', 'Hopecore'). "
             "Choisis des moments VRAIS, authentiques, touchants, drôles ou iconiques (rires sincères, phrases vraies sur la vie/la rue/les proches, confidences, moments spontanés). "
-            "Le moment #1 (intro_quote) doit être LA phrase ou le moment culte le plus fort (3 à 4.5s) pour accrocher immédiatement."
+            "Le moment #1 (intro_quote) doit être LA phrase ou le moment culte le plus fort (3 à 4s) pour accrocher immédiatement."
         ),
         "hard_edit": (
             "Style HARD EDIT TIKTOK / BEAT-DROP / VELOCITY (ex: 'MAES EDIT 🔥', 'SIGMA / RAP EDIT'). "
-            "Le moment #1 (intro_quote, 3 à 4s) doit être une punchline froide, intense ou culte avant le BEAT DROP. "
-            "Les moments suivants (1.5 à 2.8s chacun) doivent être des moments de pur charisme, punchlines sèches, réactions fortes, regards ou énergie maximale."
+            "Le moment #1 (intro_quote, 2.8 à 3.5s) doit être une punchline froide, intense ou culte avant le BEAT DROP. "
+            "Les moments suivants (1.3 à 2.4s chacun) doivent être des moments de pur charisme, punchlines sèches, réactions fortes, regards ou énergie maximale."
         ),
         "funny_core": (
             "Style FUNNY CORE / MOMENTS CULTES (ex: 'Maes Funny Core 💀', 'Best-Of Drôle'). "
             "Choisis les passages les PLUS DRÔLES, spontanés, absurdes, taquins, fous rires, vannes et réactions cultes ! "
-            "Chaque extrait (2.5 à 4.2s) doit contenir une blague, une réaction drôle ou une réplique mémorable."
+            "Chaque extrait (2.2 à 3.8s) doit contenir une blague, une réaction drôle ou une réplique mémorable."
         ),
         "dark_street": (
             "Style STREET / DARK RAP CINÉMA (ex: 'Sevran / Réelle Vie / PNL Mood'). "
@@ -548,21 +629,26 @@ def select_core_moments(
         ),
     }
 
+    n_src = max(1, len(sources))
+    # Strict guaranteed per-source quota (e.g. 3 links + 9 clips -> [3, 3, 3]; 3 links + 11 clips -> [4, 4, 3])
+    quotas = [clip_count // n_src + (1 if i < clip_count % n_src else 0) for i in range(n_src)]
+
     gemini_key = os.getenv("GEMINI_API_KEY")
     source_titles = [str(s["meta"].get("title") or f"Vidéo {i+1}") for i, s in enumerate(sources)]
 
-    # Build combined multi-source transcript context for Gemini
-    transcript_blocks: List[str] = []
-    max_per_src = max(5500, 22000 // max(1, len(sources)))
+    # Build combined multi-source context — ALWAYS include EVERY source S0..Sk even if one has 0 captions!
+    source_blocks: List[str] = []
+    has_any_transcript = False
+    max_per_src = max(4500, 22000 // n_src)
     for s_idx, src in enumerate(sources):
         segs: List[TranscriptSegment] = src["segments"]
         dur = float(src["meta"].get("duration") or 600.0)
         lines: List[str] = []
         chars = 0
-        # Sample evenly across the whole transcript if very long so Gemini sees beginning, middle AND end!
         non_empty = [sg for sg in segs if sg.text.strip()]
         if non_empty:
-            step = max(1, len(non_empty) // 260)
+            has_any_transcript = True
+            step = max(1, len(non_empty) // max(80, 240 // n_src))
             sampled = non_empty[::step]
             for sg in sampled:
                 ln = f"[S{s_idx} {sg.start:.1f}s-{sg.end:.1f}s] {sg.text}"
@@ -571,27 +657,33 @@ def select_core_moments(
                 lines.append(ln)
                 chars += len(ln) + 1
         if lines:
-            transcript_blocks.append(
-                f"=== SOURCE S{s_idx} : \"{source_titles[s_idx]}\" (durée {dur:.0f}s) ===\n"
+            source_blocks.append(
+                f"=== SOURCE S{s_idx} (QUOTA EXACT : {quotas[s_idx]} plans) : \"{source_titles[s_idx]}\" (durée {dur:.0f}s) ===\n"
                 + "\n".join(lines)
+            )
+        else:
+            source_blocks.append(
+                f"=== SOURCE S{s_idx} (QUOTA EXACT : {quotas[s_idx]} plans) : \"{source_titles[s_idx]}\" (durée {dur:.0f}s) ===\n"
+                f"[Pas de sous-titres YouTube : sélectionne EXACTEMENT {quotas[s_idx]} timestamps visuels répartis entre {min(15.0, dur * 0.12):.0f}s et {max(20.0, dur * 0.88):.0f}s avec source_idx={s_idx}]"
             )
 
     ai_result: Optional[Dict[str, Any]] = None
-    if transcript_blocks and gemini_key:
-        avg_shot = max(1.8, min(4.2, target_duration / float(max(5, clip_count))))
+    if gemini_key and (has_any_transcript or n_src >= 1):
+        avg_shot = max(1.6, min(3.8, target_duration / float(max(5, clip_count))))
+        quota_summary = ", ".join(f"source_idx={i}: {q} plans" for i, q in enumerate(quotas))
         prompt = f"""Tu es un monteur TikTok d'élite spécialisé dans les montages "Edit / Core" viraux en France (ex: Maes Core, La Réelle Vie de Maes Core, Kaaris Core, Hard Edit Rap).
 
-OBJECTIF : Créer UN SEUL montage compilation ultra-addictif de {clip_count} micro-scènes (durée totale cible ~{target_duration}s, soit ~{avg_shot:.1f}s par plan) à partir des sources ci-dessous.
+OBJECTIF : Créer UN SEUL montage compilation ultra-addictif de {clip_count} micro-scènes (durée totale cible ~{target_duration}s, soit ~{avg_shot:.1f}s par plan) en mélangeant TOUTES LES {n_src} SOURCES ci-dessous !
 
 DIRECTION ARTISTIQUE :
 {vibe_briefs[vibe]}
 
-RÈGLES STRICTES :
-1. Retourne EXACTEMENT {clip_count} moments distincts, RÉPARTIS sur toute la durée de chaque vidéo (début, milieu, fin — JAMAIS collés au même endroit !).
-2. Si plusieurs sources (S0, S1, ...) sont fournies, pioche de façon équilibrée dans CHAQUE source.
-3. Chaque moment doit avoir `end_time - start_time` entre {max(1.6, avg_shot - 0.9):.1f}s et {min(5.0, avg_shot + 1.2):.1f}s, et `end_time` strictement inférieur à la durée de sa source.
-4. Le moment #0 est l'INTRO QUOTE (la phrase/réaction la plus culte qui accroche dès 0:00).
-5. Propose un titre Core ultra-authentique (ex: "la réelle vie de maes 🥀" ou "maes core."), une légende TikTok virale et 6 hashtags ciblés.
+RÈGLES OBLIGATOIRES (NE JAMAIS ENFREINDRE) :
+1. RÉPARTITION STRICTE PAR SOURCE : {quota_summary}. Tu DOIS absolument piocher dans CHAQUE source S0..S{n_src - 1} ! Il est STRICTEMENT INTERDIT de tout prendre dans la première vidéo.
+2. Chaque moment doit avoir `end_time - start_time` entre {max(1.5, avg_shot - 0.8):.1f}s et {min(4.6, avg_shot + 1.0):.1f}s, et `end_time` strictement inférieur à la durée de sa source.
+3. Répartis les timestamps du début à la fin de chaque vidéo (évite les 8 premières et 8 dernières secondes d'intro/outro).
+4. Le moment #0 est l'INTRO QUOTE (la phrase ou scène la plus culte qui accroche dès 0:00).
+5. Propose un titre Core ultra-authentique, une légende TikTok virale et 6 hashtags ciblés.
 
 Retourne UNIQUEMENT un objet JSON valide :
 {{
@@ -599,16 +691,16 @@ Retourne UNIQUEMENT un objet JSON valide :
   "title": "Titre complet pour la galerie",
   "caption_text": "Légende TikTok virale courte avec question",
   "hashtags": ["#maes", "#maescore", "#edit", "#core", "#pourtoi", "#fyp"],
-  "viral_score": 95,
-  "reason": "Pourquoi cet edit/core va exploser les Pour Toi",
+  "viral_score": 96,
+  "reason": "Pourquoi cet edit/core multi-vidéos va exploser les Pour Toi",
   "moments": [
-    {{"source_idx": 0, "start_time": 124.5, "end_time": 128.2, "quote": "extrait court", "role": "intro_quote"}},
-    {{"source_idx": 0, "start_time": 412.0, "end_time": 415.0, "quote": "extrait court", "role": "highlight"}}
+    {{"source_idx": 0, "start_time": 34.5, "end_time": 38.0, "quote": "extrait court", "role": "intro_quote"}},
+    {{"source_idx": 1, "start_time": 52.0, "end_time": 54.5, "quote": "extrait court", "role": "highlight"}}
   ]
 }}
 
-TRANSCRIPTIONS :
-{chr(10).join(transcript_blocks)}
+SOURCES DISPONIBLES ({n_src} vidéos) :
+{chr(10).join(source_blocks)}
 """
         try:
             model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
@@ -628,79 +720,93 @@ TRANSCRIPTIONS :
         except Exception:
             ai_result = None
 
-    # Validate & sanitize AI moments (strict bounds + anti-overlap)
-    valid_moments: List[Dict[str, Any]] = []
+    # HARD PER-SOURCE BUCKET ENFORCEMENT (Guarantees EVERY pasted YouTube link gets its exact quota!)
+    buckets: List[List[Dict[str, Any]]] = [[] for _ in range(n_src)]
     if ai_result and isinstance(ai_result.get("moments"), list):
         for idx, item in enumerate(ai_result["moments"]):
             try:
-                s_idx = max(0, min(len(sources) - 1, int(item.get("source_idx", 0))))
+                s_idx = max(0, min(n_src - 1, int(item.get("source_idx", 0))))
+                if len(buckets[s_idx]) >= quotas[s_idx]:
+                    continue  # Never let S0 steal slots from S1, S2, S3!
                 src_dur = float(sources[s_idx]["meta"].get("duration") or 600.0)
                 st = max(0.0, float(item.get("start_time", 0.0)))
-                en = float(item.get("end_time", st + 3.0))
+                en = float(item.get("end_time", st + 2.8))
                 if st >= src_dur - 3.5:
                     continue
-                en = min(src_dur - 0.3, max(st + 1.5, en))
-                if en - st > 5.8:
-                    en = st + 4.8
-                if en - st < 1.3:
+                en = min(src_dur - 0.3, max(st + 1.4, en))
+                if en - st > 5.0:
+                    en = st + 4.2
+                if en - st < 1.2:
                     continue
-                # Prevent near-duplicate timestamps from the same source
-                dup = any(
-                    m["source_idx"] == s_idx and abs(m["start_time"] - st) < 5.0
-                    for m in valid_moments
-                )
-                if dup:
+                # Prevent near-duplicate timestamps in the same source
+                if any(abs(m["start_time"] - st) < 5.0 for m in buckets[s_idx]):
                     continue
-                valid_moments.append(
+                buckets[s_idx].append(
                     {
                         "source_idx": s_idx,
                         "start_time": round(st, 2),
                         "end_time": round(en, 2),
                         "quote": str(item.get("quote") or "")[:90],
-                        "role": "intro_quote" if idx == 0 else str(item.get("role") or "highlight"),
+                        "role": "intro_quote" if (idx == 0 and s_idx == 0) else str(item.get("role") or "highlight"),
                     }
                 )
             except Exception:
                 continue
 
-    # Fill any missing moments via smart multi-zone audio-energy peak scanning across all sources!
-    if len(valid_moments) < clip_count:
-        needed = clip_count - len(valid_moments)
-        shot_est = max(2.2, min(4.2, target_duration / float(max(5, clip_count))))
-        per_src = [needed // len(sources) + (1 if i < needed % len(sources) else 0) for i in range(len(sources))]
-        for s_idx, cnt in enumerate(per_src):
-            if cnt <= 0:
+    # Fill ANY under-filled source bucket using visual face/contrast + audio peak scanning!
+    shot_est = max(1.8, min(3.6, target_duration / float(max(5, clip_count))))
+    for s_idx in range(n_src):
+        missing = quotas[s_idx] - len(buckets[s_idx])
+        if missing <= 0:
+            continue
+        src = sources[s_idx]
+        src_dur = float(src["meta"].get("duration") or 600.0)
+        cached_vid: Optional[Path] = src.get("cached_video")
+        existing_starts = [m["start_time"] for m in buckets[s_idx]]
+        picks = _pick_visual_hero_starts(
+            video_path=cached_vid,
+            video_dur=src_dur,
+            count=missing,
+            shot_len=shot_est,
+            work_dir=work_dir,
+            exclude_starts=existing_starts,
+        )
+        for st in picks:
+            st_c = max(0.0, min(max(0.0, src_dur - shot_est - 0.4), st))
+            en_c = min(src_dur - 0.2, st_c + shot_est)
+            if en_c - st_c < 1.2:
                 continue
-            src = sources[s_idx]
-            src_dur = float(src["meta"].get("duration") or 600.0)
-            cached_vid: Optional[Path] = src.get("cached_video")
-            if cached_vid and cached_vid.exists():
-                peak_starts = _scan_audio_energy_peaks(cached_vid, src_dur, cnt, shot_est, work_dir)
-            else:
-                u0 = min(max(6.0, src_dur * 0.07), max(0.0, src_dur - shot_est - 1.0))
-                u1 = max(u0 + 2.0, src_dur * 0.93 - shot_est)
-                peak_starts = [
-                    round(u0 + (u1 - u0) * ((k + 0.5) / float(cnt)), 2)
-                    for k in range(cnt)
-                ]
-            for k, st in enumerate(peak_starts):
-                st_c = max(0.0, min(max(0.0, src_dur - shot_est - 0.5), st))
-                en_c = min(src_dur - 0.2, st_c + shot_est)
-                if en_c - st_c < 1.4:
-                    continue
-                valid_moments.append(
-                    {
-                        "source_idx": s_idx,
-                        "start_time": round(st_c, 2),
-                        "end_time": round(en_c, 2),
-                        "quote": "",
-                        "role": "intro_quote" if len(valid_moments) == 0 else "highlight",
-                    }
-                )
+            buckets[s_idx].append(
+                {
+                    "source_idx": s_idx,
+                    "start_time": round(st_c, 2),
+                    "end_time": round(en_c, 2),
+                    "quote": "",
+                    "role": "highlight",
+                }
+            )
+
+    # Sort each source's moments chronologically, keeping any intro_quote first in S0
+    for s_idx in range(n_src):
+        intro = [m for m in buckets[s_idx] if m.get("role") == "intro_quote"]
+        rest = sorted([m for m in buckets[s_idx] if m.get("role") != "intro_quote"], key=lambda x: x["start_time"])
+        buckets[s_idx] = intro + rest
+
+    # ROUND-ROBIN INTERLEAVING (S0 -> S1 -> S2 -> S0 -> S1 -> S2...) so EVERY cut switches video!
+    valid_moments: List[Dict[str, Any]] = []
+    max_rounds = max((len(b) for b in buckets), default=0)
+    for r in range(max_rounds):
+        for s_idx in range(n_src):
+            if r < len(buckets[s_idx]):
+                valid_moments.append(buckets[s_idx][r])
 
     valid_moments = valid_moments[:clip_count]
+    if valid_moments:
+        valid_moments[0]["role"] = "intro_quote"
     if not valid_moments:
         raise RuntimeError("Impossible de sélectionner des scènes valides pour cet Edit / Core.")
+
+    source_counts = {s_idx: sum(1 for m in valid_moments if m["source_idx"] == s_idx) for s_idx in range(n_src)}
 
     core_title = (
         custom_title.strip()
@@ -720,6 +826,14 @@ TRANSCRIPTIONS :
         "dark_street": ["#rapfrancais", "#edit", "#cinema", "#core", "#pourtoi", "#fyp"],
     }
 
+    counts_str = " + ".join(f"Vidéo {i + 1}: {c}" for i, c in source_counts.items() if c > 0)
+    base_reason = str(
+        (ai_result or {}).get("reason")
+        or f"Compilation dynamique {len(valid_moments)} plans synchronisés au rythme ({vibe})."
+    )
+    if n_src > 1:
+        base_reason = f"Mix multi-vidéos ({counts_str} plans alternés) — {base_reason}"
+
     return {
         "core_title": core_title[:48],
         "title": gallery_title[:90],
@@ -729,11 +843,9 @@ TRANSCRIPTIONS :
         ),
         "hashtags": list((ai_result or {}).get("hashtags") or vibe_tags[vibe])[:6],
         "viral_score": max(86, min(99, int((ai_result or {}).get("viral_score") or 95))),
-        "reason": str(
-            (ai_result or {}).get("reason")
-            or f"Compilation dynamique {len(valid_moments)} plans synchronisés au rythme ({vibe}) pour un watch-time maximal."
-        ),
+        "reason": base_reason[:260],
         "moments": valid_moments,
+        "source_counts": source_counts,
     }
 
 
@@ -763,27 +875,25 @@ def plan_beat_timeline(
     rem_dur = max(8.0, float(target_duration) - intro_dur)
     avg_rem = rem_dur / float(n - 1)
 
-    if vibe == "hard_edit":
-        # Tight rapid beat cuts (2 or 4 beats each, alternating punch rhythm!)
-        base_beats = max(2, min(6, int(round(avg_rem / beat_sec))))
-        # Make even multiples of 2 beats for punchy bar alignment
+    if vibe in ("hard_edit", "dark_street"):
+        # Snappy beat-synced edit rhythm (2 or 4 beats = ~1.1s-2.2s per cut!)
+        base_beats = max(2, min(4, int(round(avg_rem / beat_sec))))
         if base_beats > 2 and base_beats % 2 == 1:
             base_beats -= 1
-        durs = [intro_dur]
+        durs = [min(3.5, intro_dur)]
         for i in range(1, n):
-            # Subtle rhythmic variation: 1st drop shot hits hard, rapid double-cuts mid-edit!
             b_cnt = base_beats if (i % 3 != 2 or base_beats <= 2) else max(2, base_beats - 2)
-            d = max(1.25, min(3.4, round(b_cnt * beat_sec, 3)))
+            d = max(1.15, min(2.45, round(b_cnt * beat_sec, 3)))
             durs.append(d)
-        return durs, intro_dur
+        return durs, durs[0]
 
-    # nostalgie_core / funny_core / dark_street: expressive 2.4s-4.4s shots snapped to beats
+    # nostalgie_core / funny_core: expressive 1.9s-3.6s shots snapped to beats
     durs = [intro_dur]
     for i in range(1, n):
         m_want = float(moments[i]["end_time"]) - float(moments[i]["start_time"])
-        blended = (m_want * 0.45 + avg_rem * 0.55)
+        blended = (m_want * 0.4 + avg_rem * 0.6)
         b_cnt = max(2, int(round(blended / beat_sec)))
-        d = max(1.8, min(4.8, round(b_cnt * beat_sec, 3)))
+        d = max(1.8, min(3.8, round(b_cnt * beat_sec, 3)))
         durs.append(d)
     return durs, intro_dur
 
@@ -1415,13 +1525,14 @@ def render_edit_core_video(
                 f"afade=t=out:st={fade_out_st:.2f}:d=1.0,alimiter=limit=0.95[aout]"
             )
         elif audio_mix == "edit_drop":
-            # Full clear voice during Intro Quote (0..drop_time), then music explodes at drop_time!
+            # Full clear voice during Intro Quote (0..drop_time), then drop original clip audio low so beat hits CLEAN & HARD!
             dt = max(1.0, drop_time)
+            post_v = 0.14 if vibe in ("hard_edit", "dark_street") else 0.24
             af_graph = (
                 f"[0:a]aresample=44100,aformat=channel_layouts=stereo,"
-                f"volume='if(lt(t,{dt:.3f}),1.12,0.34)':eval=frame[v_shaped];"
+                f"volume='if(lt(t,{dt:.3f}),1.08,{post_v:.2f})':eval=frame[v_shaped];"
                 f"[1:a]aresample=44100,aformat=channel_layouts=stereo,"
-                f"volume='if(lt(t,{dt:.3f}),{max(0.18, m_vol * 0.55):.3f},{min(0.95, max(0.62, m_vol * 1.45)):.3f})':eval=frame,"
+                f"volume='if(lt(t,{dt:.3f}),{max(0.18, m_vol * 0.50):.3f},{min(0.95, max(0.68, m_vol * 1.50)):.3f})':eval=frame,"
                 f"afade=t=in:st=0:d=0.20,afade=t=out:st={fade_out_st:.2f}:d=1.0[bgm_shaped];"
                 f"[v_shaped][bgm_shaped]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
             )

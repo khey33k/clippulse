@@ -216,7 +216,9 @@ def _is_complete_av_file(video_path: Path) -> bool:
 
 
 def _ensure_cached_source(
-    youtube_url: str, fallback_work_dir: Path
+    youtube_url: str,
+    fallback_work_dir: Path,
+    protected_vids: Optional[set] = None,
 ) -> Tuple[Path, List[TranscriptSegment], Dict]:
     vid = extract_video_id(youtube_url)
     vcache = CACHE_DIR / vid
@@ -267,13 +269,15 @@ def _ensure_cached_source(
                 encoding="utf-8",
             )
 
+    keep_set = set(protected_vids or set())
+    keep_set.add(vid)
     all_caches = sorted(
         [p for p in CACHE_DIR.iterdir() if p.is_dir()],
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
-    for stale in all_caches[2:]:
-        if stale.name != vid:
+    for stale in all_caches[max(4, len(keep_set)):]:
+        if stale.name not in keep_set:
             shutil.rmtree(stale, ignore_errors=True)
 
     return source_video, segments, meta
@@ -1306,8 +1310,9 @@ def _run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
         if not clean_urls:
             raise RuntimeError("Ajoute au moins un lien YouTube pour créer ton Edit / Core.")
 
-        # 1. Fetch metadata & transcripts for all 1..4 episodes/videos
+        # 1. Fetch metadata & transcripts for all 1..4 distinct YouTube episodes/videos
         sources: List[Dict] = []
+        seen_vids: set = set()
         for s_idx, url in enumerate(clean_urls):
             _update_job(
                 job_id,
@@ -1316,6 +1321,9 @@ def _run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
                 step_label=f"Analyse vidéo {s_idx + 1}/{len(clean_urls)} (métadonnées & sous-titres)...",
             )
             vid, vcache, segs, meta = _ensure_meta_and_transcript(url, job_work_dir)
+            if vid in seen_vids:
+                continue
+            seen_vids.add(vid)
             cached_full = next(
                 (
                     p
@@ -1335,6 +1343,8 @@ def _run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
                 }
             )
 
+        protected_vids = {s["vid"] for s in sources}
+
         primary_meta = sources[0]["meta"]
         _update_job(
             job_id,
@@ -1343,8 +1353,24 @@ def _run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
             source_channel=primary_meta.get("channel"),
             status="analyzing",
             progress=32,
-            step_label=f"Sélection IA des {req.clip_count} moments cultes pour ton Edit / Core...",
+            step_label=f"Sélection IA équilibrée de {req.clip_count} plans sur {len(sources)} vidéo(s)...",
         )
+
+        # Pre-download short videos (<= 7 min, e.g. music clips) BEFORE moment picking so visual face scorer runs on ALL sources!
+        for s_idx, src in enumerate(sources):
+            src_dur = float(src["meta"].get("duration") or 0.0)
+            if src["cached_video"] is None and 0 < src_dur <= 420.0:
+                _update_job(
+                    job_id,
+                    status="downloading",
+                    progress=round(33 + (s_idx / max(1, len(sources))) * 10, 1),
+                    step_label=f"Téléchargement rapide vidéo {s_idx + 1}/{len(sources)}...",
+                )
+                full_v, full_segs, _ = _ensure_cached_source(
+                    src["url"], job_work_dir, protected_vids=protected_vids
+                )
+                src["cached_video"] = full_v
+                src["segments"] = full_segs
 
         plan = select_core_moments(
             sources=sources,
@@ -1368,8 +1394,8 @@ def _run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
             _update_job(
                 job_id,
                 status="downloading",
-                progress=round(38 + (m_idx / total_m) * 26, 1),
-                step_label=f"Extraction chirurgicale plan {m_idx + 1}/{total_m}...",
+                progress=round(44 + (m_idx / total_m) * 24, 1),
+                step_label=f"Extraction plan {m_idx + 1}/{total_m} (Vidéo {m['source_idx'] + 1}/{len(sources)})...",
             )
 
             cached_vid: Optional[Path] = src.get("cached_video")
@@ -1385,7 +1411,6 @@ def _run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
                     }
                 )
             elif src_dur > 420.0:
-                # Surgical 6s slice download -> tiny ~2 MB per shot instead of 400 MB full episode!
                 slice_pad = 1.2
                 dl_s = max(0.0, st - slice_pad)
                 dl_e = min(src_dur, en + 2.2)
@@ -1415,8 +1440,9 @@ def _run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
                         continue
                 except Exception:
                     pass
-                # Graceful fallback to full cached download if section cutting fails on this stream
-                full_v, full_segs, _ = _ensure_cached_source(src["url"], job_work_dir)
+                full_v, full_segs, _ = _ensure_cached_source(
+                    src["url"], job_work_dir, protected_vids=protected_vids
+                )
                 src["cached_video"] = full_v
                 src["segments"] = full_segs
                 shot_specs.append(
@@ -1430,7 +1456,9 @@ def _run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
                     }
                 )
             else:
-                full_v, full_segs, _ = _ensure_cached_source(src["url"], job_work_dir)
+                full_v, full_segs, _ = _ensure_cached_source(
+                    src["url"], job_work_dir, protected_vids=protected_vids
+                )
                 src["cached_video"] = full_v
                 src["segments"] = full_segs
                 shot_specs.append(
