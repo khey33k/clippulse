@@ -6,6 +6,7 @@ import {
   Eye,
   Film,
   Loader2,
+  Orbit,
   Scissors,
   Sparkles,
   Zap,
@@ -16,6 +17,7 @@ import { EditCorePanel } from "@/components/EditCorePanel";
 import { LivePhonePreview } from "@/components/LivePhonePreview";
 import { MoraleStudioPanel } from "@/components/MoraleStudioPanel";
 import { MusicBreakdownPanel } from "@/components/MusicBreakdownPanel";
+import { SatisfyingStudioPanel } from "@/components/SatisfyingStudioPanel";
 import { StoryStudioPanel } from "@/components/StoryStudioPanel";
 import { CREATOR_PRESETS, extractYoutubeId } from "@/data/demoData";
 import {
@@ -25,6 +27,7 @@ import {
   MontageMode,
   MoraleGenerationConfig,
   MusicBreakdownConfig,
+  SatisfyingConfig,
   SeriesJobConfig,
   StoryGenerationConfig,
 } from "@/types/clip";
@@ -36,6 +39,8 @@ interface CreateViewProps {
   onChangeConfig: (next: ClipGenerationConfig) => void;
   editCoreConfig: EditCoreConfig;
   onChangeEditCoreConfig: (next: EditCoreConfig) => void;
+  satisfyingConfig: SatisfyingConfig;
+  onChangeSatisfyingConfig: (next: SatisfyingConfig) => void;
   storyConfig: StoryGenerationConfig;
   onChangeStoryConfig: (next: StoryGenerationConfig) => void;
   breakdownConfig: MusicBreakdownConfig;
@@ -61,9 +66,16 @@ const STUDIO_MODES = [
   {
     id: "edit_core" as const,
     title: "Edit / Core",
-    subtitle: "Maes Core, Beat-Drop, Série",
+    subtitle: "Maes Core, Velocity, Beat-Drop",
     icon: Film,
     badge: "Beat-Sync ✨",
+  },
+  {
+    id: "satisfying_ball" as const,
+    title: "Balle Satisfaisante",
+    subtitle: "Spirale Néon 1500 → ?",
+    icon: Orbit,
+    badge: "Viral ASMR",
   },
   {
     id: "motion_2d" as const,
@@ -95,6 +107,8 @@ export function CreateView({
   onChangeConfig,
   editCoreConfig,
   onChangeEditCoreConfig,
+  satisfyingConfig,
+  onChangeSatisfyingConfig,
   storyConfig,
   onChangeStoryConfig,
   breakdownConfig,
@@ -157,11 +171,17 @@ export function CreateView({
     config.retentionBg !== "custom_url" ||
     Boolean(extractYoutubeId(config.retentionBgUrl));
 
+  const satisfyingReady =
+    satisfyingConfig.musicStyle !== "youtube_sound" ||
+    Boolean(extractYoutubeId(satisfyingConfig.musicYoutubeUrl));
+
   const canGenerate =
     montageMode === "best_moments"
       ? Boolean(youtubeId) && retentionUrlOk
       : montageMode === "edit_core"
       ? editCoreReady
+      : montageMode === "satisfying_ball"
+      ? satisfyingReady
       : montageMode === "story_voiceover"
       ? storyReady
       : montageMode === "motion_2d"
@@ -173,6 +193,8 @@ export function CreateView({
       ? `Générer ${config.clipCount} clip${config.clipCount > 1 ? "s" : ""} Pour Toi`
       : montageMode === "edit_core"
       ? `Créer l'Edit / Core (${editCoreConfig.clipCount} plans • ~${editCoreConfig.targetDuration}s)`
+      : montageMode === "satisfying_ball"
+      ? `Créer la Spirale (${satisfyingConfig.ringCount} anneaux • ${satisfyingConfig.targetDuration}s)`
       : montageMode === "story_voiceover"
       ? `Créer l'Histoire Animée (${storyConfig.targetDuration}s)`
       : montageMode === "motion_2d"
@@ -203,6 +225,8 @@ export function CreateView({
     overrideWatermark:
       montageMode === "edit_core"
         ? editCoreConfig.watermarkText
+        : montageMode === "satisfying_ball"
+        ? satisfyingConfig.watermarkText
         : montageMode === "story_voiceover"
         ? storyConfig.watermarkText
         : montageMode === "motion_2d"
@@ -213,6 +237,8 @@ export function CreateView({
     overrideDuration:
       montageMode === "edit_core"
         ? editCoreConfig.targetDuration
+        : montageMode === "satisfying_ball"
+        ? satisfyingConfig.targetDuration
         : montageMode === "story_voiceover"
         ? storyConfig.targetDuration
         : montageMode === "motion_2d"
@@ -222,6 +248,8 @@ export function CreateView({
         : undefined,
     hideTitle: montageMode === "edit_core" && !editCoreConfig.showTitle,
     showCinemaBars: montageMode === "edit_core" && editCoreConfig.cinemaBars,
+    satisfyingCount: satisfyingConfig.ringCount,
+    satisfyingReveal: satisfyingConfig.revealText || "DEVINE LE SON ?",
   };
 
   const renderGenerateButton = () => (
@@ -313,8 +341,8 @@ export function CreateView({
         </div>
       )}
 
-      {/* 5-MODE PRO STUDIO SWITCHER */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
+      {/* 6-MODE PRO STUDIO SWITCHER */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">
         {STUDIO_MODES.map((mode) => {
           const Icon = mode.icon;
           const active = montageMode === mode.id;
@@ -390,6 +418,13 @@ export function CreateView({
             <EditCorePanel
               config={editCoreConfig}
               onChange={onChangeEditCoreConfig}
+            />
+          )}
+
+          {montageMode === "satisfying_ball" && (
+            <SatisfyingStudioPanel
+              config={satisfyingConfig}
+              onChange={onChangeSatisfyingConfig}
             />
           )}
 

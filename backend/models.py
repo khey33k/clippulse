@@ -36,7 +36,16 @@ MontageMode = Literal[
     "story_voiceover",
     "music_breakdown",
     "motion_2d",
+    "satisfying_ball",
 ]
+SatisfyingPalette = Literal[
+    "lecomparo",
+    "cyber_pnl",
+    "gold_ember",
+    "neon_emerald",
+    "rainbow_prism",
+]
+SatisfyingSpiralStyle = Literal["zigzag_vortex", "double_helix", "pulse_rings"]
 CoreVibe = Literal["nostalgie_core", "hard_edit", "funny_core", "dark_street"]
 CoreColorGrade = Literal["auto", "nostalgie_35mm", "dark_cinema", "vhs_retro", "clean_vibrant"]
 CoreAudioMix = Literal["core_blend", "edit_drop", "music_only"]
@@ -200,6 +209,26 @@ class CreateEditCoreRequest(BaseModel):
     @classmethod
     def _validate_youtube_urls(cls, value: List[str]) -> List[str]:
         return [_check_youtube(u, required=True) for u in value if u and u.strip()]
+
+    @field_validator("music_youtube_url")
+    @classmethod
+    def _validate_music_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=False)
+
+
+class CreateSatisfyingJobRequest(BaseModel):
+    ring_count: int = Field(default=1500, ge=100, le=2500)
+    target_duration: int = Field(default=30, ge=12, le=60)
+    palette: SatisfyingPalette = "lecomparo"
+    spiral_style: SatisfyingSpiralStyle = "zigzag_vortex"
+    reveal_symbol: str = "?"
+    reveal_text: str = ""
+    hook_text: str = ""
+    music_style: CoreMusicStyle = "youtube_sound"
+    music_youtube_url: str = ""
+    audio_start_sec: float = Field(default=-1.0, ge=-1.0, le=300.0)
+    bounce_sfx: bool = False
+    watermark_text: str = "@clip.rd"
 
     @field_validator("music_youtube_url")
     @classmethod

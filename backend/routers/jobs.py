@@ -12,12 +12,14 @@ from models import (
     CreateJobRequest,
     CreateMoraleJobRequest,
     CreateMusicBreakdownRequest,
+    CreateSatisfyingJobRequest,
     CreateSeriesJobRequest,
     CreateStoryJobRequest,
     JobResponse,
 )
 from pipelines.story_pipelines import (
     run_morale_pipeline,
+    run_satisfying_pipeline,
     run_series_pipeline,
     run_story_pipeline,
 )
@@ -208,6 +210,33 @@ def create_series_job(req: CreateSeriesJobRequest):
     )
     threading.Thread(
         target=run_series_pipeline, args=(job_id, req), daemon=True
+    ).start()
+    return {"job_id": job_id}
+
+
+@router.post("/api/jobs/satisfying")
+def create_satisfying_job(req: CreateSatisfyingJobRequest):
+    if shutil.which("ffmpeg") is None:
+        raise HTTPException(status_code=503, detail="ffmpeg non installé.")
+    if req.music_style == "youtube_sound" and not req.music_youtube_url.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Colle un lien YouTube de son/musique ou choisis une ambiance intégrée.",
+        )
+
+    job_id = uuid.uuid4().hex[:12]
+    register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label=f"Initialisation Spirale Néon ({req.ring_count} anneaux)...",
+            clips=[],
+        ),
+    )
+    threading.Thread(
+        target=run_satisfying_pipeline, args=(job_id, req), daemon=True
     ).start()
     return {"job_id": job_id}
 

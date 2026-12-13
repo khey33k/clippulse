@@ -22,6 +22,7 @@ import {
   startEditCoreJob,
   startMoraleJob,
   startMusicBreakdownJob,
+  startSatisfyingJob,
   startSeriesJob,
   startStoryJob,
 } from "@/lib/api";
@@ -37,6 +38,7 @@ import {
   MontageMode,
   MoraleGenerationConfig,
   MusicBreakdownConfig,
+  SatisfyingConfig,
   SeriesJobConfig,
   StoryGenerationConfig,
 } from "@/types/clip";
@@ -136,6 +138,21 @@ const DEFAULT_EDIT_CORE_CONFIG: EditCoreConfig = {
   watermarkText: "@clip.rd",
 };
 
+const DEFAULT_SATISFYING_CONFIG: SatisfyingConfig = {
+  ringCount: 1500,
+  targetDuration: 30,
+  palette: "lecomparo",
+  spiralStyle: "zigzag_vortex",
+  revealSymbol: "?",
+  revealText: "",
+  hookText: "",
+  musicStyle: "youtube_sound",
+  musicYoutubeUrl: "",
+  audioStartSec: -1,
+  bounceSfx: false,
+  watermarkText: "@clip.rd",
+};
+
 export default function App() {
   const [routePath, setRoutePath] = useState<string>(() =>
     window.location.pathname.replace(/\/+$/, "") || "/"
@@ -145,6 +162,9 @@ export default function App() {
   const [config, setConfig] = useState<ClipGenerationConfig>(DEFAULT_CONFIG);
   const [editCoreConfig, setEditCoreConfig] = useState<EditCoreConfig>(
     DEFAULT_EDIT_CORE_CONFIG
+  );
+  const [satisfyingConfig, setSatisfyingConfig] = useState<SatisfyingConfig>(
+    DEFAULT_SATISFYING_CONFIG
   );
   const [storyConfig, setStoryConfig] = useState<StoryGenerationConfig>(
     DEFAULT_STORY_CONFIG
@@ -377,6 +397,8 @@ export default function App() {
       const { jobId } =
         activeMode === "edit_core"
           ? await startEditCoreJob(editCoreConfig)
+          : activeMode === "satisfying_ball"
+          ? await startSatisfyingJob(satisfyingConfig)
           : activeMode === "story_voiceover"
           ? await startStoryJob(storyConfig)
           : activeMode === "motion_2d"
@@ -402,6 +424,8 @@ export default function App() {
             showToast(
               activeMode === "edit_core"
                 ? "Ton Edit / Core viral est prêt !"
+                : activeMode === "satisfying_ball"
+                ? "Ta vidéo Balle Satisfaisante est prête !"
                 : activeMode === "story_voiceover"
                 ? "Ton histoire animée + voix off est prête !"
                 : activeMode === "motion_2d"
@@ -713,6 +737,8 @@ export default function App() {
               onChangeConfig={setConfig}
               editCoreConfig={editCoreConfig}
               onChangeEditCoreConfig={setEditCoreConfig}
+              satisfyingConfig={satisfyingConfig}
+              onChangeSatisfyingConfig={setSatisfyingConfig}
               storyConfig={storyConfig}
               onChangeStoryConfig={setStoryConfig}
               breakdownConfig={breakdownConfig}

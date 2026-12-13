@@ -21,6 +21,8 @@ interface LivePhonePreviewProps {
   overrideDuration?: number;
   hideTitle?: boolean;
   showCinemaBars?: boolean;
+  satisfyingCount?: number;
+  satisfyingReveal?: string;
 }
 
 const DEMO_WORDS = ["CE", "MOMENT", "VA", "PERCER", "LES", "POUR TOI"];
@@ -35,6 +37,8 @@ export function LivePhonePreview({
   overrideDuration,
   hideTitle = false,
   showCinemaBars = false,
+  satisfyingCount = 1500,
+  satisfyingReveal = "J'COMPRENDS PAS",
 }: LivePhonePreviewProps) {
   const [activeWordIdx, setActiveWordIdx] = useState(0);
   const [showSafeZone, setShowSafeZone] = useState(true);
@@ -182,6 +186,33 @@ export function LivePhonePreview({
               {/* Floor strip */}
               <div className="absolute inset-x-0 bottom-0 h-20 bg-[#46291e]" />
             </div>
+          ) : montageMode === "satisfying_ball" ? (
+            <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black">
+              {/* Rotating Neon Spiral Preview */}
+              <div
+                className="absolute h-80 w-80 animate-[spin_9s_linear_infinite] rounded-full opacity-80"
+                style={{
+                  background:
+                    "repeating-radial-gradient(circle, transparent 0 3px, rgba(46,206,224,0.65) 3px 4.5px, transparent 4.5px 7px, rgba(214,64,146,0.55) 7px 8.5px)",
+                  maskImage:
+                    "conic-gradient(from 0deg, black 0deg 115deg, transparent 115deg 180deg, black 180deg 295deg, transparent 295deg 360deg)",
+                  WebkitMaskImage:
+                    "conic-gradient(from 0deg, black 0deg 115deg, transparent 115deg 180deg, black 180deg 295deg, transparent 295deg 360deg)",
+                }}
+              />
+              {/* Dark Inner Arena + Glowing Counter + Comet Ball */}
+              <div className="relative z-10 flex h-28 w-28 items-center justify-center rounded-full bg-black shadow-[0_0_24px_rgba(236,162,46,0.35)]">
+                <span className="text-2xl font-black tabular-nums tracking-tight text-white drop-shadow-[0_0_12px_rgba(46,206,224,0.85)]">
+                  {Math.max(1, satisfyingCount - activeWordIdx * 17)}
+                </span>
+                <span className="absolute right-3 top-6 h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_14px_5px_rgba(255,175,65,0.95)]" />
+              </div>
+              {satisfyingReveal && (
+                <div className="absolute bottom-24 z-10 text-[9px] font-bold uppercase tracking-[0.25em] text-amber-200/80">
+                  → {satisfyingReveal}
+                </div>
+              )}
+            </div>
           ) : montageMode === "best_moments" && config.framingMode === "blur_cinema" ? (
             <>
               <img
@@ -244,7 +275,7 @@ export function LivePhonePreview({
             </>
           )}
 
-          {montageMode === "edit_core" ? (
+          {montageMode === "satisfying_ball" ? null : montageMode === "edit_core" ? (
             !hideTitle ? (
               <div className="absolute inset-x-4 top-16 z-20 flex flex-col items-center gap-1.5 text-center">
                 <p className="line-clamp-2 text-[14px] font-black tracking-tight text-amber-50 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">

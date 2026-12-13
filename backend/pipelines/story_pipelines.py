@@ -17,6 +17,7 @@ from core.state import (
 from models import (
     ClipModel,
     CreateMoraleJobRequest,
+    CreateSatisfyingJobRequest,
     CreateSeriesJobRequest,
     CreateStoryJobRequest,
     ScoreBreakdown,
@@ -25,6 +26,7 @@ from services.motion_explainer import (
     generate_morale_script,
     render_motion_explainer_video,
 )
+from services.satisfying_engine import render_satisfying_ring_video
 from services.story_engine import generate_story_script, render_animated_story_video
 from services.viral_pack import generate_series_episodes
 
@@ -436,6 +438,105 @@ def run_series_pipeline(job_id: str, req: CreateSeriesJobRequest) -> None:
             status="failed",
             progress=100,
             step_label="Échec de la génération de série",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(job_work_dir, ignore_errors=True)
+
+
+def run_satisfying_pipeline(job_id: str, req: CreateSatisfyingJobRequest) -> None:
+    job_work_dir = WORK_DIR / job_id
+    job_work_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        update_job(
+            job_id,
+            status="rendering",
+            progress=22,
+            source_title=req.reveal_text.strip() or f"Spirale {req.ring_count} anneaux",
+            step_label=(
+                f"Rendu physique Spirale Néon ({req.ring_count} anneaux • {req.target_duration}s) "
+                "+ synchronisation audio..."
+            ),
+        )
+        clip_id = f"sat-{uuid.uuid4().hex[:9]}"
+        out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+        out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+
+        _, _, final_dur, eff_reveal = render_satisfying_ring_video(
+            ring_count=req.ring_count,
+            target_duration=req.target_duration,
+            palette_name=req.palette,
+            spiral_style=req.spiral_style,
+            reveal_symbol=req.reveal_symbol,
+            reveal_text=req.reveal_text,
+            hook_text=req.hook_text,
+            music_style=req.music_style,
+            music_youtube_url=req.music_youtube_url,
+            audio_start_sec=req.audio_start_sec,
+            bounce_sfx=req.bounce_sfx,
+            watermark_text=req.watermark_text,
+            output_mp4=out_mp4,
+            output_thumb=out_thumb,
+            work_dir=job_work_dir,
+        )
+
+        mapped_music = (
+            req.music_style
+            if req.music_style
+            in ("phonk_drive", "luxury_trap", "suspense_story", "lofi_podcast", "none")
+            else "auto_ai"
+        )
+        display_title = f"{eff_reveal} ({req.ring_count} anneaux)"
+        clip_item = ClipModel(
+            id=clip_id,
+            title=display_title[:90],
+            hook_text=eff_reveal[:42],
+            viral_score=97,
+            score_breakdown=ScoreBreakdown(hook=98, retention=99, emotion=94, pacing=97),
+            start_time=0.0,
+            end_time=final_dur,
+            duration=final_dur,
+            video_url=f"/media/clips/{clip_id}.mp4",
+            thumbnail_url=f"/media/thumbs/{clip_id}.jpg" if out_thumb.exists() else "",
+            source_title="Balle Satisfaisante • Spirale Néon",
+            source_url=req.music_youtube_url.strip(),
+            caption_text=f"Tu as trouvé le son avant le 0 ? 👀🔥 Commente !",
+            hashtags=[
+                "#satisfying",
+                "#devineleson",
+                "#hypnotic",
+                "#pourtoi",
+                "#fyp",
+                "#tiktokfrance",
+            ],
+            reason=(
+                f"Format ultra-rétention ({req.ring_count} anneaux spirale néon → explosion audio-réactive) "
+                "conçu pour atteindre +90% de watch-time sur TikTok."
+            ),
+            transcript_excerpt=f"Compte à rebours {req.ring_count} → 0 • Révélation : {eff_reveal}",
+            caption_style="none",
+            framing_mode="auto_9_16",
+            music_preset=mapped_music,  # type: ignore[arg-type]
+            watermark_text=req.watermark_text,
+            title_overlay_mode="none",
+            montage_mode="satisfying_ball",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+        append_clips([clip_item])
+        update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            step_label="Ta vidéo Balle Satisfaisante est prête !",
+            clips=[clip_item],
+        )
+    except Exception as exc:
+        update_job(
+            job_id,
+            status="failed",
+            progress=100,
+            step_label="Échec du rendu Balle Satisfaisante",
             error=str(exc),
         )
     finally:

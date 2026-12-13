@@ -14,6 +14,7 @@ import {
   MusicPreset,
   PeakSlot,
   PublishConfig,
+  SatisfyingConfig,
   ScheduledPost,
   SeriesJobConfig,
   StorageStats,
@@ -352,6 +353,38 @@ export async function startEditCoreJob(
       cinema_bars: config.cinemaBars,
       show_title: config.showTitle,
       transition_sfx: config.transitionSfx,
+      watermark_text: config.watermarkText,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, `Erreur serveur (${res.status})`));
+  }
+  const data = await res.json();
+  return { jobId: data.job_id };
+}
+
+export async function startSatisfyingJob(
+  config: SatisfyingConfig
+): Promise<{ jobId: string }> {
+  const res = await apiFetch(buildApiUrl("/api/jobs/satisfying"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ring_count: config.ringCount,
+      target_duration: config.targetDuration,
+      palette: config.palette,
+      spiral_style: config.spiralStyle,
+      reveal_symbol: config.revealSymbol.trim() || "?",
+      reveal_text: config.revealText.trim(),
+      hook_text: config.hookText.trim(),
+      music_style: config.musicStyle,
+      music_youtube_url:
+        config.musicStyle === "youtube_sound"
+          ? config.musicYoutubeUrl.trim()
+          : "",
+      audio_start_sec: config.audioStartSec,
+      bounce_sfx: config.bounceSfx,
       watermark_text: config.watermarkText,
     }),
   });

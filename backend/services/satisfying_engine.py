@@ -1,0 +1,1054 @@
+"""
+ClipPulse V4 — Hypnotic Satisfying Ring-Breaker / Ball Escape Engine (@lecomparo style).
+100% local, 0 €, vectorized NumPy polar mesh + OpenCV glow VFX + real audio-reactive bass pulses!
+"""
+
+import math
+import os
+import re
+import shutil
+import subprocess
+import wave
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import cv2  # type: ignore
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from services.core_editor import (
+    _find_editorial_font_path,
+    analyze_music_beats,
+    get_custom_core_audio_path,
+    synthesize_hard_edit_beat,
+    synthesize_slowed_reverb_core_music,
+)
+from services.editor import resolve_ffmpeg_bin
+from services.music import SR, prepare_background_music
+from services.youtube import download_youtube_audio, fetch_video_metadata
+
+SATISFYING_PALETTES: Dict[str, List[Tuple[int, int, int]]] = {
+    # BGR tuples for OpenCV / RGB converted carefully (stored here as RGB!)
+    "lecomparo": [
+        (236, 162, 46),   # Warm Gold / Amber
+        (46, 206, 224),   # Electric Cyan
+        (214, 64, 146),   # Neon Magenta
+        (210, 218, 228),  # Crisp Silver White
+    ],
+    "cyber_pnl": [
+        (37, 244, 238),   # TikTok Cyan
+        (168, 85, 247),   # Neon Violet
+        (254, 44, 85),    # TikTok Pink
+        (224, 236, 255),  # Ice White
+    ],
+    "gold_ember": [
+        (255, 196, 54),   # Bright Gold
+        (255, 102, 42),   # Ember Orange
+        (235, 45, 78),    # Crimson Flame
+        (255, 242, 205),  # Warm Ivory
+    ],
+    "neon_emerald": [
+        (36, 235, 152),   # Neon Emerald
+        (38, 214, 242),   # Aqua Cyan
+        (246, 196, 56),   # Warm Gold
+        (216, 255, 238),  # Mint White
+    ],
+    "rainbow_prism": [
+        (255, 72, 118),   # Pink-Red
+        (255, 168, 42),   # Amber
+        (74, 235, 134),   # Emerald
+        (42, 212, 248),   # Cyan
+        (158, 96, 255),   # Violet
+        (238, 242, 250),  # White
+    ],
+}
+
+
+def _extract_audio_bass_envelope(
+    audio_path: Optional[Path],
+    total_dur: float,
+    fps: int,
+    start_offset: float,
+    work_dir: Path,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Extracts a smooth per-frame [0..1] bass energy envelope and onset-beat triggers
+    from the soundtrack so rings, glow, and finale shockwaves physically dance to the music!
+    """
+    n_frames = max(1, int(round(total_dur * fps)))
+    default_env = (0.35 + 0.35 * np.abs(np.sin(np.linspace(0, total_dur * 3.8, n_frames)))).astype(np.float32)
+    default_beats = np.zeros(n_frames, dtype=np.float32)
+    default_beats[:: max(1, int(fps * 0.52))] = 1.0
+
+    if audio_path is None or not audio_path.exists():
+        return default_env, default_beats
+
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    env_wav = work_dir / "sat_env.wav"
+    try:
+        cmd = [ffmpeg_bin, "-y"]
+        if start_offset > 0.05:
+            cmd.extend(["-ss", f"{start_offset:.2f}"])
+        cmd.extend(
+            [
+                "-t",
+                f"{total_dur + 0.5:.2f}",
+                "-i",
+                str(audio_path),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "8000",
+                "-f",
+                "wav",
+                str(env_wav),
+            ]
+        )
+        res = subprocess.run(cmd, capture_output=True, check=False, timeout=25)
+        if res.returncode != 0 or not env_wav.exists():
+            return default_env, default_beats
+
+        with wave.open(str(env_wav), "rb") as wf:
+            sr = wf.getframerate()
+            raw = wf.readframes(wf.getnframes())
+        samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        if len(samples) < sr:
+            return default_env, default_beats
+
+        # Low-pass approx (~240 Hz) to isolate punchy bass/kick
+        lp_win = max(3, int(sr / 260.0))
+        low = np.convolve(samples, np.ones(lp_win, dtype=np.float32) / float(lp_win), mode="same")
+
+        spf = sr / float(fps)
+        env = np.zeros(n_frames, dtype=np.float32)
+        for fi in range(n_frames):
+            i0 = int(fi * spf)
+            i1 = min(len(low), int((fi + 1) * spf) + 1)
+            if i0 >= len(low):
+                break
+            seg = low[i0:i1]
+            env[fi] = float(np.sqrt(np.mean(seg * seg) + 1e-8))
+
+        p95 = float(np.percentile(env, 95)) + 1e-6
+        env_norm = np.clip(env / p95, 0.0, 1.2)
+        # Smooth attack/decay for juicy visual breathing
+        smooth = np.copy(env_norm)
+        for fi in range(1, n_frames):
+            if smooth[fi] < smooth[fi - 1]:
+                smooth[fi] = smooth[fi - 1] * 0.80 + smooth[fi] * 0.20
+
+        # Detect strong local bass hit frames for finale shockwaves
+        flux = np.maximum(0.0, np.diff(env_norm, prepend=env_norm[0]))
+        thr = float(np.mean(flux) + 0.9 * np.std(flux))
+        beats = np.zeros(n_frames, dtype=np.float32)
+        last_b = -999
+        min_gap = max(6, int(fps * 0.38))
+        for fi in range(1, n_frames - 1):
+            if fi - last_b >= min_gap and flux[fi] >= thr and flux[fi] >= flux[fi - 1]:
+                beats[fi] = 1.0
+                last_b = fi
+        return smooth.astype(np.float32), beats
+    except Exception:
+        return default_env, default_beats
+    finally:
+        env_wav.unlink(missing_ok=True)
+
+
+def _synthesize_bounce_ticks_wav(
+    duration_sec: float,
+    tick_events: List[Tuple[float, float, int]],
+    out_wav: Path,
+) -> Path:
+    """
+    Synthesizes delicate, hypnotic ASMR crystal/marimba pentatonic bounce notes
+    for ring breaks [(time_sec, intensity, note_idx), ...].
+    """
+    n_samples = int((duration_sec + 0.6) * SR)
+    left = np.zeros(n_samples, dtype=np.float32)
+    right = np.zeros(n_samples, dtype=np.float32)
+    # Lush C-minor pentatonic scale across 2 octaves (always musical, never dissonant!)
+    scale = [261.63, 311.13, 349.23, 392.00, 466.16, 523.25, 622.25, 698.46, 783.99, 932.33, 1046.50]
+
+    # Limit density so it stays crisp and soothing (max ~14 ticks/sec)
+    last_t = -1.0
+    for ts, amp, n_idx in tick_events:
+        if ts - last_t < 0.068 or ts < 0.0 or ts >= duration_sec:
+            continue
+        last_t = ts
+        freq = scale[n_idx % len(scale)]
+        dur = 0.14
+        nt = np.linspace(0.0, dur, int(SR * dur), dtype=np.float32)
+        tone = (
+            np.sin(2.0 * np.pi * freq * nt) * 0.65
+            + np.sin(2.0 * np.pi * (freq * 2.0) * nt) * 0.20 * np.exp(-nt * 22.0)
+        ) * np.exp(-nt * 24.0) * np.minimum(1.0, nt / 0.004) * min(0.55, amp * 0.42)
+        pos = int(ts * SR)
+        end_p = min(n_samples, pos + len(tone))
+        pan = 0.78 if (n_idx % 2 == 0) else 1.12
+        left[pos:end_p] += tone[: end_p - pos] * pan
+        right[pos:end_p] += tone[: end_p - pos] * (1.9 - pan)
+
+    stereo = np.stack([np.clip(np.tanh(left), -0.95, 0.95), np.clip(np.tanh(right), -0.95, 0.95)], axis=1)
+    pcm = (stereo * 32767.0).astype("<i2")
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        wf.writeframes(pcm.tobytes())
+    return out_wav
+
+
+def _prerender_finale_overlay(
+    width: int,
+    height: int,
+    reveal_symbol: str,
+    reveal_text: str,
+    accent_rgb: Tuple[int, int, int],
+) -> np.ndarray:
+    """
+    Pre-renders a crisp, multi-layer glowing neon center symbol (e.g. '?' outline glow!)
+    + wide-tracked glowing reveal text (e.g. "J'COMPRENDS PAS") as an RGBA numpy array!
+    """
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    scale = width / 720.0
+    cx, cy = width // 2, height // 2
+
+    sym = (reveal_symbol or "?").strip()[:10]
+    sym_font_path = _find_editorial_font_path("rounded_bold")
+    txt_font_path = _find_editorial_font_path("rounded_bold")
+
+    # 1. Center Glowing Neon Symbol (Hollow neon outline style for single char like '?', crisp glow for words!)
+    sym_size = int((178 if len(sym) <= 2 else (112 if len(sym) <= 5 else 78)) * scale)
+    sym_font = ImageFont.truetype(sym_font_path, sym_size) if sym_font_path else ImageFont.load_default()
+
+    # Render symbol alpha mask, compute neon outline + wide ambient glow!
+    tmp = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tmp)
+    bb = td.textbbox((0, 0), sym, font=sym_font)
+    sw, sh = bb[2] - bb[0], bb[3] - bb[1]
+    sx = cx - sw // 2 - bb[0]
+    sy = cy - sh // 2 - bb[1]
+
+    # Outer warm halo bloom
+    halo = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(halo)
+    hd.text(
+        (sx, sy),
+        sym,
+        font=sym_font,
+        fill=(accent_rgb[0], accent_rgb[1], accent_rgb[2], 235),
+        stroke_width=max(4, int(10 * scale)),
+        stroke_fill=(accent_rgb[0], accent_rgb[1], accent_rgb[2], 235),
+    )
+    halo_wide = halo.filter(ImageFilter.GaussianBlur(radius=int(24 * scale)))
+    halo_tight = halo.filter(ImageFilter.GaussianBlur(radius=int(8 * scale)))
+    img = Image.alpha_composite(img, halo_wide)
+    img = Image.alpha_composite(img, halo_tight)
+
+    # Hollow glowing neon tube look for iconic '?' / single-char symbol!
+    draw = ImageDraw.Draw(img)
+    if len(sym) <= 2:
+        draw.text(
+            (sx, sy),
+            sym,
+            font=sym_font,
+            fill=(int(accent_rgb[0] * 0.28), int(accent_rgb[1] * 0.22), int(accent_rgb[2] * 0.14), 215),
+            stroke_width=max(3, int(6 * scale)),
+            stroke_fill=(255, 224, 175, 255),
+        )
+    else:
+        draw.text(
+            (sx, sy),
+            sym,
+            font=sym_font,
+            fill=(255, 245, 230, 255),
+            stroke_width=max(2, int(4 * scale)),
+            stroke_fill=(accent_rgb[0], accent_rgb[1], accent_rgb[2], 255),
+        )
+
+    # 2. Wide-tracked glowing reveal text underneath the rings (e.g. "J'COMPRENDS PAS")
+    clean_txt = re.sub(r"[\U00010000-\U0010ffff]", "", (reveal_text or "").strip()).upper()
+    if clean_txt:
+        txt_sz = int((26 if len(clean_txt) <= 22 else 21) * scale)
+        txt_font = ImageFont.truetype(txt_font_path, txt_sz) if txt_font_path else ImageFont.load_default()
+        letter_sp = int(5 * scale)
+        word_sp = int(16 * scale)
+
+        def measure_t(s: str) -> int:
+            tot = 0
+            for ch in s:
+                if ch == " ":
+                    tot += word_sp
+                else:
+                    b = draw.textbbox((0, 0), ch, font=txt_font)
+                    tot += (b[2] - b[0]) + letter_sp
+            return max(0, tot - letter_sp)
+
+        y_txt = cy + int(228 * scale)
+        tw = measure_t(clean_txt)
+        tx0 = (width - tw) // 2
+
+        txt_glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        tgd = ImageDraw.Draw(txt_glow)
+        cx_p = tx0
+        for ch in clean_txt:
+            if ch == " ":
+                cx_p += word_sp
+                continue
+            tgd.text((cx_p, y_txt), ch, font=txt_font, fill=(accent_rgb[0], accent_rgb[1], accent_rgb[2], 230))
+            b = draw.textbbox((0, 0), ch, font=txt_font)
+            cx_p += (b[2] - b[0]) + letter_sp
+        txt_glow = txt_glow.filter(ImageFilter.GaussianBlur(radius=int(8 * scale)))
+        img = Image.alpha_composite(img, txt_glow)
+        draw = ImageDraw.Draw(img)
+
+        cx_p = tx0
+        for ch in clean_txt:
+            if ch == " ":
+                cx_p += word_sp
+                continue
+            draw.text((cx_p, y_txt), ch, font=txt_font, fill=(255, 240, 222, 248))
+            b = draw.textbbox((0, 0), ch, font=txt_font)
+            cx_p += (b[2] - b[0]) + letter_sp
+
+    return np.array(img, dtype=np.uint8)
+
+
+def _prerender_counter_digits(scale: float) -> Tuple[Any, int]:
+    from services.editor import _find_bold_font_path
+
+    fp = _find_bold_font_path() or _find_editorial_font_path("rounded_bold")
+    sz = max(28, int(round(68 * scale)))
+    font = ImageFont.truetype(fp, sz) if fp else ImageFont.load_default()
+    return font, sz
+
+
+def _prerender_static_hud(
+    width: int,
+    height: int,
+    hook_text: str,
+    watermark_text: str,
+) -> Optional[np.ndarray]:
+    """Pre-renders optional subtle top hook & @clip.rd bottom watermark as RGBA."""
+    if not hook_text.strip() and not watermark_text.strip():
+        return None
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    scale = width / 720.0
+    fp = _find_editorial_font_path("rounded_bold")
+
+    if hook_text.strip():
+        clean_h = re.sub(r"[\U00010000-\U0010ffff]", "", hook_text.strip()).upper()
+        h_font = ImageFont.truetype(fp, max(18, int(30 * scale))) if fp else ImageFont.load_default()
+        bb = draw.textbbox((0, 0), clean_h, font=h_font)
+        tw = bb[2] - bb[0]
+        hx = (width - tw) // 2
+        hy = int(height * 0.115)
+        glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glow)
+        gd.text((hx, hy), clean_h, font=h_font, fill=(255, 220, 160, 200))
+        glow = glow.filter(ImageFilter.GaussianBlur(radius=int(8 * scale)))
+        img = Image.alpha_composite(img, glow)
+        draw = ImageDraw.Draw(img)
+        draw.text((hx, hy), clean_h, font=h_font, fill=(255, 255, 255, 240))
+
+    if watermark_text.strip():
+        wm_font = ImageFont.truetype(fp, max(14, int(21 * scale))) if fp else ImageFont.load_default()
+        wm = watermark_text.strip()
+        bb = draw.textbbox((0, 0), wm, font=wm_font)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        wx = (width - tw) // 2
+        wy = int(height * 0.928) - th // 2
+        draw.text(
+            (wx, wy),
+            wm,
+            font=wm_font,
+            fill=(255, 255, 255, 195),
+            stroke_width=2,
+            stroke_fill=(0, 0, 0, 180),
+        )
+
+    return np.array(img, dtype=np.uint8)
+
+
+def _alpha_blit_rgb(dst_rgb: np.ndarray, src_rgba: np.ndarray, alpha_mul: float = 1.0) -> None:
+    """Fast in-place alpha composite of src_rgba onto uint8 dst_rgb."""
+    if alpha_mul <= 0.01:
+        return
+    a = (src_rgba[:, :, 3:4].astype(np.float32) * (alpha_mul / 255.0))
+    inv = 1.0 - a
+    dst_rgb[:] = np.clip(dst_rgb.astype(np.float32) * inv + src_rgba[:, :, :3].astype(np.float32) * a, 0, 255).astype(np.uint8)
+
+
+def _draw_zigzag_circle_rgb(
+    frame: np.ndarray,
+    cx: int,
+    cy: int,
+    radius: float,
+    amp: float,
+    freq: int,
+    phase: float,
+    color_rgb: Tuple[int, int, int],
+    thickness: int = 2,
+    alpha: float = 1.0,
+) -> None:
+    """Draws a crisp glowing zigzag neon wave ring (used in the audio-reactive finale!)."""
+    if radius < 8 or alpha <= 0.02:
+        return
+    n_pts = max(180, freq * 6)
+    angles = np.linspace(0.0, 2.0 * np.pi, n_pts, endpoint=False)
+    # Sharp triangular zigzag wave matching @lecomparo's finale rings!
+    tri = (2.0 / np.pi) * np.arcsin(np.sin(freq * angles + phase))
+    rs = radius + amp * tri
+    xs = np.round(cx + rs * np.cos(angles)).astype(np.int32)
+    ys = np.round(cy + rs * np.sin(angles)).astype(np.int32)
+    pts = np.stack([xs, ys], axis=1).reshape((-1, 1, 2))
+    col = (
+        int(min(255, color_rgb[0] * alpha)),
+        int(min(255, color_rgb[1] * alpha)),
+        int(min(255, color_rgb[2] * alpha)),
+    )
+    cv2.polylines(frame, [pts], isClosed=True, color=col, thickness=thickness, lineType=cv2.LINE_AA)
+
+
+def _prepare_satisfying_audio(
+    music_style: str,
+    music_youtube_url: str,
+    audio_start_sec: float,
+    total_dur: float,
+    work_dir: Path,
+) -> Tuple[Optional[Path], float, str]:
+    """
+    Prepares the soundtrack for Satisfying Ring-Breaker and returns (audio_path, start_offset, detected_title).
+    """
+    detected_title = ""
+    if music_style == "youtube_sound" and music_youtube_url.strip():
+        try:
+            meta = fetch_video_metadata(music_youtube_url.strip())
+            detected_title = str(meta.get("title") or "").strip()
+        except Exception:
+            detected_title = ""
+        try:
+            yt_wav = work_dir / "sat_yt_music.wav"
+            download_youtube_audio(music_youtube_url.strip(), yt_wav, max_seconds=180)
+            if audio_start_sec >= 0.0:
+                return yt_wav, float(audio_start_sec), detected_title
+            # Auto-find the catchiest / drop section of the song!
+            _, drop_peak, _ = analyze_music_beats(yt_wav, work_dir, vibe="nostalgie_core")
+            auto_off = max(0.0, round(drop_peak - 3.5, 2)) if drop_peak > 5.0 else 0.0
+            return yt_wav, auto_off, detected_title
+        except Exception:
+            music_style = "slowed_reverb"
+
+    if music_style == "custom_core":
+        custom = get_custom_core_audio_path()
+        if custom is not None:
+            off = max(0.0, float(audio_start_sec)) if audio_start_sec >= 0 else 0.0
+            return custom, off, ""
+        music_style = "slowed_reverb"
+
+    if music_style == "none":
+        return None, 0.0, ""
+
+    out_wav = work_dir / "sat_bgm.wav"
+    if music_style == "slowed_reverb":
+        wav, _ = synthesize_slowed_reverb_core_music(total_dur + 0.8, out_wav, drop_time=3.0)
+        return wav, 0.0, ""
+    if music_style in ("phonk_drive", "luxury_trap"):
+        wav, _ = synthesize_hard_edit_beat(total_dur + 0.8, out_wav, drop_time=3.0, style=music_style)
+        return wav, 0.0, ""
+
+    bgm = prepare_background_music(
+        preset=music_style if music_style in ("suspense_story", "lofi_podcast") else "suspense_story",
+        duration_sec=total_dur + 0.8,
+        add_sfx_hook=False,
+        output_wav=out_wav,
+    )
+    return bgm, 0.0, ""
+
+
+def _clean_song_reveal_title(raw_title: str) -> str:
+    """Extracts a clean short reveal title from a YouTube song title (e.g. 'PNL - J'comprends pas [Clip Officiel]' -> 'J'COMPRENDS PAS')."""
+    if not raw_title.strip():
+        return "DEVINE LE SON ?"
+    clean = re.sub(r"[\(\[][^\)\]]*[\)\]]", "", raw_title).strip()
+    if " - " in clean:
+        parts = [p.strip() for p in clean.split(" - ") if p.strip()]
+        if len(parts) >= 2:
+            clean = parts[1]
+    clean = re.sub(r"\s+", " ", clean).strip()
+    return clean[:28].upper() if clean else "DEVINE LE SON ?"
+
+
+def render_satisfying_ring_video(
+    ring_count: int,
+    target_duration: int,
+    palette_name: str,
+    spiral_style: str,
+    reveal_symbol: str,
+    reveal_text: str,
+    hook_text: str,
+    music_style: str,
+    music_youtube_url: str,
+    audio_start_sec: float,
+    bounce_sfx: bool,
+    watermark_text: str,
+    output_mp4: Path,
+    output_thumb: Path,
+    work_dir: Path,
+) -> Tuple[Path, Path, float, str]:
+    """
+    Renders a hypnotic 1080x1920 30fps Satisfying Ball Escape / Ring Breaker TikTok video
+    (@lecomparo aesthetic) with real audio-reactive bass pulses and finale explosion!
+    Returns (output_mp4, output_thumb, final_duration, effective_reveal_text).
+    """
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    work_dir.mkdir(parents=True, exist_ok=True)
+    low_mem = os.getenv("LOW_MEMORY_MODE") == "1"
+
+    fps = 30
+    total_dur = float(max(12, min(60, target_duration)))
+    finale_dur = min(5.4, max(3.6, total_dur * 0.19))
+    action_dur = max(7.0, total_dur - finale_dur)
+    n_frames = int(round(total_dur * fps))
+    action_frames = int(round(action_dur * fps))
+
+    # Internal canvas 720x1280 (crisper than TikTok's 576x1024) -> Lanczos 1080x1920 in FFmpeg!
+    W, H = (540, 960) if low_mem else (720, 1280)
+    scale = W / 720.0
+    cx, cy = W // 2, H // 2
+
+    # 1. Prepare soundtrack & extract real per-frame bass envelope!
+    bgm_path, bgm_offset, yt_song_title = _prepare_satisfying_audio(
+        music_style=music_style,
+        music_youtube_url=music_youtube_url,
+        audio_start_sec=audio_start_sec,
+        total_dur=total_dur,
+        work_dir=work_dir,
+    )
+    eff_reveal = reveal_text.strip() or (
+        _clean_song_reveal_title(yt_song_title) if yt_song_title else "DEVINE LE SON ?"
+    )
+    bass_env, bass_beats = _extract_audio_bass_envelope(
+        bgm_path, total_dur, fps, bgm_offset, work_dir
+    )
+
+    # 2. Precompute Polar Coordinate Lookup Grids ONCE (~0.06s!)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    dx = xx - float(cx)
+    dy = yy - float(cy)
+    R_grid = np.sqrt(dx * dx + dy * dy)
+    Theta_grid = np.mod(np.arctan2(dy, dx), 2.0 * np.pi).astype(np.float32)
+
+    # Precomputed high-frequency triangular zigzag wave (exact woven diamond mesh from @lecomparo!)
+    zig_freq = 78 if spiral_style != "pulse_rings" else 48
+    tri_wave_grid = ((2.0 / np.pi) * np.arcsin(np.sin(zig_freq * Theta_grid))).astype(np.float32)
+
+    # Ring geometry & color lookup table (LUT)
+    total_rings = max(100, min(2500, int(ring_count)))
+    r_arena = float(W) * 0.215
+    ring_step = 4.6 * scale
+    zig_amp = (2.65 if spiral_style != "pulse_rings" else 1.45) * scale
+
+    palette = SATISFYING_PALETTES.get(palette_name, SATISFYING_PALETTES["lecomparo"])
+    # Color bands of ~85 rings each so the entire vortex transforms color dramatically!
+    band_size = max(35, min(110, total_rings // max(6, min(16, total_rings // 75))))
+    ring_colors = np.zeros((total_rings + 4, 3), dtype=np.uint8)
+    for ri in range(total_rings + 4):
+        c_idx = (ri // band_size) % len(palette)
+        # Subtle radial highlight variation across each color band
+        band_pos = (ri % band_size) / float(band_size)
+        shade = 0.80 + 0.20 * math.sin(band_pos * math.pi)
+        base_c = palette[c_idx]
+        ring_colors[ri] = (
+            int(min(255, base_c[0] * shade)),
+            int(min(255, base_c[1] * shade)),
+            int(min(255, base_c[2] * shade)),
+        )
+
+    # Pre-render static HUD (optional top hook + @clip.rd) & glowing Finale Overlay
+    hud_rgba = _prerender_static_hud(W, H, hook_text, watermark_text)
+    finale_accent = palette[0]
+    finale_rgba = _prerender_finale_overlay(W, H, reveal_symbol or "?", eff_reveal, finale_accent)
+    counter_font, _ = _prerender_counter_digits(scale)
+
+    # Precompute small reusable radial glow sprite for the comet ball (fast additive blend!)
+    glow_r = int(42 * scale)
+    gy, gx = np.mgrid[-glow_r : glow_r + 1, -glow_r : glow_r + 1].astype(np.float32)
+    gd = np.sqrt(gx * gx + gy * gy) / float(glow_r)
+    ball_glow_rgb = np.zeros((2 * glow_r + 1, 2 * glow_r + 1, 3), dtype=np.float32)
+    # Warm golden halo + blazing hot white center!
+    outer_g = np.exp(-gd * gd * 5.2)
+    core_g = np.exp(-gd * gd * 38.0)
+    ball_glow_rgb[:, :, 0] = np.clip(outer_g * 255.0 + core_g * 255.0, 0, 255)
+    ball_glow_rgb[:, :, 1] = np.clip(outer_g * 165.0 + core_g * 255.0, 0, 255)
+    ball_glow_rgb[:, :, 2] = np.clip(outer_g * 55.0 + core_g * 255.0, 0, 255)
+
+    # 3. Physics State & Dynamic Climax-Locked Ring Shredding
+    rng = np.random.default_rng(2026)
+    ball_r = 10.5 * scale
+    bx, by = float(cx) + 18.0 * scale, float(cy) - 48.0 * scale
+    vx, vy = 320.0 * scale, -180.0 * scale
+    gravity = 940.0 * scale
+    trail: List[Tuple[float, float]] = []
+
+    broken_rings = 0
+    broken_smooth = 0.0
+    # Sparks during action: [x, y, vx, vy, life, max_life, r, g, b]
+    sparks: List[List[float]] = []
+    # Finale confetti squiggles & expanding shockwaves
+    confetti: List[List[float]] = []
+    shockwaves: List[List[float]] = []  # [radius, speed, r, g, b, alpha]
+    tick_events: List[Tuple[float, float, int]] = []
+    tick_counter = 0
+
+    # Spiral geometry parameters
+    n_arms = 2 if spiral_style in ("zigzag_vortex", "double_helix") else 1
+    gap_arc = 1.22 if n_arms == 2 else 1.55  # radians per opening
+    base_omega = 1.35  # rad/s rotation
+    twist_base = 0.024 if spiral_style == "zigzag_vortex" else (0.038 if spiral_style == "double_helix" else 0.008)
+
+    # Counter render cache (only re-render Pillow text when integer value changes!)
+    cached_cnt_val = -1
+    cached_cnt_rgba: Optional[np.ndarray] = None
+
+    def get_counter_rgba(val: int, tint_rgb: Tuple[int, int, int]) -> np.ndarray:
+        nonlocal cached_cnt_val, cached_cnt_rgba
+        if val == cached_cnt_val and cached_cnt_rgba is not None:
+            return cached_cnt_rgba
+        txt = str(max(0, val))
+        box_w, box_h = int(260 * scale), int(110 * scale)
+        c_img = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+        cd = ImageDraw.Draw(c_img)
+        bb = cd.textbbox((0, 0), txt, font=counter_font)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        tx = (box_w - tw) // 2 - bb[0]
+        ty = (box_h - th) // 2 - bb[1]
+        g_img = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(g_img)
+        gd.text((tx, ty), txt, font=counter_font, fill=(tint_rgb[0], tint_rgb[1], tint_rgb[2], 190))
+        g_img = g_img.filter(ImageFilter.GaussianBlur(radius=int(9 * scale)))
+        c_img = Image.alpha_composite(c_img, g_img)
+        cd = ImageDraw.Draw(c_img)
+        cd.text((tx, ty), txt, font=counter_font, fill=(255, 255, 255, 252))
+        cached_cnt_val = val
+        cached_cnt_rgba = np.array(c_img, dtype=np.uint8)
+        return cached_cnt_rgba
+
+    # 4. Launch FFmpeg Raw-Pipe Encoder directly to intermediate video (ZERO PNG disk I/O!)
+    raw_vid = work_dir / "sat_video.mp4"
+    out_w, out_h = (720, 1280) if low_mem else (1080, 1920)
+    enc_cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-f",
+        "rawvideo",
+        "-vcodec",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{W}x{H}",
+        "-r",
+        str(fps),
+        "-i",
+        "-",
+        "-vf",
+        f"scale={out_w}:{out_h}:flags=lanczos,format=yuv420p",
+        "-an",
+        "-threads",
+        "2" if low_mem else "0",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast" if low_mem else "veryfast",
+        "-crf",
+        "23" if low_mem else "22",
+        "-maxrate",
+        "8M",
+        "-bufsize",
+        "16M",
+        "-pix_fmt",
+        "yuv420p",
+        str(raw_vid),
+    ]
+    proc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+
+    dt = 1.0 / float(fps)
+    finale_triggered = False
+
+    # Pre-build mask for pixels outside the inner arena
+    arena_mask_base = R_grid >= (r_arena - 14.0 * scale)
+
+    try:
+        for fi in range(n_frames):
+            t = fi * dt
+            bass = float(bass_env[fi])
+            is_beat = float(bass_beats[fi]) > 0.5
+            frame = np.zeros((H, W, 3), dtype=np.uint8)
+
+            if not finale_triggered and fi < action_frames and broken_rings < total_rings:
+                # --- ACTIVE RING-BREAKER PHYSICS PHASE ---
+                # Audio-reactive subtle breathing of the inner arena & spiral twist
+                cur_r_arena = r_arena + bass * 4.5 * scale
+                cur_twist = twist_base * (1.0 + 0.18 * math.sin(t * 0.65))
+                rot_angle = t * base_omega + 0.25 * math.sin(t * 0.45)
+
+                # Sub-stepped 2D physics (4 substeps/frame for rock-solid smooth trajectory!)
+                sub_dt = dt / 4.0
+                prog = fi / float(max(1, action_frames - 1))
+                # S-shaped pacing curve: reaches ~65 rings at 88% so the viewer watches the outer
+                # stack physically collapse inward (120 -> 50 -> 16 -> 5 -> 1 -> 0) for max dopamine!
+                if prog < 0.88:
+                    u_p = prog / 0.88
+                    target_broken = int((total_rings - min(65, max(18, total_rings // 18))) * (u_p ** 1.08))
+                else:
+                    u_tail = (prog - 0.88) / 0.12
+                    base_b = total_rings - min(65, max(18, total_rings // 18))
+                    target_broken = int(base_b + (total_rings - base_b) * (u_tail ** 0.92))
+
+                for _ in range(4):
+                    vy += gravity * sub_dt
+                    bx += vx * sub_dt
+                    by += vy * sub_dt
+                    rx = bx - cx
+                    ry = by - cy
+                    dist = math.hypot(rx, ry)
+                    max_r = cur_r_arena - ball_r
+                    if dist >= max_r and dist > 1e-4:
+                        nx, ny = rx / dist, ry / dist
+                        bx = cx + nx * max_r
+                        by = cy + ny * max_r
+                        # Reflect velocity with energetic bounce + slight spin angle
+                        vn = vx * nx + vy * ny
+                        if vn > 0.0:
+                            vx -= 2.02 * vn * nx
+                            vy -= 2.02 * vn * ny
+                            tang = float(rng.uniform(-42.0, 42.0)) * scale
+                            vx += -ny * tang
+                            vy += nx * tang
+                        spd = math.hypot(vx, vy)
+                        min_spd = (420.0 + 160.0 * prog) * scale
+                        max_spd = (760.0 + 200.0 * prog) * scale
+                        if spd < min_spd and spd > 1e-3:
+                            vx *= min_spd / spd
+                            vy *= min_spd / spd
+                        elif spd > max_spd:
+                            vx *= max_spd / spd
+                            vy *= max_spd / spd
+
+                        hit_theta = math.atan2(ry, rx) % (2.0 * np.pi)
+                        inner_rot = (rot_angle + broken_rings * cur_twist) % (2.0 * np.pi)
+                        arm_span = (2.0 * np.pi) / float(n_arms)
+                        rel_a = (hit_theta - inner_rot) % arm_span
+
+                        in_gap = rel_a < gap_arc
+                        deficit = max(0, target_broken - broken_rings)
+                        if in_gap or deficit > max(6, total_rings * 0.025):
+                            if prog >= 0.88:
+                                # Dramatic visible final countdown: 60 -> 34 -> 16 -> 5 -> 1 -> 0!
+                                burst = max(1, min(6, int(round(deficit * 0.55)) + 1))
+                            else:
+                                burst = max(3, int(round(deficit * 0.48)) + int(rng.integers(2, 8)))
+                            if fi < action_frames - 14:
+                                burst = min(burst, max(1, (total_rings - 4) - broken_rings))
+                            else:
+                                burst = min(burst, total_rings - broken_rings)
+                            if burst > 0:
+                                broken_rings += burst
+                                active_col = ring_colors[min(total_rings - 1, broken_rings)]
+                                tick_events.append((t, 0.7 + 0.3 * bass, tick_counter))
+                                tick_counter += 1
+                                for _sp in range(min(14, 5 + burst // 3)):
+                                    ang = hit_theta + float(rng.uniform(-0.85, 0.85))
+                                    sp_v = float(rng.uniform(110.0, 420.0)) * scale
+                                    sparks.append([
+                                        bx, by,
+                                        math.cos(ang) * sp_v, math.sin(ang) * sp_v,
+                                        0.0, float(rng.uniform(0.28, 0.62)),
+                                        float(active_col[0]), float(active_col[1]), float(active_col[2]),
+                                    ])
+                        else:
+                            tick_events.append((t, 0.45, tick_counter))
+                            tick_counter += 1
+                            for _sp in range(5):
+                                ang = hit_theta + math.pi + float(rng.uniform(-0.75, 0.75))
+                                sp_v = float(rng.uniform(80.0, 260.0)) * scale
+                                sparks.append([
+                                    bx, by,
+                                    math.cos(ang) * sp_v, math.sin(ang) * sp_v,
+                                    0.0, float(rng.uniform(0.18, 0.36)),
+                                    255.0, 195.0, 95.0,
+                                ])
+
+                # Smooth continuous catch-up during the final 1.2s so 15 -> 8 -> 3 -> 1 -> 0 never skips!
+                if prog >= 0.90 and broken_rings < target_broken:
+                    step_up = max(1, min(4, target_broken - broken_rings))
+                    broken_rings = min(total_rings - (1 if fi < action_frames - 2 else 0), broken_rings + step_up)
+                if fi >= action_frames - 1:
+                    broken_rings = total_rings
+
+                # Smooth continuous inward collapse of the rings!
+                broken_smooth += (float(broken_rings) - broken_smooth) * 0.24
+                remaining = max(0, total_rings - broken_rings)
+
+                # --- VECTORIZED NUMPY WOVEN ZIGZAG SPIRAL RING RENDER (~10ms!) ---
+                # Continuous ring coordinate u = 0 at inner arena wall, increasing outward
+                u_raw = (R_grid - cur_r_arena) / ring_step + broken_smooth
+                # Alternating odd/even zigzag phase creates the EXACT woven diamond mesh!
+                idx_approx = np.floor(u_raw).astype(np.int32)
+                parity = np.where((idx_approx & 1) == 0, 1.0, -1.0).astype(np.float32)
+                u_wave = u_raw + (zig_amp / ring_step) * parity * tri_wave_grid
+                ring_id = np.floor(u_wave).astype(np.int32)
+                dist_line = np.abs((u_wave - ring_id) - 0.5)
+
+                # Line sharpness (crisp neon wire)
+                wire_alpha = np.clip(1.0 - dist_line / 0.26, 0.0, 1.0)
+
+                # Valid ring bounds: [broken_rings .. total_rings - 1]
+                valid = (
+                    arena_mask_base
+                    & (R_grid >= cur_r_arena - zig_amp)
+                    & (ring_id >= broken_rings)
+                    & (ring_id < total_rings)
+                    & (wire_alpha > 0.04)
+                )
+
+                # Rotating spiral gap cutout(s)!
+                arm_span = (2.0 * np.pi) / float(n_arms)
+                rel_theta = np.mod(Theta_grid - (rot_angle + ring_id * cur_twist), arm_span)
+                # Slight organic wave on gap edge
+                not_in_gap = rel_theta >= gap_arc
+                draw_mask = valid & not_in_gap
+
+                if np.any(draw_mask):
+                    rids = ring_id[draw_mask]
+                    cols = ring_colors[rids].astype(np.float32)
+                    # Subtle inner-edge neon highlight + audio bass pulse!
+                    inner_boost = 1.0 + 0.35 * np.exp(-np.maximum(0.0, (rids - broken_rings)) / 6.0) + bass * 0.18
+                    w_a = (wire_alpha[draw_mask] * inner_boost)[:, None]
+                    frame[draw_mask] = np.clip(cols * w_a, 0, 255).astype(np.uint8)
+
+                # Active inner ring color for central counter glow (no solid closed border so spiral gaps flow cleanly into center!)
+                inner_col = tuple(int(c) for c in ring_colors[min(total_rings - 1, broken_rings)])
+
+                # Update & draw flying sparks
+                alive_sparks: List[List[float]] = []
+                for sp in sparks:
+                    sp[4] += dt
+                    if sp[4] >= sp[5]:
+                        continue
+                    sp[0] += sp[2] * dt
+                    sp[1] += sp[3] * dt
+                    sp[2] *= 0.94
+                    sp[3] = sp[3] * 0.94 + 280.0 * scale * dt
+                    a = max(0.0, 1.0 - sp[4] / sp[5])
+                    ix, iy = int(sp[0]), int(sp[1])
+                    if 0 <= ix < W and 0 <= iy < H:
+                        col = (int(sp[6] * a), int(sp[7] * a), int(sp[8] * a))
+                        cv2.circle(frame, (ix, iy), max(1, int((2.8 * a + 1.0) * scale)), col, -1, cv2.LINE_AA)
+                    alive_sparks.append(sp)
+                sparks = alive_sparks
+
+                # Draw Central Glowing Countdown Number
+                cnt_rgba = get_counter_rgba(remaining, inner_col)
+                ch, cw = cnt_rgba.shape[:2]
+                y0, x0 = cy - ch // 2, cx - cw // 2
+                _alpha_blit_rgb(frame[y0 : y0 + ch, x0 : x0 + cw], cnt_rgba, 1.0)
+
+                # Draw Silky Glowing Comet Tail
+                trail.append((bx, by))
+                if len(trail) > 13:
+                    trail.pop(0)
+                for ti in range(1, len(trail)):
+                    frac = ti / float(len(trail))
+                    p0 = (int(trail[ti - 1][0]), int(trail[ti - 1][1]))
+                    p1 = (int(trail[ti][0]), int(trail[ti][1]))
+                    t_col = (int(255 * frac), int(188 * frac), int(92 * frac))
+                    cv2.line(frame, p0, p1, t_col, max(1, int(ball_r * 1.15 * frac)), cv2.LINE_AA)
+
+                # Additive Neon Halo + Blazing White Comet Core!
+                ibx, iby = int(round(bx)), int(round(by))
+                x_s, y_s = max(0, ibx - glow_r), max(0, iby - glow_r)
+                x_e, y_e = min(W, ibx + glow_r + 1), min(H, iby + glow_r + 1)
+                gx_s, gy_s = x_s - (ibx - glow_r), y_s - (iby - glow_r)
+                gx_e, gy_e = gx_s + (x_e - x_s), gy_s + (y_e - y_s)
+                if x_e > x_s and y_e > y_s:
+                    patch = frame[y_s:y_e, x_s:x_e].astype(np.float32) + ball_glow_rgb[gy_s:gy_e, gx_s:gx_e] * (0.95 + 0.25 * bass)
+                    frame[y_s:y_e, x_s:x_e] = np.clip(patch, 0, 255).astype(np.uint8)
+
+                # Trigger Finale the instant remaining hits 0!
+                if remaining <= 0 or fi >= action_frames - 1:
+                    finale_triggered = True
+                    finale_start_t = t
+                    # Burst 95 colorful neon confetti squiggles outward!
+                    for _cf in range(95):
+                        ang = float(rng.uniform(0.0, 2.0 * np.pi))
+                        spd = float(rng.uniform(130.0, 520.0)) * scale
+                        col = palette[int(rng.integers(0, len(palette)))]
+                        confetti.append([
+                            float(cx) + math.cos(ang) * (r_arena * 0.65),
+                            float(cy) + math.sin(ang) * (r_arena * 0.65),
+                            math.cos(ang) * spd,
+                            math.sin(ang) * spd,
+                            float(rng.uniform(0.0, 6.28)),
+                            float(rng.uniform(-7.0, 7.0)),
+                            float(col[0]), float(col[1]), float(col[2]),
+                        ])
+                    # Initial explosive gold shockwave!
+                    shockwaves.append([r_arena, 390.0 * scale, float(palette[0][0]), float(palette[0][1]), float(palette[0][2]), 0.95])
+            else:
+                # --- EXPLOSIVE AUDIO-REACTIVE FINALE PHASE (EXACT @lecomparo STYLE!) ---
+                if not finale_triggered:
+                    finale_triggered = True
+                    finale_start_t = t
+                ft = max(0.0, t - finale_start_t)
+                rem_end = max(0.0, total_dur - t)
+                fade_out_m = min(1.0, rem_end / 0.55) if rem_end < 0.55 else 1.0
+
+                # Spawn expanding beat-synced neon zigzag shockwave rings!
+                if is_beat or (fi % max(12, int(fps * 0.65)) == 0 and ft < finale_dur - 0.8):
+                    sw_col = palette[(fi // 10) % len(palette)]
+                    shockwaves.append([
+                        r_arena * 1.15,
+                        (290.0 + bass * 130.0) * scale,
+                        float(sw_col[0]), float(sw_col[1]), float(sw_col[2]),
+                        0.72,
+                    ])
+
+                # Draw expanding neon shockwaves
+                alive_sw: List[List[float]] = []
+                for sw in shockwaves:
+                    sw[0] += sw[1] * dt
+                    sw[5] *= 0.965
+                    if sw[0] < H * 0.85 and sw[5] > 0.04:
+                        _draw_zigzag_circle_rgb(
+                            frame, cx, cy,
+                            radius=sw[0], amp=3.5 * scale, freq=90,
+                            phase=ft * 1.6,
+                            color_rgb=(int(sw[2]), int(sw[3]), int(sw[4])),
+                            thickness=max(1, int(1.6 * scale)),
+                            alpha=sw[5] * fade_out_m,
+                        )
+                        alive_sw.append(sw)
+                shockwaves = alive_sw
+
+                # Draw bursting confetti squiggle ribbons!
+                for cf in confetti:
+                    cf[0] += cf[2] * dt
+                    cf[1] += cf[3] * dt
+                    cf[2] *= 0.945
+                    cf[3] = cf[3] * 0.945 + 32.0 * scale * dt
+                    cf[4] += cf[5] * dt
+                    cf_a = max(0.0, min(1.0, 1.0 - ft / 2.6)) * fade_out_m
+                    if cf_a > 0.03:
+                        x0, y0 = cf[0], cf[1]
+                        ang = cf[4]
+                        L = 12.0 * scale
+                        pts = np.array([
+                            [int(x0 - math.cos(ang) * L), int(y0 - math.sin(ang) * L)],
+                            [int(x0 + math.sin(ang) * (L * 0.4)), int(y0 - math.cos(ang) * (L * 0.4))],
+                            [int(x0 + math.cos(ang) * L), int(y0 + math.sin(ang) * L)],
+                        ], dtype=np.int32).reshape((-1, 1, 2))
+                        c_col = (int(cf[6] * cf_a), int(cf[7] * cf_a), int(cf[8] * cf_a))
+                        cv2.polylines(frame, [pts], False, c_col, max(1, int(2.0 * scale)), cv2.LINE_AA)
+
+                # 3 Concentric Audio-Reactive Zigzag Neon Rings around the '?' centerpiece!
+                ring_specs = [
+                    (r_arena * 0.92 + bass * 16.0 * scale, 5.2 * scale, 72, ft * 1.1, palette[0], 2),
+                    (r_arena * 1.02 + bass * 21.0 * scale, 5.6 * scale, 84, -ft * 1.4, palette[1 % len(palette)], 2),
+                    (r_arena * 1.24 + bass * 26.0 * scale, 4.4 * scale, 96, ft * 0.85, palette[2 % len(palette)], 2),
+                ]
+                for rad, amp, frq, ph, col, thk in ring_specs:
+                    _draw_zigzag_circle_rgb(
+                        frame, cx, cy,
+                        radius=rad, amp=amp, freq=frq, phase=ph,
+                        color_rgb=col, thickness=max(1, int(thk * scale)),
+                        alpha=0.92 * fade_out_m,
+                    )
+
+                # Composite Pre-Rendered Glowing Neon '?' + Reveal Text (smooth scale-in + bass pulse!)
+                in_alpha = min(1.0, ft / 0.30) * fade_out_m
+                _alpha_blit_rgb(frame, finale_rgba, in_alpha)
+
+            # Always overlay subtle HUD (@clip.rd watermark + optional top hook)
+            if hud_rgba is not None:
+                _alpha_blit_rgb(frame, hud_rgba, 1.0)
+
+            proc.stdin.write(frame.tobytes())
+
+        proc.stdin.close()
+        stderr_out = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
+        ret = proc.wait(timeout=120)
+        if ret != 0 or not raw_vid.exists() or raw_vid.stat().st_size < 10000:
+            raise RuntimeError(f"Échec encodage Balle Satisfaisante : {stderr_out[-300:]}")
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise
+
+    # 5. Master Final Audio (Music + optional subtle ASMR crystal bounce ticks) & Mux!
+    ticks_wav: Optional[Path] = None
+    if bounce_sfx and tick_events:
+        ticks_wav = _synthesize_bounce_ticks_wav(total_dur, tick_events, work_dir / "sat_ticks.wav")
+
+    mux_cmd = [ffmpeg_bin, "-y", "-i", str(raw_vid)]
+    fade_out_st = max(0.5, total_dur - 0.85)
+
+    if bgm_path is not None and bgm_path.exists():
+        if bgm_offset > 0.05:
+            mux_cmd.extend(["-ss", f"{bgm_offset:.2f}"])
+        mux_cmd.extend(["-stream_loop", "-1", "-t", f"{total_dur + 0.5:.3f}", "-i", str(bgm_path)])
+        if ticks_wav is not None and ticks_wav.exists():
+            mux_cmd.extend(["-i", str(ticks_wav)])
+            af = (
+                f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.88,"
+                f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_st:.2f}:d=0.85[bgm];"
+                f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.32[tk];"
+                f"[bgm][tk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+            )
+            mux_cmd.extend(["-filter_complex", af, "-map", "0:v:0", "-map", "[aout]"])
+        else:
+            af = (
+                f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.92,"
+                f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_st:.2f}:d=0.85,alimiter=limit=0.95[aout]"
+            )
+            mux_cmd.extend(["-filter_complex", af, "-map", "0:v:0", "-map", "[aout]"])
+        mux_cmd.extend(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])
+    elif ticks_wav is not None and ticks_wav.exists():
+        mux_cmd.extend(["-i", str(ticks_wav), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k"])
+    else:
+        mux_cmd.extend(["-map", "0:v:0", "-c:v", "copy", "-an"])
+
+    mux_cmd.extend(["-t", f"{total_dur:.3f}", "-movflags", "+faststart", str(output_mp4)])
+    mres = subprocess.run(mux_cmd, capture_output=True, text=True, check=False, timeout=90)
+    if mres.returncode != 0 or not output_mp4.exists() or output_mp4.stat().st_size < 10000:
+        raise RuntimeError(f"Erreur mux audio Balle Satisfaisante : {mres.stderr[-300:]}")
+
+    # Extract crisp vibrant thumbnail from ~28% into the vortex spiral
+    thumb_t = max(1.0, min(action_dur * 0.35, total_dur - 1.0))
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-ss",
+            f"{thumb_t:.2f}",
+            "-i",
+            str(output_mp4),
+            "-vframes",
+            "1",
+            "-q:v",
+            "2",
+            str(output_thumb),
+        ],
+        capture_output=True,
+        check=False,
+        timeout=20,
+    )
+
+    return output_mp4, output_thumb, round(total_dur, 2), eff_reveal

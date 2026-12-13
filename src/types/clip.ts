@@ -28,9 +28,37 @@ export type TikTokPostMode = "inbox_draft" | "direct_post";
 export type MontageMode =
   | "best_moments"
   | "edit_core"
+  | "satisfying_ball"
   | "story_voiceover"
   | "music_breakdown"
   | "motion_2d";
+
+export type SatisfyingPalette =
+  | "lecomparo"
+  | "cyber_pnl"
+  | "gold_ember"
+  | "neon_emerald"
+  | "rainbow_prism";
+
+export type SatisfyingSpiralStyle =
+  | "zigzag_vortex"
+  | "double_helix"
+  | "pulse_rings";
+
+export interface SatisfyingConfig {
+  ringCount: number;
+  targetDuration: number;
+  palette: SatisfyingPalette;
+  spiralStyle: SatisfyingSpiralStyle;
+  revealSymbol: string;
+  revealText: string;
+  hookText: string;
+  musicStyle: CoreMusicStyle;
+  musicYoutubeUrl: string;
+  audioStartSec: number; // -1 = auto refrain/drop
+  bounceSfx: boolean;
+  watermarkText: string;
+}
 
 export type CoreVibe =
   | "nostalgie_core"
