@@ -53,6 +53,7 @@ def stitch_clips_with_transitions(
             [ffmpeg_bin, "-y", "-i", str(clip_paths[0]), "-c", "copy", str(out_mp4)],
             check=True,
             capture_output=True,
+            timeout=45,
         )
         return out_mp4, []
 
@@ -108,9 +109,12 @@ def stitch_clips_with_transitions(
         ]
     )
 
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if res.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 10000:
-        return out_mp4, transition_timestamps
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
+        if res.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 10000:
+            return out_mp4, transition_timestamps
+    except subprocess.TimeoutExpired:
+        pass
 
     # Graceful concat fallback if xfade ever fails on exotic dimensions
     v_list = out_mp4.parent / f"{out_mp4.stem}_concat.txt"
@@ -126,5 +130,6 @@ def stitch_clips_with_transitions(
         [ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", str(v_list), "-c", "copy", str(out_mp4)],
         check=True,
         capture_output=True,
+        timeout=60,
     )
     return out_mp4, transition_timestamps

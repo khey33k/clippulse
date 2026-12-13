@@ -2,6 +2,7 @@ import { MusicPreset } from "@/types/clip";
 
 let activeCtx: AudioContext | null = null;
 let stopTimer: number | null = null;
+let activeOnEnded: (() => void) | null = null;
 
 export function stopMusicPreview(): void {
   if (stopTimer !== null) {
@@ -11,6 +12,11 @@ export function stopMusicPreview(): void {
   if (activeCtx) {
     activeCtx.close().catch(() => {});
     activeCtx = null;
+  }
+  if (activeOnEnded) {
+    const cb = activeOnEnded;
+    activeOnEnded = null;
+    cb();
   }
 }
 
@@ -39,7 +45,9 @@ export function playMusicPreview(
   }
 
   const ctx = new AudioCtx();
+  ctx.resume().catch(() => {});
   activeCtx = ctx;
+  activeOnEnded = onEnded ?? null;
   const master = ctx.createGain();
   master.gain.value = Math.min(0.45, Math.max(0.08, volume * 1.1));
   master.connect(ctx.destination);
@@ -59,7 +67,7 @@ export function playMusicPreview(
     lofi_podcast: { bpm: 88, notes: [174.61, 220, 261.63, 246.94, 220, 196], wave: "sine", bass: 65.41, punch: false },
   };
 
-  const profile = profiles[preset];
+  const profile = profiles[preset] ?? profiles.auto_ai;
   const stepSec = 60 / profile.bpm / 2; // eighth notes
   const totalSteps = Math.floor(durationSec / stepSec);
 
@@ -123,6 +131,5 @@ export function playMusicPreview(
 
   stopTimer = window.setTimeout(() => {
     stopMusicPreview();
-    onEnded?.();
   }, durationSec * 1000);
 }

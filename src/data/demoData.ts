@@ -156,6 +156,7 @@ export const CREATOR_PRESETS: Array<{
       musicVolume: 0.2,
       musicAutoDuck: true,
       addHookBanner: true,
+      titleOverlayMode: "hook_3s",
       autoZoom: true,
       addSfxHook: true,
     },
@@ -175,6 +176,7 @@ export const CREATOR_PRESETS: Array<{
       musicVolume: 0.18,
       musicAutoDuck: true,
       addHookBanner: true,
+      titleOverlayMode: "hook_3s",
       autoZoom: true,
       addSfxHook: true,
     },
@@ -194,6 +196,7 @@ export const CREATOR_PRESETS: Array<{
       musicVolume: 0.3,
       musicAutoDuck: true,
       addHookBanner: true,
+      titleOverlayMode: "hook_3s",
       autoZoom: true,
       addSfxHook: true,
     },
@@ -213,6 +216,7 @@ export const CREATOR_PRESETS: Array<{
       musicVolume: 0.24,
       musicAutoDuck: true,
       addHookBanner: true,
+      titleOverlayMode: "hook_3s",
       autoZoom: true,
       addSfxHook: true,
     },
@@ -394,7 +398,7 @@ export const VIRAL_SUGGESTIONS: ViralSuggestion[] = [
 export function extractYoutubeId(url: string): string | null {
   if (!url) return null;
   const patterns = [
-    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/live\/)([a-zA-Z0-9_-]{11})/,
+    /(?:youtube\.com\/watch\?(?:[^#\s]*&)?v=|youtu\.be\/|youtube\.com\/(?:shorts|live|embed)\/)([a-zA-Z0-9_-]{11})/,
     /^([a-zA-Z0-9_-]{11})$/,
   ];
   for (const regex of patterns) {
@@ -468,21 +472,22 @@ export function buildDemoClips(config: ClipGenerationConfig): ClipItem[] {
     },
   ];
 
-  return templates
-    .slice(0, Math.min(config.clipCount, templates.length))
-    .map((tpl, idx) => {
+  const count = Math.max(1, Math.min(6, config.clipCount));
+  return Array.from({ length: count }, (_, idx) => {
+      const tpl = templates[idx % templates.length];
       const duration = Math.max(
         config.minDuration,
         Math.min(config.maxDuration, targetMid + (idx % 2 === 0 ? 2 : -2))
       );
+      const offsetStart = tpl.startTime + Math.floor(idx / templates.length) * 240;
       return {
         id: `demo-${Date.now()}-${idx}`,
         title: tpl.title,
         hookText: tpl.hookText,
         viralScore: tpl.viralScore,
         scoreBreakdown: tpl.scoreBreakdown,
-        startTime: tpl.startTime,
-        endTime: tpl.startTime + duration,
+        startTime: offsetStart,
+        endTime: offsetStart + duration,
         duration,
         videoUrl: null,
         thumbnailUrl: thumb,
@@ -497,6 +502,7 @@ export function buildDemoClips(config: ClipGenerationConfig): ClipItem[] {
         musicPreset: config.musicPreset,
         watermarkText: config.watermarkText,
         titleOverlayMode: config.addHookBanner ? config.titleOverlayMode : "none",
+        montageMode: "best_moments",
         createdAt: new Date().toISOString(),
         isDemo: true,
       };

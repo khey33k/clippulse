@@ -43,11 +43,13 @@ def discover_viral_videos(niche: str = "all", query: str = "", limit: int = 8) -
         "--no-warnings",
         f"ytsearch{limit + 4}:{search_term}",
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=20)
-    if res.returncode != 0:
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=20)
+        if res.returncode != 0 or not res.stdout.strip():
+            return []
+        data = json.loads(res.stdout)
+    except (subprocess.TimeoutExpired, json.JSONDecodeError, OSError):
         return []
-
-    data = json.loads(res.stdout)
     entries = data.get("entries") or []
     suggestions: List[ViralSuggestionModel] = []
 

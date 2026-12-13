@@ -41,6 +41,7 @@ interface ScheduleViewProps {
 function formatFrenchDateTime(iso: string): string {
   try {
     const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
     return new Intl.DateTimeFormat("fr-FR", {
       weekday: "short",
       day: "numeric",
@@ -56,6 +57,7 @@ function formatFrenchDateTime(iso: string): string {
 function toLocalInputValue(iso: string): string {
   try {
     const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
     const pad = (n: number) => n.toString().padStart(2, "0");
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
       d.getHours()
@@ -90,7 +92,18 @@ export function ScheduleView({
   const [savingConfig, setSavingConfig] = useState(false);
   const [testingChannels, setTestingChannels] = useState(false);
 
-  const loadAll = async () => {
+  const loadQueueOnly = async () => {
+    const state = await fetchScheduleState();
+    if (state) {
+      setItems(state.items);
+      setPeaks(state.upcomingPeaks);
+      onScheduleCountChange(
+        state.items.filter((i) => i.status === "scheduled").length
+      );
+    }
+  };
+
+  const loadInitial = async () => {
     setLoading(true);
     const state = await fetchScheduleState();
     if (state) {
@@ -111,14 +124,16 @@ export function ScheduleView({
 
   useEffect(() => {
     if (isBackendOnline) {
-      loadAll();
+      loadInitial();
     } else {
       setLoading(false);
     }
   }, [isBackendOnline]);
 
   const queuedClipIds = new Set(
-    items.filter((i) => i.status === "scheduled").map((i) => i.clipId)
+    items
+      .filter((i) => i.status === "scheduled" || i.status === "publishing")
+      .map((i) => i.clipId)
   );
   const availableClips = clips.filter(
     (c) => !c.isDemo && !queuedClipIds.has(c.id)
@@ -128,7 +143,7 @@ export function ScheduleView({
     setAutoQueueing(true);
     try {
       await autoQueueClipsOnServer([]);
-      await loadAll();
+      await loadQueueOnly();
       onNotify("Tous tes clips disponibles ont été programmés à 1/jour aux pics TikTok !");
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Erreur de programmation");
@@ -142,22 +157,34 @@ export function ScheduleView({
     try {
       const added = await scheduleClipOnServer(selectedClipToAdd);
       setSelectedClipToAdd("");
-      await loadAll();
+      await loadQueueOnly();
       onNotify(`Clip programmé : ${formatFrenchDateTime(added.scheduledAt)}`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Erreur");
     }
   };
 
-  const handleReschedule = async (itemId: string, localDateTime: string) => {
-    if (!localDateTime) return;
+  const handleReschedule = async (
+    item: ScheduledPost,
+    localDateTime: string
+  ) => {
+    if (!localDateTime || item.status === "published" || item.status === "publishing") {
+      return;
+    }
+    if (localDateTime === toLocalInputValue(item.scheduledAt)) {
+      return;
+    }
+    const parsed = new Date(localDateTime);
+    if (Number.isNaN(parsed.getTime())) {
+      onNotify("Date invalide");
+      return;
+    }
     try {
-      const iso = new Date(localDateTime).toISOString();
-      await updateScheduledPostOnServer(itemId, iso);
-      await loadAll();
+      await updateScheduledPostOnServer(item.id, parsed.toISOString());
+      await loadQueueOnly();
       onNotify("Créneau mis à jour !");
-    } catch {
-      onNotify("Impossible de modifier la date");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Impossible de modifier la date");
     }
   };
 
@@ -165,7 +192,7 @@ export function ScheduleView({
     setPublishingId(itemId);
     try {
       const res = await publishScheduledNowOnServer(itemId);
-      await loadAll();
+      await loadQueueOnly();
       onNotify(
         res.status === "published"
           ? res.deliveryLog || "Publication envoyée !"
@@ -179,11 +206,15 @@ export function ScheduleView({
   };
 
   const handleDelete = async (itemId: string) => {
-    await deleteScheduledPostOnServer(itemId);
-    await loadAll();
+    try {
+      await deleteScheduledPostOnServer(itemId);
+      await loadQueueOnly();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Erreur lors de la suppression");
+    }
   };
 
-  const handleSaveChannels = async () => {
+  const handleSaveChannels = async (silent = false): Promise<boolean> => {
     setSavingConfig(true);
     try {
       const updated: PublishConfig = await updatePublishConfigOnServer({
@@ -196,9 +227,13 @@ export function ScheduleView({
       });
       setTiktokTokenSet(updated.tiktokAccessTokenSet);
       setTiktokTokenInput("");
-      onNotify("Canaux de publication automatique enregistrés !");
-    } catch {
-      onNotify("Erreur lors de la sauvegarde");
+      if (!silent) {
+        onNotify("Canaux de publication automatique enregistrés !");
+      }
+      return true;
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Erreur lors de la sauvegarde");
+      return false;
     } finally {
       setSavingConfig(false);
     }
@@ -207,11 +242,12 @@ export function ScheduleView({
   const handleTestChannels = async () => {
     setTestingChannels(true);
     try {
-      await handleSaveChannels();
+      const saved = await handleSaveChannels(true);
+      if (!saved) return;
       const res = await testPublishChannelsOnServer();
       onNotify(res.message);
-    } catch {
-      onNotify("Erreur pendant le test");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Erreur pendant le test");
     } finally {
       setTestingChannels(false);
     }
@@ -361,6 +397,10 @@ export function ScheduleView({
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
                           <CheckCircle2 className="h-3 w-3" /> Publié
                         </span>
+                      ) : item.status === "publishing" ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold text-amber-300">
+                          <Loader2 className="h-3 w-3 animate-spin" /> Envoi en cours...
+                        </span>
                       ) : item.status === "failed" ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-red-500/20 px-2.5 py-0.5 text-[10px] font-bold text-red-300">
                           <AlertCircle className="h-3 w-3" /> Erreur
@@ -392,12 +432,14 @@ export function ScheduleView({
                     {/* Inline Date/Time Picker */}
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <input
+                        key={`${item.id}-${item.scheduledAt}`}
                         type="datetime-local"
+                        disabled={item.status === "published" || item.status === "publishing"}
                         defaultValue={toLocalInputValue(item.scheduledAt)}
                         onBlur={(e) =>
-                          handleReschedule(item.id, e.target.value)
+                          handleReschedule(item, e.target.value)
                         }
-                        className="rounded-xl border border-white/10 bg-black/50 px-2.5 py-1.5 text-[11px] text-zinc-200 focus:border-pulse-cyan focus:outline-none"
+                        className="rounded-xl border border-white/10 bg-black/50 px-2.5 py-1.5 text-[11px] text-zinc-200 focus:border-pulse-cyan focus:outline-none disabled:cursor-not-allowed disabled:opacity-45"
                       />
 
                       <button
@@ -590,7 +632,7 @@ export function ScheduleView({
               <button
                 type="button"
                 disabled={savingConfig || !isBackendOnline}
-                onClick={handleSaveChannels}
+                onClick={() => handleSaveChannels(false)}
                 className="rounded-xl bg-white py-2.5 text-xs font-extrabold text-black transition hover:bg-zinc-200 disabled:opacity-40"
               >
                 {savingConfig ? "Sauvegarde..." : "Enregistrer"}

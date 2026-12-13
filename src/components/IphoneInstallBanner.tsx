@@ -5,8 +5,12 @@ export function IphoneInstallBanner() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    const dismissed = localStorage.getItem("clippulse_ios_banner_dismissed");
-    if (dismissed) return;
+    try {
+      const dismissed = localStorage.getItem("clippulse_ios_banner_dismissed");
+      if (dismissed) return;
+    } catch {
+      // Ignore Safari private mode storage restriction
+    }
 
     const ua = window.navigator.userAgent;
     const isIos = /iPhone|iPad|iPod/i.test(ua);
@@ -39,7 +43,9 @@ export function IphoneInstallBanner() {
         type="button"
         aria-label="Fermer"
         onClick={() => {
-          localStorage.setItem("clippulse_ios_banner_dismissed", "1");
+          try {
+            localStorage.setItem("clippulse_ios_banner_dismissed", "1");
+          } catch {}
           setVisible(false);
         }}
         className="rounded-lg p-1 text-zinc-500 hover:text-white"

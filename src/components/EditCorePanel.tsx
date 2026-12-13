@@ -231,9 +231,9 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
       const st = await uploadCoreAudioFile(file);
       setCoreAudio(st);
       onChange({ ...config, musicStyle: "custom_core" });
-      setAudioMsg(`Son importé (${st.sizeMb} Mo) — BPM & Beat Drop détectés automatiquement !`);
+      setAudioMsg(`✓ Son importé (${st.sizeMb} Mo) — BPM & Beat Drop détectés automatiquement !`);
     } catch (err) {
-      setAudioMsg(err instanceof Error ? err.message : "Échec de l'import audio");
+      setAudioMsg(`Erreur : ${err instanceof Error ? err.message : "Échec de l'import audio"}`);
     } finally {
       setUploadingAudio(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -241,12 +241,17 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
   };
 
   const handleDeleteCustomAudio = async () => {
-    const st = await deleteCoreAudioFile();
-    if (st) setCoreAudio(st);
-    if (config.musicStyle === "custom_core") {
-      onChange({ ...config, musicStyle: "slowed_reverb" });
+    setAudioMsg(null);
+    try {
+      const st = await deleteCoreAudioFile();
+      setCoreAudio(st);
+      if (config.musicStyle === "custom_core") {
+        onChange({ ...config, musicStyle: "slowed_reverb" });
+      }
+      setAudioMsg("Son perso supprimé.");
+    } catch (err) {
+      setAudioMsg(`Erreur : ${err instanceof Error ? err.message : "Échec de la suppression"}`);
     }
-    setAudioMsg("Son perso supprimé.");
   };
 
   const validUrlCount = config.youtubeUrls.filter((u) => Boolean(extractYoutubeId(u))).length;
@@ -335,7 +340,7 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
                   )}
                 </div>
 
-                {vid && (
+                {vid ? (
                   <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.08] bg-black/40 p-2">
                     <img
                       src={`https://img.youtube.com/vi/${vid}/mqdefault.jpg`}
@@ -351,7 +356,11 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
                       </p>
                     </div>
                   </div>
-                )}
+                ) : url.trim() ? (
+                  <p className="px-1 text-[11px] font-semibold text-red-400">
+                    Lien YouTube invalide — colle une URL YouTube valide ou vide ce champ.
+                  </p>
+                ) : null}
               </div>
             );
           })}
@@ -528,12 +537,15 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {MUSIC_OPTIONS.map((m) => {
             const active = config.musicStyle === m.id;
+            const disabledCustom = m.id === "custom_core" && !coreAudio?.hasCustomAudio;
             return (
               <button
                 key={m.id}
                 type="button"
+                disabled={disabledCustom}
+                title={disabledCustom ? "Importe d'abord un fichier MP3 ci-dessous" : undefined}
                 onClick={() => onChange({ ...config, musicStyle: m.id })}
-                className={`rounded-2xl border p-3 text-left transition ${
+                className={`rounded-2xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${
                   active
                     ? "border-pulse-pink/70 bg-pulse-pink/10 shadow"
                     : "border-white/10 bg-white/[0.03] hover:border-white/20"
@@ -596,7 +608,13 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
             </div>
           </div>
           {audioMsg && (
-            <p className="mt-1.5 text-[11px] font-semibold text-pulse-cyan">{audioMsg}</p>
+            <p
+              className={`mt-1.5 text-[11px] font-semibold ${
+                audioMsg.startsWith("Erreur") ? "text-red-400" : "text-pulse-cyan"
+              }`}
+            >
+              {audioMsg}
+            </p>
           )}
         </div>
 

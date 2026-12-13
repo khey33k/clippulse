@@ -31,6 +31,7 @@ def ffmpeg_supports_ass() -> bool:
             capture_output=True,
             text=True,
             check=False,
+            timeout=15,
         )
         return bool(re.search(r"\bass\b", res.stdout))
     except Exception:
@@ -392,7 +393,7 @@ def _build_concat_caption_stream(
 
         font_size = 46
         hook_font = load_font(font_size)
-        lines = _wrap_text_lines(clean_hook, draw, hook_font, max_width=840, max_lines=2)
+        lines = _wrap_text_lines(clean_hook, draw, hook_font, max_width=840, max_lines=2) or ["REGARDE LA FIN !"]
         while font_size > 28:
             max_line_w = max(
                 draw.textbbox((0, 0), ln, font=hook_font)[2]
@@ -403,7 +404,7 @@ def _build_concat_caption_stream(
                 break
             font_size -= 3
             hook_font = load_font(font_size)
-            lines = _wrap_text_lines(clean_hook, draw, hook_font, max_width=840, max_lines=2)
+            lines = _wrap_text_lines(clean_hook, draw, hook_font, max_width=840, max_lines=2) or ["REGARDE LA FIN !"]
 
         line_metrics = [draw.textbbox((0, 0), ln, font=hook_font) for ln in lines]
         max_tw = max((bb[2] - bb[0]) for bb in line_metrics)
@@ -885,19 +886,21 @@ def render_tiktok_clip(
     last_label = "v0"
 
     if caption_stream_idx is not None:
-        filter_parts.append(f"[{caption_stream_idx}:v]fps=30[cap_v]")
+        filter_parts.append(f"[{caption_stream_idx}:v]scale={out_w}:{out_h},fps=30[cap_v]")
         filter_parts.append(f"[{last_label}][cap_v]overlay=0:0:shortest=1[v_cap]")
         last_label = "v_cap"
 
     if hook_input_idx is not None and hook_overlay is not None:
         _, h_start, h_end = hook_overlay
+        filter_parts.append(f"[{hook_input_idx}:v]scale={out_w}:{out_h}[hook_v]")
         filter_parts.append(
-            f"[{last_label}][{hook_input_idx}:v]overlay=0:0:shortest=1:enable='between(t,{h_start:.2f},{h_end:.2f})'[v_hook]"
+            f"[{last_label}][hook_v]overlay=0:0:shortest=1:enable='between(t,{h_start:.2f},{h_end:.2f})'[v_hook]"
         )
         last_label = "v_hook"
 
     if watermark_input_idx is not None:
-        filter_parts.append(f"[{last_label}][{watermark_input_idx}:v]overlay=0:0:shortest=1[v_wm]")
+        filter_parts.append(f"[{watermark_input_idx}:v]scale={out_w}:{out_h}[wm_v]")
+        filter_parts.append(f"[{last_label}][wm_v]overlay=0:0:shortest=1[v_wm]")
         last_label = "v_wm"
 
     filter_parts.append(f"[{last_label}]format=yuv420p[vout]")
@@ -906,24 +909,28 @@ def render_tiktok_clip(
     ffprobe_bin = shutil.which("ffprobe")
     has_src_audio = True
     if ffprobe_bin:
-        pr = subprocess.run(
-            [
-                ffprobe_bin,
-                "-v",
-                "error",
-                "-select_streams",
-                "a",
-                "-show_entries",
-                "stream=index",
-                "-of",
-                "csv=p=0",
-                str(active_src),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        has_src_audio = bool(pr.stdout.strip())
+        try:
+            pr = subprocess.run(
+                [
+                    ffprobe_bin,
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "a",
+                    "-show_entries",
+                    "stream=index",
+                    "-of",
+                    "csv=p=0",
+                    str(active_src),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=15,
+            )
+            has_src_audio = bool(pr.stdout.strip())
+        except subprocess.TimeoutExpired:
+            has_src_audio = True
 
     # Voice audio prep + music mixing
     voice_steps: List[str] = []
@@ -1000,6 +1007,9 @@ def render_tiktok_clip(
         "3",
         str(output_thumb),
     ]
-    subprocess.run(thumb_cmd, capture_output=True, text=True, check=False)
+    try:
+        subprocess.run(thumb_cmd, capture_output=True, text=True, check=False, timeout=20)
+    except subprocess.TimeoutExpired:
+        pass
 
     return output_mp4, output_thumb, final_duration

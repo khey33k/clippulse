@@ -10,7 +10,7 @@ from models import TranscriptSegment
 
 
 YOUTUBE_PATTERNS = [
-    r"(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/|youtube\.com\/live\/)([a-zA-Z0-9_-]{11})",
+    r"(?:youtube\.com/watch\?(?:[^#]*&)?v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/live/|youtube\.com/embed/)([a-zA-Z0-9_-]{11})",
     r"^([a-zA-Z0-9_-]{11})$",
 ]
 
@@ -75,12 +75,22 @@ def fetch_video_metadata(youtube_url: str) -> Dict:
         "--no-warnings",
         youtube_url,
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, check=False, timeout=35
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            "Délai dépassé lors de la lecture YouTube (vérifie ta connexion ou la session YouTube)."
+        )
     if result.returncode != 0:
         raise RuntimeError(
             _friendly_ytdlp_error(result.stderr, "Impossible de lire la vidéo YouTube")
         )
-    data = json.loads(result.stdout)
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise RuntimeError("Réponse YouTube invalide ou tronquée. Réessaie dans quelques secondes.")
     return {
         "id": data.get("id") or extract_video_id(youtube_url),
         "title": data.get("title") or "Vidéo YouTube",
@@ -134,7 +144,11 @@ def download_video_section(
         str(out_mp4),
         youtube_url,
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+    except subprocess.TimeoutExpired:
+        out_mp4.unlink(missing_ok=True)
+        raise RuntimeError("Délai dépassé pendant la découpe chirurgicale YouTube.")
     if res.returncode != 0 or not out_mp4.exists() or out_mp4.stat().st_size < 25000:
         raise RuntimeError(
             _friendly_ytdlp_error(res.stderr, "Échec de la découpe chirurgicale YouTube")
@@ -177,7 +191,13 @@ def download_video(
         out_template,
         youtube_url,
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=360)
+    except subprocess.TimeoutExpired:
+        for stale in list(output_dir.glob(f"{video_id}.*")):
+            if re.search(r"\.f\d+\.", stale.name) or ".part" in stale.name or ".ytdl" in stale.name:
+                stale.unlink(missing_ok=True)
+        raise RuntimeError("Téléchargement YouTube trop long (timeout 6 min). Essaie une vidéo plus courte.")
     if res.returncode != 0:
         for stale in list(output_dir.glob(f"{video_id}.*")):
             if re.search(r"\.f\d+\.", stale.name) or ".part" in stale.name:
@@ -312,8 +332,8 @@ def fetch_transcript(
     except Exception:
         pass
 
-    # 2. Try yt-dlp subtitles (manual or auto-generated, using user's configured cookies if any)
-    sub_dir = work_dir / "subs"
+    # 2. Try yt-dlp subtitles (isolated per video_id to prevent multi-video cross-contamination)
+    sub_dir = work_dir / f"subs_{video_id}"
     sub_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         "yt-dlp",
@@ -332,8 +352,11 @@ def fetch_transcript(
         str(sub_dir / "%(id)s.%(ext)s"),
         youtube_url,
     ]
-    subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=45)
-    vtts = sorted(sub_dir.glob("*.vtt"))
+    try:
+        subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=45)
+    except subprocess.TimeoutExpired:
+        pass
+    vtts = sorted(sub_dir.glob(f"{video_id}*.vtt"))
     for vtt in vtts:
         segs = _parse_vtt(vtt)
         if segs:

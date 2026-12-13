@@ -776,6 +776,8 @@ def render_motion_explainer_video(
         [
             ffmpeg_bin,
             "-y",
+            "-loglevel",
+            "error",
             "-f",
             "rawvideo",
             "-vcodec",
@@ -854,11 +856,24 @@ def render_motion_explainer_video(
                 last_frame = frame
 
             prev_tail_frame = last_frame
+    except Exception:
+        ff_proc.kill()
+        ff_proc.wait()
+        raise
     finally:
-        ff_proc.stdin.close()
+        try:
+            ff_proc.stdin.close()
+        except Exception:
+            pass
 
+    try:
+        rc = ff_proc.wait(timeout=180)
+    except subprocess.TimeoutExpired:
+        ff_proc.kill()
+        ff_proc.wait()
+        raise RuntimeError("Timeout pendant l'encodage 2D Motion.")
     stderr_out = ff_proc.stderr.read().decode("utf-8", errors="ignore") if ff_proc.stderr else ""
-    if ff_proc.wait() != 0:
+    if rc != 0:
         raise RuntimeError(f"Erreur rendu 2D Motion : {stderr_out[-400:]}")
 
     # 5. Final mux: 30fps Studio 2D Visuals + Neural Voiceover + Auto-Ducked Music

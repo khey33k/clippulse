@@ -142,7 +142,11 @@ export function CreateView({
       : Boolean(moraleConfig.topic.trim());
 
   const editCoreReady = useMemo(
-    () => editCoreConfig.youtubeUrls.some((u) => Boolean(extractYoutubeId(u))),
+    () =>
+      editCoreConfig.youtubeUrls.some((u) => Boolean(extractYoutubeId(u))) &&
+      editCoreConfig.youtubeUrls.every(
+        (u) => !u.trim() || Boolean(extractYoutubeId(u))
+      ),
     [editCoreConfig.youtubeUrls]
   );
 
@@ -154,9 +158,13 @@ export function CreateView({
     [editCoreConfig.youtubeUrls]
   );
 
+  const retentionUrlOk =
+    config.retentionBg !== "custom_url" ||
+    Boolean(extractYoutubeId(config.retentionBgUrl));
+
   const canGenerate =
     montageMode === "best_moments"
-      ? Boolean(youtubeId)
+      ? Boolean(youtubeId) && retentionUrlOk
       : montageMode === "edit_core"
       ? editCoreReady
       : montageMode === "story_voiceover"
@@ -317,6 +325,8 @@ export function CreateView({
                 ? breakdownConfig.youtubeUrl
                 : montageMode === "story_voiceover"
                 ? storyConfig.youtubeUrl
+                : montageMode === "motion_2d"
+                ? moraleConfig.youtubeUrl
                 : config.youtubeUrl
             }
             overrideTitle={
@@ -324,6 +334,8 @@ export function CreateView({
                 ? editCoreConfig.coreTitle || undefined
                 : montageMode === "story_voiceover"
                 ? storyConfig.topic
+                : montageMode === "motion_2d"
+                ? moraleConfig.topic
                 : undefined
             }
             overrideWatermark={
@@ -331,6 +343,8 @@ export function CreateView({
                 ? editCoreConfig.watermarkText
                 : montageMode === "story_voiceover"
                 ? storyConfig.watermarkText
+                : montageMode === "motion_2d"
+                ? moraleConfig.watermarkText
                 : montageMode === "music_breakdown"
                 ? breakdownConfig.watermarkText
                 : config.watermarkText
@@ -340,6 +354,8 @@ export function CreateView({
                 ? editCoreConfig.targetDuration
                 : montageMode === "story_voiceover"
                 ? storyConfig.targetDuration
+                : montageMode === "motion_2d"
+                ? moraleConfig.targetDuration
                 : montageMode === "music_breakdown"
                 ? breakdownConfig.targetDuration
                 : undefined
@@ -563,7 +579,10 @@ export function CreateView({
                           montageMode === "motion_2d"
                             ? moraleConfig.voiceKey
                             : storyConfig.voiceKey,
-                        animationStyle: storyConfig.animationStyle,
+                        animationStyle:
+                          storyConfig.animationStyle === "youtube_broll"
+                            ? "ai_cinematic"
+                            : storyConfig.animationStyle,
                         musicPreset:
                           montageMode === "motion_2d"
                             ? moraleConfig.musicPreset
@@ -1215,9 +1234,22 @@ export function CreateView({
                   <button
                     key={toggle.key}
                     type="button"
-                    onClick={() =>
-                      onChangeConfig({ ...config, [toggle.key]: !enabled })
-                    }
+                    onClick={() => {
+                      const nextVal = !enabled;
+                      if (toggle.key === "addHookBanner") {
+                        onChangeConfig({
+                          ...config,
+                          addHookBanner: nextVal,
+                          titleOverlayMode: nextVal
+                            ? config.titleOverlayMode === "none"
+                              ? "hook_3s"
+                              : config.titleOverlayMode
+                            : "none",
+                        });
+                      } else {
+                        onChangeConfig({ ...config, [toggle.key]: nextVal });
+                      }
+                    }}
                     className={`flex items-center justify-between rounded-2xl border px-3 py-2.5 text-left transition ${
                       enabled
                         ? "border-pulse-pink/35 bg-pulse-pink/[0.07]"
@@ -1326,6 +1358,8 @@ export function CreateView({
                   ? breakdownConfig.youtubeUrl
                   : montageMode === "story_voiceover"
                   ? storyConfig.youtubeUrl
+                  : montageMode === "motion_2d"
+                  ? moraleConfig.youtubeUrl
                   : config.youtubeUrl
               }
               overrideTitle={
@@ -1333,6 +1367,8 @@ export function CreateView({
                   ? editCoreConfig.coreTitle || undefined
                   : montageMode === "story_voiceover"
                   ? storyConfig.topic
+                  : montageMode === "motion_2d"
+                  ? moraleConfig.topic
                   : undefined
               }
               overrideWatermark={
@@ -1340,6 +1376,8 @@ export function CreateView({
                   ? editCoreConfig.watermarkText
                   : montageMode === "story_voiceover"
                   ? storyConfig.watermarkText
+                  : montageMode === "motion_2d"
+                  ? moraleConfig.watermarkText
                   : montageMode === "music_breakdown"
                   ? breakdownConfig.watermarkText
                   : config.watermarkText
@@ -1349,6 +1387,8 @@ export function CreateView({
                   ? editCoreConfig.targetDuration
                   : montageMode === "story_voiceover"
                   ? storyConfig.targetDuration
+                  : montageMode === "motion_2d"
+                  ? moraleConfig.targetDuration
                   : montageMode === "music_breakdown"
                   ? breakdownConfig.targetDuration
                   : undefined

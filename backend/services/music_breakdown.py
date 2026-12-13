@@ -51,25 +51,29 @@ def extract_music_video_keyframes(
     for i in range(count):
         ts = usable_start + (usable_end - usable_start) * (i / max(1, count - 1))
         out_jpg = frames_dir / f"frame_{i:02d}.jpg"
-        subprocess.run(
-            [
-                ffmpeg_bin,
-                "-y",
-                "-ss",
-                f"{ts:.2f}",
-                "-i",
-                str(source_video),
-                "-vframes",
-                "1",
-                "-vf",
-                "scale=512:-2",
-                "-q:v",
-                "5",
-                str(out_jpg),
-            ],
-            capture_output=True,
-            check=False,
-        )
+        try:
+            subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-ss",
+                    f"{ts:.2f}",
+                    "-i",
+                    str(source_video),
+                    "-vframes",
+                    "1",
+                    "-vf",
+                    "scale=512:-2",
+                    "-q:v",
+                    "5",
+                    str(out_jpg),
+                ],
+                capture_output=True,
+                check=False,
+                timeout=20,
+            )
+        except subprocess.TimeoutExpired:
+            continue
         if out_jpg.exists() and out_jpg.stat().st_size > 1000:
             keyframes.append((round(ts, 1), out_jpg))
 
@@ -283,11 +287,15 @@ def _render_freeze_loupe_segment(
 
     # Extract exact frame at freeze_at
     frame_jpg = work_dir / f"bd_freeze_{idx:02d}.jpg"
-    subprocess.run(
-        [ffmpeg_bin, "-y", "-ss", f"{freeze_at:.3f}", "-i", str(base_clip), "-vframes", "1", "-q:v", "2", str(frame_jpg)],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        subprocess.run(
+            [ffmpeg_bin, "-y", "-ss", f"{freeze_at:.3f}", "-i", str(base_clip), "-vframes", "1", "-q:v", "2", str(frame_jpg)],
+            capture_output=True,
+            check=False,
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired:
+        return base_clip, None
     if not frame_jpg.exists():
         return base_clip, None
 
@@ -296,20 +304,25 @@ def _render_freeze_loupe_segment(
     part3 = work_dir / f"bd_p3_{idx:02d}.mp4"
 
     # Part 1: live clip before freeze
-    subprocess.run(
-        [
-            ffmpeg_bin, "-y", "-i", str(base_clip), "-t", f"{freeze_at:.3f}",
-            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", str(part1),
-        ],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        subprocess.run(
+            [
+                ffmpeg_bin, "-y", "-i", str(base_clip), "-t", f"{freeze_at:.3f}",
+                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", str(part1),
+            ],
+            capture_output=True,
+            check=False,
+            timeout=45,
+        )
+    except subprocess.TimeoutExpired:
+        return base_clip, None
 
     # Part 2: 30fps animated Freeze-Frame Zoom Loupe + pulsing neon target circle + arrow + label
     fps = 30
     n_frames = max(15, int(round(freeze_dur * fps)))
     scale = out_w / 1080.0
-    src_img = Image.open(frame_jpg).convert("RGBA").resize((out_w, out_h), Image.Resampling.BILINEAR)
+    with Image.open(frame_jpg) as raw_im:
+        src_img = raw_im.convert("RGBA").resize((out_w, out_h), Image.Resampling.BILINEAR)
 
     fx = max(0.20, min(0.80, float(focus_x)))
     fy = max(0.26, min(0.68, float(focus_y)))
@@ -411,19 +424,35 @@ def _render_freeze_loupe_segment(
 
             frame = Image.alpha_composite(frame, ov)
             proc.stdin.write(frame.convert("RGB").tobytes())
+    except Exception:
+        proc.kill()
+        proc.wait()
+        return base_clip, None
     finally:
-        proc.stdin.close()
-    proc.wait()
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
+    try:
+        proc.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        return base_clip, None
 
     # Part 3: resume live clip after freeze
-    subprocess.run(
-        [
-            ffmpeg_bin, "-y", "-ss", f"{freeze_at:.3f}", "-i", str(base_clip), "-t", f"{after_dur:.3f}",
-            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", str(part3),
-        ],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        subprocess.run(
+            [
+                ffmpeg_bin, "-y", "-ss", f"{freeze_at:.3f}", "-i", str(base_clip), "-t", f"{after_dur:.3f}",
+                "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", str(part3),
+            ],
+            capture_output=True,
+            check=False,
+            timeout=45,
+        )
+    except subprocess.TimeoutExpired:
+        return base_clip, None
 
     if not (part1.exists() and part2.exists() and part3.exists()):
         return base_clip, None
@@ -433,11 +462,15 @@ def _render_freeze_loupe_segment(
         "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in (part1, part2, part3)) + "\n",
         encoding="utf-8",
     )
-    r_c = subprocess.run(
-        [ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", str(c_list), "-c", "copy", str(out_mp4)],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        r_c = subprocess.run(
+            [ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", str(c_list), "-c", "copy", str(out_mp4)],
+            capture_output=True,
+            check=False,
+            timeout=45,
+        )
+    except subprocess.TimeoutExpired:
+        return base_clip, None
     if r_c.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 15000:
         return out_mp4, freeze_at
     return base_clip, None
@@ -538,7 +571,7 @@ def render_music_breakdown_video(
             "21",
             str(base_seg_mp4),
         ]
-        res = subprocess.run(cmd_cut, capture_output=True, text=True, check=False)
+        res = subprocess.run(cmd_cut, capture_output=True, text=True, check=False, timeout=90)
         if res.returncode != 0:
             raise RuntimeError(f"Erreur découpe scène clip musical : {res.stderr[-300:]}")
 
@@ -573,6 +606,9 @@ def render_music_breakdown_video(
             badge_overlays.append((badge_png, timeline_offset + 0.08, timeline_offset + scene_dur - 0.1))
 
         timeline_offset += scene_dur
+
+    if not voice_files or not video_segments:
+        raise RuntimeError("Aucune narration valide générée pour le décryptage du clip.")
 
     total_duration = round(timeline_offset, 2)
 
@@ -614,6 +650,7 @@ def render_music_breakdown_video(
         ],
         check=True,
         capture_output=True,
+        timeout=90,
     )
     full_voice = mix_sfx_events_into_wav(full_voice, sfx_events, work_dir / "bd_voice_sfx.wav")
 
@@ -622,28 +659,32 @@ def render_music_breakdown_video(
     if audio_mode == "original_clip_audio":
         orig_audio = work_dir / "orig_clip_bgm.wav"
         start_music = min(20.0, max(0.0, video_duration * 0.15))
-        r_a = subprocess.run(
-            [
-                ffmpeg_bin,
-                "-y",
-                "-ss",
-                f"{start_music:.2f}",
-                "-t",
-                f"{total_duration:.2f}",
-                "-i",
-                str(source_video),
-                "-vn",
-                "-ar",
-                "44100",
-                "-ac",
-                "2",
-                str(orig_audio),
-            ],
-            capture_output=True,
-            check=False,
-        )
-        if r_a.returncode == 0 and orig_audio.exists():
-            bgm_file = orig_audio
+        try:
+            r_a = subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-ss",
+                    f"{start_music:.2f}",
+                    "-t",
+                    f"{total_duration:.2f}",
+                    "-i",
+                    str(source_video),
+                    "-vn",
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
+                    str(orig_audio),
+                ],
+                capture_output=True,
+                check=False,
+                timeout=45,
+            )
+            if r_a.returncode == 0 and orig_audio.exists() and orig_audio.stat().st_size > 2000:
+                bgm_file = orig_audio
+        except subprocess.TimeoutExpired:
+            pass
 
     if bgm_file is None and music_preset != "none":
         bgm_file = prepare_background_music(
@@ -795,13 +836,17 @@ def render_music_breakdown_video(
         ]
     )
 
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=240)
     if res.returncode != 0:
         raise RuntimeError(f"Erreur rendu Décryptage Clip : {res.stderr[-450:]}")
 
-    subprocess.run(
-        [ffmpeg_bin, "-y", "-ss", "1.0", "-i", str(output_mp4), "-vframes", "1", "-q:v", "3", str(output_thumb)],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        subprocess.run(
+            [ffmpeg_bin, "-y", "-ss", "1.0", "-i", str(output_mp4), "-vframes", "1", "-q:v", "3", str(output_thumb)],
+            capture_output=True,
+            check=False,
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired:
+        pass
     return output_mp4, output_thumb, total_duration

@@ -38,37 +38,45 @@ def resolve_voice_id(voice_key: str) -> str:
 def probe_audio_duration(audio_path: Path) -> float:
     ffprobe = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
     if Path(ffprobe).exists():
+        try:
+            res = subprocess.run(
+                [
+                    ffprobe,
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    str(audio_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=15,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                try:
+                    return max(0.5, float(res.stdout.strip()))
+                except ValueError:
+                    pass
+        except subprocess.TimeoutExpired:
+            pass
+
+    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    try:
         res = subprocess.run(
-            [
-                ffprobe,
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=noprint_wrappers=1:nokey=1",
-                str(audio_path),
-            ],
+            [ffmpeg, "-i", str(audio_path)],
             capture_output=True,
             text=True,
             check=False,
+            timeout=15,
         )
-        if res.returncode == 0 and res.stdout.strip():
-            try:
-                return max(0.5, float(res.stdout.strip()))
-            except ValueError:
-                pass
-
-    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-    res = subprocess.run(
-        [ffmpeg, "-i", str(audio_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr)
-    if m:
-        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+        m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr)
+        if m:
+            return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
+    except subprocess.TimeoutExpired:
+        pass
     return 4.0
 
 
@@ -108,18 +116,34 @@ def _fallback_macos_say(text: str, out_mp3: Path) -> List[TranscriptSegment]:
     say_bin = shutil.which("say")
 
     if say_bin:
-        subprocess.run(
-            [say_bin, "-v", "Thomas", "-r", "195", "-o", str(aiff_path), text],
-            check=False,
-            capture_output=True,
-        )
-        if aiff_path.exists() and aiff_path.stat().st_size > 500:
-            subprocess.run(
-                [ffmpeg, "-y", "-i", str(aiff_path), "-c:a", "libmp3lame", "-q:a", "3", str(out_mp3)],
-                check=False,
-                capture_output=True,
-            )
+        for mac_voice in ("Thomas", "Amelie", "Audrey", None):
             aiff_path.unlink(missing_ok=True)
+            say_cmd = [say_bin, "-r", "195", "-o", str(aiff_path), text]
+            if mac_voice:
+                say_cmd[1:1] = ["-v", mac_voice]
+            try:
+                subprocess.run(
+                    say_cmd,
+                    check=False,
+                    capture_output=True,
+                    timeout=25,
+                )
+            except subprocess.TimeoutExpired:
+                aiff_path.unlink(missing_ok=True)
+                continue
+            if aiff_path.exists() and aiff_path.stat().st_size > 500:
+                try:
+                    subprocess.run(
+                        [ffmpeg, "-y", "-i", str(aiff_path), "-c:a", "libmp3lame", "-q:a", "3", str(out_mp3)],
+                        check=False,
+                        capture_output=True,
+                        timeout=25,
+                    )
+                except subprocess.TimeoutExpired:
+                    pass
+                aiff_path.unlink(missing_ok=True)
+                if out_mp3.exists() and out_mp3.stat().st_size >= 500:
+                    break
 
     if not out_mp3.exists() or out_mp3.stat().st_size < 500:
         est_dur = max(3.0, len(text.split()) / 2.6)
@@ -139,6 +163,7 @@ def _fallback_macos_say(text: str, out_mp3: Path) -> List[TranscriptSegment]:
             ],
             check=True,
             capture_output=True,
+            timeout=25,
         )
 
     dur = probe_audio_duration(out_mp3)
@@ -232,11 +257,15 @@ def synthesize_french_voiceover(
     word_segs: List[TranscriptSegment] = []
     try:
         word_segs = asyncio.run(
-            _edge_tts_generate(clean_text, voice_id, rate_str, out_mp3)
+            asyncio.wait_for(
+                _edge_tts_generate(clean_text, voice_id, rate_str, out_mp3),
+                timeout=25.0,
+            )
         )
         if not out_mp3.exists() or out_mp3.stat().st_size < 1000:
             raise RuntimeError("Empty edge-tts output")
     except Exception:
+        out_mp3.unlink(missing_ok=True)
         word_segs = _fallback_macos_say(clean_text, out_mp3)
 
     duration = probe_audio_duration(out_mp3)

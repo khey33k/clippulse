@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AtSign,
   BookOpen,
@@ -80,18 +80,32 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
   const [ideas, setIdeas] = useState<StoryIdea[]>([]);
   const [loadingIdeas, setLoadingIdeas] = useState(false);
   const [playingTrack, setPlayingTrack] = useState<MusicPreset | null>(null);
+  const reqSeqRef = useRef(0);
 
   const ytId = extractYoutubeId(config.youtubeUrl);
 
+  const snapStoryDuration = (sec?: number): number => {
+    const choices = [30, 45, 65, 90];
+    const target = sec || 45;
+    return choices.reduce((best, cur) =>
+      Math.abs(cur - target) < Math.abs(best - target) ? cur : best
+    );
+  };
+
   const loadIdeas = async (cat: string) => {
+    const seq = ++reqSeqRef.current;
     setLoadingIdeas(true);
     const list = await fetchStoryIdeas(cat);
+    if (seq !== reqSeqRef.current) return;
     setIdeas(list);
     setLoadingIdeas(false);
   };
 
   useEffect(() => {
     loadIdeas(category);
+    return () => {
+      reqSeqRef.current += 1;
+    };
   }, [category]);
 
   useEffect(() => () => stopMusicPreview(), []);
@@ -137,7 +151,16 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => onChange({ ...config, sourceMode: tab.id })}
+                onClick={() =>
+                  onChange({
+                    ...config,
+                    sourceMode: tab.id,
+                    animationStyle:
+                      tab.id !== "url" && config.animationStyle === "youtube_broll"
+                        ? "ai_cinematic"
+                        : config.animationStyle,
+                  })
+                }
                 className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
                   active
                     ? "bg-pulse-pink text-white shadow"
@@ -185,6 +208,12 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
                 <Loader2 className="mr-2 h-4 w-4 animate-spin text-pulse-cyan" />
                 Génération d&apos;idées virales...
               </div>
+            ) : ideas.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-black/40 p-4 text-center text-xs text-zinc-400">
+                Aucune idée chargée (serveur hors ligne ou indisponible). Utilise{" "}
+                <strong className="text-white">Mon idée</strong> ou{" "}
+                <strong className="text-white">Lien YouTube</strong> ci-dessus.
+              </div>
             ) : (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {ideas.map((idea) => {
@@ -197,7 +226,7 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
                         onChange({
                           ...config,
                           topic: idea.title,
-                          targetDuration: idea.durationRec || 45,
+                          targetDuration: snapStoryDuration(idea.durationRec),
                           musicPreset: idea.musicRec || "suspense_story",
                         })
                       }
@@ -274,8 +303,8 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
             )}
             <input
               type="text"
-              value={config.topic}
-              onChange={(e) => onChange({ ...config, topic: e.target.value })}
+              value={config.urlAngle || ""}
+              onChange={(e) => onChange({ ...config, urlAngle: e.target.value })}
               placeholder="Angle optionnel (ex : Raconte le moment le plus fou de cette vidéo)"
               className="w-full rounded-xl border border-white/10 bg-black/45 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
             />
@@ -320,21 +349,31 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
             <Film className="h-3.5 w-3.5" /> Visuels &amp; Animation 9:16
           </p>
           <div className="grid grid-cols-2 gap-2">
-            {ANIMATION_STYLES.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => onChange({ ...config, animationStyle: st.id })}
-                className={`rounded-2xl border p-3 text-left transition ${
-                  config.animationStyle === st.id
-                    ? "border-pulse-pink bg-pulse-pink/15 shadow-neonPink"
-                    : "border-white/10 bg-black/35 hover:border-white/20"
-                }`}
-              >
-                <p className="text-xs font-bold text-white">{st.name}</p>
-                <p className="mt-0.5 text-[10px] text-zinc-400">{st.desc}</p>
-              </button>
-            ))}
+            {ANIMATION_STYLES.map((st) => {
+              const disabledBroll =
+                st.id === "youtube_broll" && config.sourceMode !== "url";
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  disabled={disabledBroll}
+                  title={
+                    disabledBroll
+                      ? "Disponible uniquement avec l'onglet Lien YouTube"
+                      : undefined
+                  }
+                  onClick={() => onChange({ ...config, animationStyle: st.id })}
+                  className={`rounded-2xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${
+                    config.animationStyle === st.id
+                      ? "border-pulse-pink bg-pulse-pink/15 shadow-neonPink"
+                      : "border-white/10 bg-black/35 hover:border-white/20"
+                  }`}
+                >
+                  <p className="text-xs font-bold text-white">{st.name}</p>
+                  <p className="mt-0.5 text-[10px] text-zinc-400">{st.desc}</p>
+                </button>
+              );
+            })}
           </div>
         </div>
 

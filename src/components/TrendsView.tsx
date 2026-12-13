@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Clock,
   Flame,
@@ -23,17 +23,23 @@ export function TrendsView({ onSelectVideo }: TrendsViewProps) {
   const [suggestions, setSuggestions] = useState<ViralSuggestion[]>([]);
   const [isLive, setIsLive] = useState(false);
   const [loading, setLoading] = useState(true);
+  const reqSeqRef = useRef(0);
 
   const loadTrends = async (targetNiche: string, targetQuery: string) => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     const res = await fetchViralSuggestions(targetNiche, targetQuery);
+    if (seq !== reqSeqRef.current) return;
     setSuggestions(res.suggestions);
     setIsLive(res.isLive);
     setLoading(false);
   };
 
   useEffect(() => {
-    loadTrends(niche, query);
+    loadTrends(niche, "");
+    return () => {
+      reqSeqRef.current += 1;
+    };
   }, [niche]);
 
   return (
@@ -98,7 +104,14 @@ export function TrendsView({ onSelectVideo }: TrendsViewProps) {
             <button
               key={item.id}
               type="button"
-              onClick={() => setNiche(item.id)}
+              onClick={() => {
+                setQuery("");
+                if (niche === item.id) {
+                  loadTrends(item.id, "");
+                } else {
+                  setNiche(item.id);
+                }
+              }}
               className={`flex shrink-0 snap-start items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-bold transition active:scale-95 ${
                 active
                   ? "border-pulse-cyan bg-pulse-cyan/15 text-white shadow-neonCyan"

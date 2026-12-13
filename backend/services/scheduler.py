@@ -19,6 +19,14 @@ from models import (
 
 PARIS_TZ = ZoneInfo("Europe/Paris")
 
+
+def parse_paris_dt(iso_str: str) -> datetime:
+    """Safely parses ISO-8601 strings (naive, offset, or trailing Z) into Europe/Paris tz."""
+    dt = datetime.fromisoformat(iso_str.strip().replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=PARIS_TZ)
+    return dt.astimezone(PARIS_TZ)
+
 # Optimal TikTok France peak view slots per weekday (0=Monday .. 6=Sunday)
 TIKTOK_FR_PEAK_SLOTS: Dict[int, Tuple[int, int, str, int]] = {
     0: (18, 30, "Lun 18h30 • Sortie travail/cours", 94),
@@ -45,17 +53,18 @@ class AutoPublishScheduler:
         self.write_env_fn = write_env_fn
         self.schedule_file = storage_dir / "schedule_index.json"
         self.config_file = storage_dir / "publish_config.json"
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._started = False
 
     def load_schedule(self) -> List[ScheduledPostModel]:
-        if not self.schedule_file.exists():
-            return []
-        try:
-            raw = json.loads(self.schedule_file.read_text(encoding="utf-8"))
-            return [ScheduledPostModel(**item) for item in raw]
-        except Exception:
-            return []
+        with self._lock:
+            if not self.schedule_file.exists():
+                return []
+            try:
+                raw = json.loads(self.schedule_file.read_text(encoding="utf-8"))
+                return [ScheduledPostModel(**item) for item in raw]
+            except Exception:
+                return []
 
     def save_schedule(self, items: List[ScheduledPostModel]) -> None:
         with self._lock:
@@ -118,11 +127,13 @@ class AutoPublishScheduler:
     def get_upcoming_peak_slots(self, days: int = 7) -> List[Dict]:
         now = datetime.now(PARIS_TZ)
         items = self.load_schedule()
-        taken_dates = {
-            datetime.fromisoformat(i.scheduled_at).astimezone(PARIS_TZ).date().isoformat()
-            for i in items
-            if i.status in ("scheduled", "publishing", "published")
-        }
+        taken_dates = set()
+        for i in items:
+            if i.status in ("scheduled", "publishing", "published"):
+                try:
+                    taken_dates.add(parse_paris_dt(i.scheduled_at).date().isoformat())
+                except ValueError:
+                    continue
 
         slots: List[Dict] = []
         for offset in range(days):
@@ -146,11 +157,13 @@ class AutoPublishScheduler:
 
     def next_available_peak_slot(self, existing: List[ScheduledPostModel]) -> Tuple[str, str, int]:
         now = datetime.now(PARIS_TZ)
-        taken_dates = {
-            datetime.fromisoformat(i.scheduled_at).astimezone(PARIS_TZ).date().isoformat()
-            for i in existing
-            if i.status in ("scheduled", "publishing")
-        }
+        taken_dates = set()
+        for i in existing:
+            if i.status in ("scheduled", "publishing"):
+                try:
+                    taken_dates.add(parse_paris_dt(i.scheduled_at).date().isoformat())
+                except ValueError:
+                    continue
 
         for offset in range(60):
             day_dt = now + timedelta(days=offset)
@@ -167,36 +180,33 @@ class AutoPublishScheduler:
     def schedule_clip(
         self, clip: ClipModel, scheduled_at: Optional[str] = None
     ) -> ScheduledPostModel:
-        items = self.load_schedule()
-        if scheduled_at:
-            dt = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=PARIS_TZ)
+        with self._lock:
+            items = self.load_schedule()
+            if scheduled_at:
+                dt = parse_paris_dt(scheduled_at)
+                h, m, label, score = TIKTOK_FR_PEAK_SLOTS[dt.weekday()]
+                slot_iso = dt.isoformat()
+                peak_label = f"{dt.strftime('%d/%m à %Hh%M')} • Créneau perso"
+                peak_score = score if abs(dt.hour - h) <= 1 else 86
             else:
-                dt = dt.astimezone(PARIS_TZ)
-            h, m, label, score = TIKTOK_FR_PEAK_SLOTS[dt.weekday()]
-            slot_iso = dt.isoformat()
-            peak_label = f"{dt.strftime('%d/%m à %Hh%M')} • Créneau perso"
-            peak_score = score if abs(dt.hour - h) <= 1 else 86
-        else:
-            slot_iso, peak_label, peak_score = self.next_available_peak_slot(items)
+                slot_iso, peak_label, peak_score = self.next_available_peak_slot(items)
 
-        post = ScheduledPostModel(
-            id=f"sched-{uuid.uuid4().hex[:10]}",
-            clip_id=clip.id,
-            clip_title=clip.title,
-            clip_thumbnail=clip.thumbnail_url,
-            clip_video_url=clip.video_url,
-            caption_text=clip.caption_text,
-            hashtags=clip.hashtags,
-            scheduled_at=slot_iso,
-            peak_label=peak_label,
-            peak_score=peak_score,
-            status="scheduled",
-        )
-        items.append(post)
-        self.save_schedule(items)
-        return post
+            post = ScheduledPostModel(
+                id=f"sched-{uuid.uuid4().hex[:10]}",
+                clip_id=clip.id,
+                clip_title=clip.title,
+                clip_thumbnail=clip.thumbnail_url,
+                clip_video_url=clip.video_url,
+                caption_text=clip.caption_text,
+                hashtags=clip.hashtags,
+                scheduled_at=slot_iso,
+                peak_label=peak_label,
+                peak_score=peak_score,
+                status="scheduled",
+            )
+            items.append(post)
+            self.save_schedule(items)
+            return post
 
     def auto_queue_clips(self, clip_ids: List[str]) -> List[ScheduledPostModel]:
         all_clips = self.get_clips_fn()
@@ -233,6 +243,8 @@ class AutoPublishScheduler:
 
         video_bytes = mp4_path.read_bytes()
         file_size = len(video_bytes)
+        if file_size <= 0:
+            raise RuntimeError(f"Fichier MP4 vide ou corrompu : {mp4_path.name}")
         full_caption = f"{post.caption_text} {' '.join(post.hashtags)}".strip()[:2200]
 
         headers = {
@@ -345,15 +357,16 @@ class AutoPublishScheduler:
         return f"Notification iPhone envoyée (ntfy/{topic})"
 
     def publish_post_now(self, post_id: str) -> ScheduledPostModel:
-        items = self.load_schedule()
-        idx = next((i for i, p in enumerate(items) if p.id == post_id), None)
-        if idx is None:
-            raise ValueError("Publication programmée introuvable")
+        with self._lock:
+            items = self.load_schedule()
+            idx = next((i for i, p in enumerate(items) if p.id == post_id), None)
+            if idx is None:
+                raise ValueError("Publication programmée introuvable")
 
-        post = items[idx]
-        cfg = self.load_config()
-        items[idx] = post.model_copy(update={"status": "publishing", "last_error": None})
-        self.save_schedule(items)
+            post = items[idx]
+            cfg = self.load_config()
+            items[idx] = post.model_copy(update={"status": "publishing", "last_error": None})
+            self.save_schedule(items)
 
         logs: List[str] = []
         errors: List[str] = []
@@ -401,11 +414,12 @@ class AutoPublishScheduler:
                 }
             )
 
-        items = self.load_schedule()
-        idx2 = next((i for i, p in enumerate(items) if p.id == post_id), None)
-        if idx2 is not None:
-            items[idx2] = updated
-            self.save_schedule(items)
+        with self._lock:
+            items = self.load_schedule()
+            idx2 = next((i for i, p in enumerate(items) if p.id == post_id), None)
+            if idx2 is not None:
+                items[idx2] = updated
+                self.save_schedule(items)
         return updated
 
     def send_test_ping(self) -> Dict:
@@ -452,6 +466,17 @@ class AutoPublishScheduler:
             return
         self._started = True
 
+        # Recover any items left stuck in "publishing" after an abrupt server restart
+        with self._lock:
+            items = self.load_schedule()
+            recovered = False
+            for idx, item in enumerate(items):
+                if item.status == "publishing":
+                    items[idx] = item.model_copy(update={"status": "scheduled"})
+                    recovered = True
+            if recovered:
+                self.save_schedule(items)
+
         def _loop():
             while True:
                 try:
@@ -459,11 +484,10 @@ class AutoPublishScheduler:
                     for item in self.load_schedule():
                         if item.status != "scheduled":
                             continue
-                        sched_dt = datetime.fromisoformat(
-                            item.scheduled_at.replace("Z", "+00:00")
-                        )
-                        if sched_dt.tzinfo is None:
-                            sched_dt = sched_dt.replace(tzinfo=PARIS_TZ)
+                        try:
+                            sched_dt = parse_paris_dt(item.scheduled_at)
+                        except ValueError:
+                            continue
                         if sched_dt <= now:
                             try:
                                 self.publish_post_now(item.id)

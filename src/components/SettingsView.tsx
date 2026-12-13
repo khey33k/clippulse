@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  AlertCircle,
   CheckCircle2,
   Cpu,
   ExternalLink,
@@ -40,12 +41,19 @@ import { BackendHealth, CustomMusicSlot, StorageStats } from "@/types/clip";
 interface SettingsViewProps {
   health: BackendHealth;
   onHealthUpdated: (next: BackendHealth) => void;
+  onClipsChanged?: () => void;
 }
 
-export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
+type StatusBanner = { type: "success" | "error"; text: string } | null;
+
+export function SettingsView({
+  health,
+  onHealthUpdated,
+  onClipsChanged,
+}: SettingsViewProps) {
   const [urlInput, setUrlInput] = useState(getApiBaseUrl());
   const [testing, setTesting] = useState(false);
-  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [savedMsg, setSavedMsg] = useState<StatusBanner>(null);
 
   const [aiProviderChoice, setAiProviderChoice] = useState<
     "gemini" | "openai" | "huggingface"
@@ -53,22 +61,22 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
-  const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
+  const [keyStatusMsg, setKeyStatusMsg] = useState<StatusBanner>(null);
 
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [cleaning, setCleaning] = useState(false);
-  const [cleanMsg, setCleanMsg] = useState<string | null>(null);
+  const [cleanMsg, setCleanMsg] = useState<StatusBanner>(null);
 
   // V3.0: YouTube official browser cookies, custom MP3 tracks, custom retention gameplay MP4
   const [ytBrowser, setYtBrowser] = useState(health.youtubeCookiesBrowser || "");
-  const [ytBrowserMsg, setYtBrowserMsg] = useState<string | null>(null);
+  const [ytBrowserMsg, setYtBrowserMsg] = useState<StatusBanner>(null);
   const [customTracks, setCustomTracks] = useState<CustomMusicSlot[]>([]);
-  const [musicUploadMsg, setMusicUploadMsg] = useState<string | null>(null);
+  const [musicUploadMsg, setMusicUploadMsg] = useState<StatusBanner>(null);
   const [retentionInfo, setRetentionInfo] = useState<{
     hasCustomFile: boolean;
     customSizeMb: number;
   } | null>(null);
-  const [retentionMsg, setRetentionMsg] = useState<string | null>(null);
+  const [retentionMsg, setRetentionMsg] = useState<StatusBanner>(null);
 
   const loadStorage = async () => {
     const [st, tr, ret] = await Promise.all([
@@ -94,13 +102,17 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
     try {
       const next = await saveYoutubeCookiesBrowser(b);
       onHealthUpdated(next);
-      setYtBrowserMsg(
-        b
+      setYtBrowserMsg({
+        type: "success",
+        text: b
           ? `✓ Session YouTube configurée via ${b.toUpperCase()} !`
-          : "✓ Session navigateur désactivée (mode anonyme)."
-      );
+          : "✓ Session navigateur désactivée (mode anonyme).",
+      });
     } catch (e) {
-      setYtBrowserMsg(e instanceof Error ? e.message : "Erreur de sauvegarde");
+      setYtBrowserMsg({
+        type: "error",
+        text: e instanceof Error ? e.message : "Erreur de sauvegarde",
+      });
     }
   };
 
@@ -111,16 +123,30 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
       const next = await uploadYoutubeCookiesFile(file);
       onHealthUpdated(next);
       setYtBrowser("");
-      setYtBrowserMsg("✓ Fichier cookies.txt YouTube activé (valable sur toutes les vidéos) !");
+      setYtBrowserMsg({
+        type: "success",
+        text: "✓ Fichier cookies.txt YouTube activé (valable sur toutes les vidéos) !",
+      });
     } catch (e) {
-      setYtBrowserMsg(e instanceof Error ? e.message : "Erreur d'import cookies.txt");
+      setYtBrowserMsg({
+        type: "error",
+        text: e instanceof Error ? e.message : "Erreur d'import cookies.txt",
+      });
     }
   };
 
   const handleDeleteCookiesTxt = async () => {
-    const next = await deleteYoutubeCookiesFile();
-    onHealthUpdated(next);
-    setYtBrowserMsg("Fichier cookies.txt supprimé.");
+    setYtBrowserMsg(null);
+    try {
+      const next = await deleteYoutubeCookiesFile();
+      onHealthUpdated(next);
+      setYtBrowserMsg({ type: "success", text: "Fichier cookies.txt supprimé." });
+    } catch (e) {
+      setYtBrowserMsg({
+        type: "error",
+        text: e instanceof Error ? e.message : "Erreur de suppression cookies.txt",
+      });
+    }
   };
 
   const handleUploadMusic = async (preset: string, file?: File) => {
@@ -129,40 +155,73 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
     try {
       const tracks = await uploadCustomMusicFile(preset, file);
       setCustomTracks(tracks);
-      setMusicUploadMsg(`✓ Musique « ${file.name} » importée sur ${preset} !`);
+      setMusicUploadMsg({
+        type: "success",
+        text: `✓ Musique « ${file.name} » importée sur ${preset} !`,
+      });
     } catch (e) {
-      setMusicUploadMsg(e instanceof Error ? e.message : "Erreur d'import audio");
+      setMusicUploadMsg({
+        type: "error",
+        text: e instanceof Error ? e.message : "Erreur d'import audio",
+      });
     }
   };
 
   const handleDeleteMusic = async (preset: string) => {
-    const tracks = await deleteCustomMusicFile(preset);
-    setCustomTracks(tracks);
-    setMusicUploadMsg(`Son personnalisé retiré (${preset} revient au beat intégré).`);
+    setMusicUploadMsg(null);
+    try {
+      const tracks = await deleteCustomMusicFile(preset);
+      setCustomTracks(tracks);
+      setMusicUploadMsg({
+        type: "success",
+        text: `Son personnalisé retiré (${preset} revient au beat intégré).`,
+      });
+    } catch (e) {
+      setMusicUploadMsg({
+        type: "error",
+        text: e instanceof Error ? e.message : "Erreur lors de la suppression",
+      });
+    }
   };
 
   const handleUploadRetention = async (file?: File) => {
     if (!file) return;
-    setRetentionMsg("Import en cours...");
+    setRetentionMsg({ type: "success", text: "Import en cours..." });
     try {
       const st = await uploadRetentionVideoFile(file);
       setRetentionInfo(st);
-      setRetentionMsg(`✓ Vidéo gameplay « ${file.name} » enregistrée (${st.customSizeMb} Mo) !`);
+      setRetentionMsg({
+        type: "success",
+        text: `✓ Vidéo gameplay « ${file.name} » enregistrée (${st.customSizeMb} Mo) !`,
+      });
     } catch (e) {
-      setRetentionMsg(e instanceof Error ? e.message : "Erreur d'import vidéo");
+      setRetentionMsg({
+        type: "error",
+        text: e instanceof Error ? e.message : "Erreur d'import vidéo",
+      });
     }
   };
 
   const handleCleanup = async (target: "cache" | "old_clips") => {
     setCleaning(true);
     setCleanMsg(null);
-    const res = await cleanupStorage(target);
-    setCleaning(false);
-    if (res) {
+    try {
+      const res = await cleanupStorage(target);
       setStorageStats(res.stats);
-      setCleanMsg(
-        `✓ ${res.freedMb.toFixed(0)} Mo libérés ! Espace libre sur ton Mac : ${res.stats.diskFreeGb} Go.`
-      );
+      if (target === "old_clips") {
+        onClipsChanged?.();
+      }
+      setCleanMsg({
+        type: "success",
+        text: `✓ ${res.freedMb.toFixed(0)} Mo libérés ! Espace libre sur ton Mac : ${res.stats.diskFreeGb} Go.`,
+      });
+    } catch (e) {
+      setCleanMsg({
+        type: "error",
+        text: e instanceof Error ? e.message : "Erreur pendant le nettoyage",
+      });
+    } finally {
+      setCleaning(false);
     }
   };
 
@@ -172,34 +231,45 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
     setApiBaseUrl(urlInput);
     const next = await checkBackendHealth(urlInput);
     onHealthUpdated(next);
+    if (next.status === "ok") {
+      await loadStorage();
+    }
     setTesting(false);
     setSavedMsg(
       next.status === "ok"
-        ? "Connexion réussie ! Moteur vidéo FFmpeg + mixeur musique prêts."
+        ? {
+            type: "success",
+            text: "Connexion réussie ! Moteur vidéo FFmpeg + mixeur musique prêts.",
+          }
         : urlInput.trim()
-        ? "Serveur injoignable. Vérifie l'URL et que le backend tourne."
-        : "URL effacée : Mode Démo réactivé."
+        ? {
+            type: "error",
+            text: "Serveur injoignable. Vérifie l'URL et que le backend tourne.",
+          }
+        : { type: "success", text: "URL effacée : Mode Démo réactivé." }
     );
   };
 
   const handleSaveApiKey = async () => {
+    if (!apiKeyInput.trim()) return;
     setSavingKey(true);
     setKeyStatusMsg(null);
     try {
       const updatedHealth = await saveAiApiKey(aiProviderChoice, apiKeyInput);
       onHealthUpdated(updatedHealth);
       setApiKeyInput("");
-      setKeyStatusMsg(
-        apiKeyInput.trim()
-          ? `Clé enregistrée ! Moteur IA actif : ${updatedHealth.aiProvider}`
-          : "Clé effacée : retour sur le détecteur local gratuit."
-      );
+      setKeyStatusMsg({
+        type: "success",
+        text: `Clé enregistrée ! Moteur IA actif : ${updatedHealth.aiProvider}`,
+      });
     } catch (err) {
-      setKeyStatusMsg(
-        err instanceof Error
-          ? err.message
-          : "Erreur : vérifie que le serveur backend est bien en ligne."
-      );
+      setKeyStatusMsg({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Erreur : vérifie que le serveur backend est bien en ligne.",
+      });
     } finally {
       setSavingKey(false);
     }
@@ -323,7 +393,7 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
           {/* Save Button */}
           <button
             type="button"
-            disabled={savingKey || health.status !== "ok"}
+            disabled={savingKey || health.status !== "ok" || !apiKeyInput.trim()}
             onClick={handleSaveApiKey}
             className="btn-tiktok flex items-center justify-center gap-1.5 rounded-2xl px-4 py-2.5 text-xs font-extrabold text-white shadow-neonPink disabled:cursor-not-allowed disabled:opacity-40 md:col-span-3"
           >
@@ -333,9 +403,17 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
         </div>
 
         {keyStatusMsg && (
-          <p className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            {keyStatusMsg}
+          <p
+            className={`mt-3 flex items-center gap-1.5 text-xs font-semibold ${
+              keyStatusMsg.type === "error" ? "text-red-400" : "text-emerald-300"
+            }`}
+          >
+            {keyStatusMsg.type === "error" ? (
+              <AlertCircle className="h-4 w-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            )}
+            {keyStatusMsg.text}
           </p>
         )}
 
@@ -403,9 +481,17 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
           </div>
 
           {cleanMsg && (
-            <p className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              {cleanMsg}
+            <p
+              className={`mt-3 flex items-center gap-1.5 text-xs font-semibold ${
+                cleanMsg.type === "error" ? "text-red-400" : "text-emerald-300"
+              }`}
+            >
+              {cleanMsg.type === "error" ? (
+                <AlertCircle className="h-4 w-4 shrink-0" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              )}
+              {cleanMsg.text}
             </p>
           )}
         </section>
@@ -454,7 +540,13 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
               ))}
             </div>
             {ytBrowserMsg && (
-              <p className="text-xs font-semibold text-emerald-300">{ytBrowserMsg}</p>
+              <p
+                className={`text-xs font-semibold ${
+                  ytBrowserMsg.type === "error" ? "text-red-400" : "text-emerald-300"
+                }`}
+              >
+                {ytBrowserMsg.text}
+              </p>
             )}
 
             {/* 1-Click cookies.txt import (works with ANY browser on Mac!) */}
@@ -487,7 +579,11 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
                     type="file"
                     accept=".txt,text/plain"
                     className="hidden"
-                    onChange={(e) => handleUploadCookiesTxt(e.target.files?.[0])}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.currentTarget.value = "";
+                      handleUploadCookiesTxt(f);
+                    }}
                   />
                 </label>
               </div>
@@ -516,13 +612,21 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
                     type="file"
                     accept="video/mp4,video/quicktime,video/webm"
                     className="hidden"
-                    onChange={(e) => handleUploadRetention(e.target.files?.[0])}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.currentTarget.value = "";
+                      handleUploadRetention(f);
+                    }}
                   />
                 </label>
               </div>
               {retentionMsg && (
-                <p className="mt-2 text-[11px] font-semibold text-pulse-cyan">
-                  {retentionMsg}
+                <p
+                  className={`mt-2 text-[11px] font-semibold ${
+                    retentionMsg.type === "error" ? "text-red-400" : "text-pulse-cyan"
+                  }`}
+                >
+                  {retentionMsg.text}
                 </p>
               )}
             </div>
@@ -585,9 +689,11 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
                         type="file"
                         accept="audio/mpeg,audio/wav,audio/mp4,.mp3,.wav,.m4a"
                         className="hidden"
-                        onChange={(e) =>
-                          handleUploadMusic(slot.preset, e.target.files?.[0])
-                        }
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.currentTarget.value = "";
+                          handleUploadMusic(slot.preset, f);
+                        }}
                       />
                     </label>
                   </div>
@@ -595,7 +701,13 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
               ))}
             </div>
             {musicUploadMsg && (
-              <p className="text-xs font-semibold text-emerald-300">{musicUploadMsg}</p>
+              <p
+                className={`text-xs font-semibold ${
+                  musicUploadMsg.type === "error" ? "text-red-400" : "text-emerald-300"
+                }`}
+              >
+                {musicUploadMsg.text}
+              </p>
             )}
           </section>
         </div>
@@ -702,9 +814,17 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
             </button>
 
             {savedMsg && (
-              <p className="flex items-center gap-1.5 text-xs text-pulse-cyan">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                {savedMsg}
+              <p
+                className={`flex items-center gap-1.5 text-xs ${
+                  savedMsg.type === "error" ? "text-red-400" : "text-pulse-cyan"
+                }`}
+              >
+                {savedMsg.type === "error" ? (
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                )}
+                {savedMsg.text}
               </p>
             )}
           </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AtSign,
   Brain,
@@ -41,18 +41,32 @@ export function MoraleStudioPanel({ config, onChange }: MoraleStudioPanelProps) 
   const [category, setCategory] = useState("all");
   const [ideas, setIdeas] = useState<MoraleIdea[]>([]);
   const [loadingIdeas, setLoadingIdeas] = useState(false);
+  const reqSeqRef = useRef(0);
 
   const ytId = extractYoutubeId(config.youtubeUrl);
 
+  const snapMoraleDuration = (sec?: number): number => {
+    const choices = [35, 50, 65, 80];
+    const target = sec || 50;
+    return choices.reduce((best, cur) =>
+      Math.abs(cur - target) < Math.abs(best - target) ? cur : best
+    );
+  };
+
   const loadIdeas = async (cat: string) => {
+    const seq = ++reqSeqRef.current;
     setLoadingIdeas(true);
     const list = await fetchMoraleIdeas(cat);
+    if (seq !== reqSeqRef.current) return;
     setIdeas(list);
     setLoadingIdeas(false);
   };
 
   useEffect(() => {
     loadIdeas(category);
+    return () => {
+      reqSeqRef.current += 1;
+    };
   }, [category]);
 
   return (
@@ -140,6 +154,12 @@ export function MoraleStudioPanel({ config, onChange }: MoraleStudioPanelProps) 
                 <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-300" />
                 Recherche de paraboles virales...
               </div>
+            ) : ideas.length === 0 ? (
+              <div className="rounded-2xl border border-white/10 bg-black/40 p-4 text-center text-xs text-zinc-400">
+                Aucune parabole chargée (serveur hors ligne ou indisponible). Écris directement ton thème dans{" "}
+                <strong className="text-white">Mon sujet</strong> ou colle un{" "}
+                <strong className="text-white">Lien YouTube</strong>.
+              </div>
             ) : (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {ideas.map((idea) => {
@@ -152,7 +172,7 @@ export function MoraleStudioPanel({ config, onChange }: MoraleStudioPanelProps) 
                         onChange({
                           ...config,
                           topic: idea.title,
-                          targetDuration: idea.durationRec || 50,
+                          targetDuration: snapMoraleDuration(idea.durationRec),
                         })
                       }
                       className={`flex flex-col justify-between rounded-2xl border p-3 text-left transition ${

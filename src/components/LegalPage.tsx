@@ -1,5 +1,5 @@
 import { ArrowLeft, Check, Copy, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface LegalPageProps {
   mode: "terms" | "privacy" | "tiktok_callback";
@@ -8,6 +8,15 @@ interface LegalPageProps {
 
 export function LegalPage({ mode, onBackHome }: LegalPageProps) {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   if (mode === "tiktok_callback") {
     const params = new URLSearchParams(window.location.search);
@@ -39,9 +48,21 @@ export function LegalPage({ mode, onBackHome }: LegalPageProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard.writeText(code).catch(() => {});
+                    try {
+                      if (navigator.clipboard?.writeText) {
+                        navigator.clipboard.writeText(code).catch(() => {});
+                      }
+                    } catch {
+                      // Non-HTTPS context without Clipboard API
+                    }
                     setCopied(true);
-                    setTimeout(() => setCopied(false), 2000);
+                    if (copyTimerRef.current !== null) {
+                      window.clearTimeout(copyTimerRef.current);
+                    }
+                    copyTimerRef.current = window.setTimeout(() => {
+                      setCopied(false);
+                      copyTimerRef.current = null;
+                    }, 2000);
                   }}
                   className="shrink-0 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold text-white"
                 >

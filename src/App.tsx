@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sparkles, Wifi, WifiOff } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { ClipsView } from "@/components/ClipsView";
@@ -72,6 +72,7 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
 const DEFAULT_STORY_CONFIG: StoryGenerationConfig = {
   sourceMode: "suggested",
   topic: "Le braquage impossible des diamants d'Anvers (100M€ volés sans arme)",
+  urlAngle: "",
   youtubeUrl: "",
   targetDuration: 45,
   voiceKey: "henri",
@@ -105,7 +106,7 @@ const DEFAULT_MORALE_CONFIG: MoraleGenerationConfig = {
   sourceMode: "suggested",
   topic: "Pourquoi la grenouille ne saute pas hors de l'eau qui chauffe",
   youtubeUrl: "",
-  targetDuration: 60,
+  targetDuration: 50,
   voiceKey: "henri",
   musicPreset: "suspense_story",
   musicVolume: 0.18,
@@ -152,7 +153,9 @@ export default function App() {
   const [clips, setClips] = useState<ClipItem[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_CLIPS);
-      return saved ? JSON.parse(saved) : [];
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -168,46 +171,100 @@ export default function App() {
   const [scheduledCount, setScheduledCount] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
+  const toastTimerRef = useRef<number | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
+  const schedulingIdsRef = useRef<Set<string>>(new Set());
+
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3200);
-  };
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  const mergeUniqueClips = useCallback((incoming: ClipItem[], prev: ClipItem[]) => {
+    const incomingIds = new Set(incoming.map((c) => c.id));
+    return [...incoming, ...prev.filter((c) => !incomingIds.has(c.id))];
+  }, []);
+
+  const syncFromBackend = useCallback(async () => {
+    const [remoteClips, schedState] = await Promise.all([
+      fetchServerClips(),
+      fetchScheduleState(),
+    ]);
+    if (!isMountedRef.current) return;
+    if (schedState) {
+      setScheduledCount(
+        schedState.items.filter((i) => i.status === "scheduled").length
+      );
+    }
+    if (remoteClips !== null) {
+      setClips((prev) => {
+        const existingIds = new Set(remoteClips.map((c) => c.id));
+        return [
+          ...remoteClips,
+          ...prev.filter((p) => !existingIds.has(p.id) && p.isDemo),
+        ];
+      });
+    }
+  }, []);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_CLIPS, JSON.stringify(clips));
+    isMountedRef.current = true;
+    const onPopState = () => {
+      setRoutePath(window.location.pathname.replace(/\/+$/, "") || "/");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      isMountedRef.current = false;
+      window.removeEventListener("popstate", onPopState);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      if (pollTimerRef.current !== null) {
+        window.clearTimeout(pollTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_CLIPS, JSON.stringify(clips));
+    } catch {
+      // Ignore quota / Safari private mode errors
+    }
   }, [clips]);
 
   useEffect(() => {
     checkBackendHealth().then(async (h) => {
+      if (!isMountedRef.current) return;
       setHealth(h);
       if (h.status === "ok") {
-        const [remoteClips, schedState] = await Promise.all([
-          fetchServerClips(),
-          fetchScheduleState(),
-        ]);
-        if (schedState) {
-          setScheduledCount(
-            schedState.items.filter((i) => i.status === "scheduled").length
-          );
-        }
-        if (remoteClips.length > 0) {
-          setClips((prev) => {
-            const existingIds = new Set(remoteClips.map((c) => c.id));
-            return [
-              ...remoteClips,
-              ...prev.filter((p) => !existingIds.has(p.id) && p.isDemo),
-            ];
-          });
-        }
+        await syncFromBackend();
       }
     });
-  }, []);
+  }, [syncFromBackend]);
+
+  const handleHealthUpdated = useCallback(
+    (nextHealth: BackendHealth) => {
+      setHealth(nextHealth);
+      if (nextHealth.status === "ok") {
+        void syncFromBackend();
+      }
+    },
+    [syncFromBackend]
+  );
 
   const runDemoGeneration = async () => {
     setIsGenerating(true);
     const steps: Array<{ progress: number; label: string }> = [
-      { progress: 18, label: "Analyse de la vidéo YouTube..." },
-      { progress: 42, label: "Extraction de la transcription horodatée..." },
+      { progress: 18, label: "Analyse de la source..." },
+      { progress: 42, label: "Extraction du rythme & des moments clés..." },
       { progress: 65, label: "Détection IA des scènes les plus virales..." },
       {
         progress: 86,
@@ -217,6 +274,7 @@ export default function App() {
     ];
 
     for (const s of steps) {
+      if (!isMountedRef.current) return;
       setActiveJob({
         jobId: "demo-job",
         status: "rendering",
@@ -224,15 +282,72 @@ export default function App() {
         stepLabel: s.label,
         clips: [],
       });
-      await new Promise((r) => setTimeout(r, 520));
+      await new Promise((r) => setTimeout(r, 420));
+    }
+    if (!isMountedRef.current) return;
+
+    let generated: ClipItem[];
+    if (montageMode === "best_moments") {
+      generated = buildDemoClips(config);
+    } else {
+      const modeUrl =
+        montageMode === "edit_core"
+          ? editCoreConfig.youtubeUrls.find((u) => u.trim()) || ""
+          : montageMode === "music_breakdown"
+          ? breakdownConfig.youtubeUrl
+          : montageMode === "story_voiceover"
+          ? storyConfig.youtubeUrl
+          : moraleConfig.youtubeUrl;
+      const modeTitle =
+        montageMode === "edit_core"
+          ? editCoreConfig.coreTitle.trim() || "Edit / Core — Aperçu Démo"
+          : montageMode === "story_voiceover"
+          ? storyConfig.topic.trim() || "Histoire Animée — Aperçu Démo"
+          : montageMode === "motion_2d"
+          ? moraleConfig.topic.trim() || "Morale 2D — Aperçu Démo"
+          : "Décryptage Clip — Aperçu Démo";
+      const modeDur =
+        montageMode === "edit_core"
+          ? editCoreConfig.targetDuration
+          : montageMode === "story_voiceover"
+          ? storyConfig.targetDuration
+          : montageMode === "motion_2d"
+          ? moraleConfig.targetDuration
+          : breakdownConfig.targetDuration;
+      const modeWm =
+        montageMode === "edit_core"
+          ? editCoreConfig.watermarkText
+          : montageMode === "story_voiceover"
+          ? storyConfig.watermarkText
+          : montageMode === "motion_2d"
+          ? moraleConfig.watermarkText
+          : breakdownConfig.watermarkText;
+      const base = buildDemoClips({
+        ...config,
+        youtubeUrl: modeUrl,
+        clipCount: 1,
+        minDuration: modeDur,
+        maxDuration: modeDur,
+        watermarkText: modeWm,
+      })[0];
+      generated = [
+        {
+          ...base,
+          title: modeTitle,
+          hookText: modeTitle.slice(0, 48).toUpperCase(),
+          duration: modeDur,
+          startTime: 0,
+          endTime: modeDur,
+          montageMode,
+        },
+      ];
     }
 
-    const generated = buildDemoClips(config);
-    setClips((prev) => [...generated, ...prev]);
+    setClips((prev) => mergeUniqueClips(generated, prev));
     setActiveJob(null);
     setIsGenerating(false);
     setActiveTab("clips");
-    showToast(`${generated.length} clips viraux prêts (Mode Démo) !`);
+    showToast(`${generated.length} clip(s) prêts (Mode Démo) !`);
   };
 
   const handleGenerate = async () => {
@@ -243,6 +358,7 @@ export default function App() {
       return;
     }
 
+    const activeMode = montageMode;
     setIsGenerating(true);
     setActiveJob({
       jobId: "starting",
@@ -254,50 +370,73 @@ export default function App() {
 
     try {
       const { jobId } =
-        montageMode === "edit_core"
+        activeMode === "edit_core"
           ? await startEditCoreJob(editCoreConfig)
-          : montageMode === "story_voiceover"
+          : activeMode === "story_voiceover"
           ? await startStoryJob(storyConfig)
-          : montageMode === "motion_2d"
+          : activeMode === "motion_2d"
           ? await startMoraleJob(moraleConfig)
-          : montageMode === "music_breakdown"
+          : activeMode === "music_breakdown"
           ? await startMusicBreakdownJob(breakdownConfig)
           : await startClipJob(config);
 
+      let pollErrors = 0;
       const poll = async () => {
-        const status = await getJobStatus(jobId);
-        setActiveJob(status);
+        if (!isMountedRef.current) return;
+        try {
+          const status = await getJobStatus(jobId);
+          if (!isMountedRef.current) return;
+          pollErrors = 0;
+          setActiveJob(status);
 
-        if (status.status === "completed") {
-          setClips((prev) => [...status.clips, ...prev]);
-          setIsGenerating(false);
-          setActiveJob(null);
-          setActiveTab("clips");
-          showToast(
-            montageMode === "edit_core"
-              ? "Ton Edit / Core viral est prêt !"
-              : montageMode === "story_voiceover"
-              ? "Ton histoire animée + voix off est prête !"
-              : montageMode === "motion_2d"
-              ? "Ton animation 2D Morale Cachée est prête !"
-              : montageMode === "music_breakdown"
-              ? "Ton décryptage visuel du clip est prêt !"
-              : `${status.clips.length} clips MP4 9:16 générés !`
-          );
-          return;
+          if (status.status === "completed") {
+            setClips((prev) => mergeUniqueClips(status.clips, prev));
+            setIsGenerating(false);
+            setActiveJob(null);
+            setActiveTab("clips");
+            showToast(
+              activeMode === "edit_core"
+                ? "Ton Edit / Core viral est prêt !"
+                : activeMode === "story_voiceover"
+                ? "Ton histoire animée + voix off est prête !"
+                : activeMode === "motion_2d"
+                ? "Ton animation 2D Morale Cachée est prête !"
+                : activeMode === "music_breakdown"
+                ? "Ton décryptage visuel du clip est prêt !"
+                : `${status.clips.length} clips MP4 9:16 générés !`
+            );
+            return;
+          }
+
+          if (status.status === "failed") {
+            setIsGenerating(false);
+            setActiveJob(null);
+            showToast(status.error || "Erreur lors de la génération.");
+            return;
+          }
+
+          pollTimerRef.current = window.setTimeout(poll, 1800);
+        } catch (pollErr) {
+          if (!isMountedRef.current) return;
+          const httpStatus = (pollErr as { status?: number })?.status;
+          pollErrors += 1;
+          if (httpStatus === 404 || pollErrors >= 3) {
+            setIsGenerating(false);
+            setActiveJob(null);
+            showToast(
+              httpStatus === 404
+                ? "Le moteur vidéo a redémarré pendant le montage. Relance la génération."
+                : pollErr instanceof Error
+                ? pollErr.message
+                : "Connexion perdue avec le serveur vidéo."
+            );
+            return;
+          }
+          pollTimerRef.current = window.setTimeout(poll, 2200);
         }
-
-        if (status.status === "failed") {
-          setIsGenerating(false);
-          setActiveJob(null);
-          showToast(status.error || "Erreur lors de la génération.");
-          return;
-        }
-
-        setTimeout(poll, 1800);
       };
 
-      setTimeout(poll, 1000);
+      pollTimerRef.current = window.setTimeout(poll, 1000);
     } catch (err) {
       setIsGenerating(false);
       setActiveJob(null);
@@ -307,7 +446,8 @@ export default function App() {
   };
 
   const handleStartSeries = async (seriesCfg: SeriesJobConfig) => {
-    if (isGenerating || health.status !== "ok") {
+    if (isGenerating) return;
+    if (health.status !== "ok") {
       showToast("Connecte le serveur local pour lancer une série multi-épisodes.");
       return;
     }
@@ -321,39 +461,62 @@ export default function App() {
     });
     try {
       const { jobId } = await startSeriesJob(seriesCfg);
+      let pollErrors = 0;
       const poll = async () => {
-        const status = await getJobStatus(jobId);
-        setActiveJob(status);
-        if (status.status === "completed") {
-          setClips((prev) => [...status.clips, ...prev]);
-          setIsGenerating(false);
-          setActiveJob(null);
-          if (seriesCfg.autoSchedule) {
-            fetchScheduleState().then(
-              (st) =>
-                st &&
-                setScheduledCount(
-                  st.items.filter((i) => i.status === "scheduled").length
-                )
+        if (!isMountedRef.current) return;
+        try {
+          const status = await getJobStatus(jobId);
+          if (!isMountedRef.current) return;
+          pollErrors = 0;
+          setActiveJob(status);
+          if (status.status === "completed") {
+            setClips((prev) => mergeUniqueClips(status.clips, prev));
+            setIsGenerating(false);
+            setActiveJob(null);
+            if (seriesCfg.autoSchedule) {
+              fetchScheduleState().then(
+                (st) =>
+                  st &&
+                  setScheduledCount(
+                    st.items.filter((i) => i.status === "scheduled").length
+                  )
+              );
+            }
+            setActiveTab(seriesCfg.autoSchedule ? "schedule" : "clips");
+            showToast(
+              seriesCfg.autoSchedule
+                ? `Série de ${status.clips.length} épisodes prête & planifiée (1/jour) !`
+                : `Série de ${status.clips.length} épisodes générée !`
             );
+            return;
           }
-          setActiveTab(seriesCfg.autoSchedule ? "schedule" : "clips");
-          showToast(
-            seriesCfg.autoSchedule
-              ? `Série de ${status.clips.length} épisodes prête & planifiée (1/jour) !`
-              : `Série de ${status.clips.length} épisodes générée !`
-          );
-          return;
+          if (status.status === "failed") {
+            setIsGenerating(false);
+            setActiveJob(null);
+            showToast(status.error || "Échec de la génération de série.");
+            return;
+          }
+          pollTimerRef.current = window.setTimeout(poll, 2200);
+        } catch (pollErr) {
+          if (!isMountedRef.current) return;
+          const httpStatus = (pollErr as { status?: number })?.status;
+          pollErrors += 1;
+          if (httpStatus === 404 || pollErrors >= 3) {
+            setIsGenerating(false);
+            setActiveJob(null);
+            showToast(
+              httpStatus === 404
+                ? "Le serveur vidéo a redémarré pendant la série. Relance la génération."
+                : pollErr instanceof Error
+                ? pollErr.message
+                : "Connexion perdue pendant la génération de série."
+            );
+            return;
+          }
+          pollTimerRef.current = window.setTimeout(poll, 2500);
         }
-        if (status.status === "failed") {
-          setIsGenerating(false);
-          setActiveJob(null);
-          showToast(status.error || "Échec de la génération de série.");
-          return;
-        }
-        setTimeout(poll, 2200);
       };
-      setTimeout(poll, 1200);
+      pollTimerRef.current = window.setTimeout(poll, 1200);
     } catch (err) {
       setIsGenerating(false);
       setActiveJob(null);
@@ -418,12 +581,16 @@ export default function App() {
       showToast("Connecte le moteur backend pour programmer l'envoi auto.");
       return;
     }
+    if (schedulingIdsRef.current.has(clip.id)) return;
+    schedulingIdsRef.current.add(clip.id);
     try {
       const scheduled = await scheduleClipOnServer(clip.id);
       setScheduledCount((c) => c + 1);
       showToast(`Programmé : ${scheduled.peakLabel} !`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Erreur de programmation");
+    } finally {
+      schedulingIdsRef.current.delete(clip.id);
     }
   };
 
@@ -439,6 +606,7 @@ export default function App() {
       minDuration: preset ? preset.min : prev.minDuration,
       maxDuration: preset ? preset.max : prev.maxDuration,
     }));
+    setMontageMode("best_moments");
     setActiveTab("create");
     showToast("Vidéo et durée idéale pré-remplies !");
   };
@@ -579,7 +747,11 @@ export default function App() {
           )}
 
           {activeTab === "settings" && (
-            <SettingsView health={health} onHealthUpdated={setHealth} />
+            <SettingsView
+              health={health}
+              onHealthUpdated={handleHealthUpdated}
+              onClipsChanged={syncFromBackend}
+            />
           )}
         </main>
       </div>

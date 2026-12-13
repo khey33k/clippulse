@@ -2,7 +2,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Optional
 
-from services.youtube import download_video_section
+from services.youtube import _ytdlp_cookie_args, _ytdlp_js_args, download_video_section
 
 ASSETS_RETENTION_DIR = Path(__file__).resolve().parent.parent / "assets" / "retention"
 
@@ -42,8 +42,8 @@ def resolve_retention_bg_video(
         try:
             return download_video_section(
                 youtube_url=custom_url.strip(),
-                start_sec=15.0,
-                end_sec=80.0,
+                start_sec=2.0,
+                end_sec=65.0,
                 out_mp4=target,
                 max_height=720,
             )
@@ -64,7 +64,15 @@ def resolve_retention_bg_video(
 
         ytdlp = _resolve_ytdlp_bin()
         meta = subprocess.run(
-            [ytdlp, "--no-playlist", "--flat-playlist", "--get-id", f"ytsearch3:{query}"],
+            [
+                ytdlp,
+                *_ytdlp_js_args(),
+                *_ytdlp_cookie_args(),
+                "--no-playlist",
+                "--flat-playlist",
+                "--get-id",
+                f"ytsearch3:{query}",
+            ],
             capture_output=True,
             text=True,
             timeout=15,

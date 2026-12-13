@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AtSign,
   Check,
@@ -52,11 +52,13 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
   const [musicPreset, setMusicPreset] = useState<MusicPreset>(
     clip.musicPreset || "auto_ai"
   );
-  const [musicVolume, setMusicVolume] = useState(0.22);
-  const [musicAutoDuck, setMusicAutoDuck] = useState(true);
-  const [pacingSpeed, setPacingSpeed] = useState<PacingSpeed>(1.05);
-  const [startTime, setStartTime] = useState(clip.startTime);
-  const [endTime, setEndTime] = useState(clip.endTime);
+  const canRerenderVideo =
+    !clip.montageMode || clip.montageMode === "best_moments";
+  const [musicVolume] = useState(0.22);
+  const [musicAutoDuck] = useState(true);
+  const [pacingSpeed] = useState<PacingSpeed>(1.05);
+  const [startTimeRaw, setStartTimeRaw] = useState(String(clip.startTime));
+  const [endTimeRaw, setEndTimeRaw] = useState(String(clip.endTime));
   const [captionText, setCaptionText] = useState(clip.captionText);
   const [hashtagsRaw, setHashtagsRaw] = useState(clip.hashtags.join(" "));
   const [savingMode, setSavingMode] = useState<"none" | "meta" | "render">("none");
@@ -67,15 +69,34 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
   const [firstComment, setFirstComment] = useState<string>("");
   const [loadingHooks, setLoadingHooks] = useState(false);
   const [copiedComment, setCopiedComment] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
 
   const [subtitles, setSubtitles] = useState<SubtitleLine[]>([]);
   const [subsDirty, setSubsDirty] = useState(false);
   const [showSubsEditor, setShowSubsEditor] = useState(false);
 
+  const parsedStart = Number(startTimeRaw);
+  const parsedEnd = Number(endTimeRaw);
+  const estimatedDur =
+    Number.isFinite(parsedStart) &&
+    Number.isFinite(parsedEnd) &&
+    parsedEnd > parsedStart
+      ? Math.max(1, Math.round((parsedEnd - parsedStart) / pacingSpeed))
+      : Math.max(1, Math.round(clip.duration));
+
   useEffect(() => {
+    let cancelled = false;
     if (!clip.isDemo) {
-      fetchClipSubtitles(clip.id).then((list) => setSubtitles(list));
+      fetchClipSubtitles(clip.id).then((list) => {
+        if (!cancelled) setSubtitles(list);
+      });
     }
+    return () => {
+      cancelled = true;
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
   }, [clip.id, clip.isDemo]);
 
   const handleGenerateHooks = async () => {
@@ -91,18 +112,21 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
     }
   };
 
-  const handleTitleChange = (val: string) => {
-    // Keep title & on-video banner title synchronized while user types if they matched
-    if (hookText === title || !hookText.trim()) {
-      setHookText(val);
-    }
-    setTitle(val);
-  };
-
   const handleSubmit = async (rerenderVideo: boolean) => {
     setErrorMsg(null);
-    if (endTime <= startTime + 3) {
-      setErrorMsg("La fin du clip doit être au moins 3 secondes après le début.");
+    const finalStart = canRerenderVideo ? parsedStart : clip.startTime;
+    const finalEnd = canRerenderVideo ? parsedEnd : clip.endTime;
+
+    if (
+      canRerenderVideo &&
+      (!Number.isFinite(finalStart) ||
+        !Number.isFinite(finalEnd) ||
+        finalStart < 0 ||
+        finalEnd <= finalStart + 3)
+    ) {
+      setErrorMsg(
+        "Le début doit être >= 0 et la fin doit être au moins 3 secondes après le début."
+      );
       return;
     }
 
@@ -116,7 +140,10 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
     try {
       await onSave(clip.id, {
         title: title.trim() || clip.title,
-        hookText: hookText.trim() || title.trim(),
+        hookText:
+          titleOverlayMode === "none"
+            ? hookText.trim()
+            : hookText.trim() || title.trim(),
         titleOverlayMode,
         watermarkText: watermarkText.trim(),
         captionText,
@@ -127,9 +154,9 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
         musicVolume,
         musicAutoDuck,
         pacingSpeed,
-        startTime,
-        endTime,
-        rerenderVideo,
+        startTime: finalStart,
+        endTime: finalEnd,
+        rerenderVideo: rerenderVideo && canRerenderVideo,
         customSubtitles: subsDirty ? subtitles : undefined,
       });
       onClose();
@@ -217,9 +244,7 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
             </div>
             <p className="mt-2.5 text-center text-[11px] text-zinc-400">
               Aperçu en direct • Durée estimée :{" "}
-              <strong className="text-white">
-                {Math.max(1, Math.round((endTime - startTime) / pacingSpeed))}s
-              </strong>
+              <strong className="text-white">{estimatedDur}s</strong>
             </p>
           </div>
 
@@ -293,7 +318,13 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
                         onClick={() => {
                           navigator.clipboard?.writeText(firstComment).catch(() => {});
                           setCopiedComment(true);
-                          setTimeout(() => setCopiedComment(false), 1800);
+                          if (copyTimerRef.current !== null) {
+                            window.clearTimeout(copyTimerRef.current);
+                          }
+                          copyTimerRef.current = window.setTimeout(() => {
+                            setCopiedComment(false);
+                            copyTimerRef.current = null;
+                          }, 1800);
                         }}
                         className="flex shrink-0 items-center gap-1 rounded-lg bg-black/50 px-2 py-1 text-[10px] font-bold text-white"
                       >
@@ -355,9 +386,10 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
                       type="number"
                       step={0.5}
                       min={0}
-                      value={startTime}
-                      onChange={(e) => setStartTime(Math.max(0, Number(e.target.value)))}
-                      className="mt-0.5 w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs font-bold tabular-nums text-white focus:border-pulse-cyan focus:outline-none"
+                      disabled={!canRerenderVideo}
+                      value={startTimeRaw}
+                      onChange={(e) => setStartTimeRaw(e.target.value)}
+                      className="mt-0.5 w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs font-bold tabular-nums text-white focus:border-pulse-cyan focus:outline-none disabled:opacity-45"
                     />
                   </div>
                   <div>
@@ -366,9 +398,10 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
                       type="number"
                       step={0.5}
                       min={1}
-                      value={endTime}
-                      onChange={(e) => setEndTime(Math.max(1, Number(e.target.value)))}
-                      className="mt-0.5 w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs font-bold tabular-nums text-white focus:border-pulse-cyan focus:outline-none"
+                      disabled={!canRerenderVideo}
+                      value={endTimeRaw}
+                      onChange={(e) => setEndTimeRaw(e.target.value)}
+                      className="mt-0.5 w-full rounded-lg border border-white/15 bg-black/60 px-2.5 py-1.5 text-xs font-bold tabular-nums text-white focus:border-pulse-cyan focus:outline-none disabled:opacity-45"
                     />
                   </div>
                 </div>
@@ -519,24 +552,30 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
             Sauvegarder texte seul
           </button>
 
-          <button
-            type="button"
-            disabled={savingMode !== "none"}
-            onClick={() => handleSubmit(true)}
-            className="btn-tiktok flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-xs font-extrabold text-white shadow-neonPink disabled:opacity-50"
-          >
-            {savingMode === "render" ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Re-montage MP4 en cours...
-              </>
-            ) : (
-              <>
-                <Sparkles className="h-4 w-4" />
-                Appliquer &amp; Re-rendre le MP4
-              </>
-            )}
-          </button>
+          {canRerenderVideo ? (
+            <button
+              type="button"
+              disabled={savingMode !== "none"}
+              onClick={() => handleSubmit(true)}
+              className="btn-tiktok flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-xs font-extrabold text-white shadow-neonPink disabled:opacity-50"
+            >
+              {savingMode === "render" ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Re-montage MP4 en cours...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  Appliquer &amp; Re-rendre le MP4
+                </>
+              )}
+            </button>
+          ) : (
+            <p className="text-[11px] text-zinc-400">
+              Montage spécial protégé — utilise « Sauvegarder texte seul » pour mettre à jour titre, cover, description &amp; hashtags.
+            </p>
+          )}
         </div>
       </div>
     </div>

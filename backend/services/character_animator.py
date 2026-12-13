@@ -818,6 +818,8 @@ def render_animated_character_scene(
         [
             ffmpeg_bin,
             "-y",
+            "-loglevel",
+            "error",
             "-f",
             "rawvideo",
             "-vcodec",
@@ -1008,10 +1010,23 @@ def render_animated_character_scene(
                 frame = Image.alpha_composite(frame, fade_ov)
 
             proc.stdin.write(frame.convert("RGB").tobytes())
+    except Exception:
+        proc.kill()
+        proc.wait()
+        raise
     finally:
-        proc.stdin.close()
+        try:
+            proc.stdin.close()
+        except Exception:
+            pass
 
+    try:
+        rc = proc.wait(timeout=120)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+        raise RuntimeError("Timeout pendant l'encodage de l'animation personnage.")
     stderr_txt = proc.stderr.read().decode("utf-8", errors="ignore") if proc.stderr else ""
-    if proc.wait() != 0:
+    if rc != 0:
         raise RuntimeError(f"Erreur animation personnage pro : {stderr_txt[-350:]}")
     return out_mp4

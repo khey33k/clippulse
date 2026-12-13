@@ -58,7 +58,7 @@ from services.retention_bg import (
     get_custom_retention_path,
     resolve_retention_bg_video,
 )
-from services.scheduler import AutoPublishScheduler
+from services.scheduler import AutoPublishScheduler, parse_paris_dt
 from services.story_engine import (
     generate_story_ideas,
     generate_story_script,
@@ -129,7 +129,34 @@ app.add_middleware(
 app.mount("/media", StaticFiles(directory=str(STORAGE_DIR)), name="media")
 
 JOBS: Dict[str, JobResponse] = {}
+JOBS_LOCK = threading.Lock()
 INDEX_LOCK = threading.Lock()
+ALLOWED_MUSIC_PRESETS = (
+    "phonk_drive",
+    "suspense_story",
+    "luxury_trap",
+    "hype_electro",
+    "lofi_podcast",
+)
+
+
+def _validate_clip_id(clip_id: str) -> str:
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{3,64}", clip_id or ""):
+        raise HTTPException(status_code=400, detail="Identifiant de clip invalide.")
+    return clip_id
+
+
+def _prune_old_jobs_locked(max_jobs: int = 80) -> None:
+    if len(JOBS) <= max_jobs:
+        return
+    removable = [
+        jid
+        for jid, job in JOBS.items()
+        if job.status in ("completed", "failed")
+    ]
+    to_drop = len(JOBS) - max_jobs
+    for jid in removable[:to_drop]:
+        JOBS.pop(jid, None)
 
 
 def _load_saved_clips() -> List[ClipModel]:
@@ -156,9 +183,13 @@ def _append_clips(new_clips: List[ClipModel]) -> None:
 
 
 def _update_job(job_id: str, **kwargs) -> None:
-    current = JOBS[job_id]
-    updated = current.model_copy(update=kwargs)
-    JOBS[job_id] = updated
+    with JOBS_LOCK:
+        current = JOBS.get(job_id)
+        if current is None:
+            return
+        updated = current.model_copy(update=kwargs)
+        JOBS[job_id] = updated
+        _prune_old_jobs_locked()
 
 
 def _write_env_key(env_name: str, value: str) -> None:
@@ -196,21 +227,25 @@ def _is_complete_av_file(video_path: Path) -> bool:
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         return True
-    res = subprocess.run(
-        [
-            ffprobe,
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_type",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-            str(video_path),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired:
+        return False
     types = {ln.strip() for ln in res.stdout.splitlines() if ln.strip()}
     return "video" in types and "audio" in types
 
@@ -337,6 +372,7 @@ def _save_clip_source_assets(
                 ],
                 capture_output=True,
                 check=False,
+                timeout=60,
             )
     except Exception:
         pass
@@ -1132,6 +1168,8 @@ async def upload_custom_music(
 
 @app.delete("/api/music/custom/{preset}")
 def delete_custom_music(preset: str):
+    if preset not in ALLOWED_MUSIC_PRESETS:
+        raise HTTPException(status_code=400, detail="Preset musique invalide.")
     for ext in ("mp3", "wav", "m4a"):
         (ASSETS_MUSIC_DIR / f"{preset}.{ext}").unlink(missing_ok=True)
     return list_custom_music()
@@ -1224,13 +1262,16 @@ def cleanup_storage(payload: StorageCleanupRequest):
         + _dir_size_bytes(CLIP_SOURCES_DIR)
     )
 
-    if CACHE_DIR.exists():
+    has_active_job = any(
+        j.status in ("queued", "processing") for j in JOBS.values()
+    )
+    if CACHE_DIR.exists() and not has_active_job:
         for child in CACHE_DIR.iterdir():
             if child.is_dir():
                 shutil.rmtree(child, ignore_errors=True)
             else:
                 child.unlink(missing_ok=True)
-    if WORK_DIR.exists():
+    if WORK_DIR.exists() and not has_active_job:
         for child in WORK_DIR.iterdir():
             if child.is_dir():
                 shutil.rmtree(child, ignore_errors=True)
@@ -1253,6 +1294,11 @@ def cleanup_storage(payload: StorageCleanupRequest):
         if CLIP_SOURCES_DIR.exists():
             for f in CLIP_SOURCES_DIR.iterdir():
                 if f.stem not in keep_ids:
+                    f.unlink(missing_ok=True)
+        if COVERS_DIR.exists():
+            for f in COVERS_DIR.glob("*_cover.jpg"):
+                cid = f.stem[: -len("_cover")]
+                if cid not in keep_ids:
                     f.unlink(missing_ok=True)
         _save_clips_index(existing[:5])
 
@@ -1856,6 +1902,7 @@ def list_clips():
 @app.get("/api/clips/{clip_id}/subtitles")
 def get_clip_subtitles(clip_id: str):
     """Returns clip-local 0-based subtitle lines for instant inline editing."""
+    _validate_clip_id(clip_id)
     sub_file = CLIP_SOURCES_DIR / f"{clip_id}.json"
     if sub_file.exists():
         try:
@@ -1888,6 +1935,7 @@ def get_clip_subtitles(clip_id: str):
 
 @app.post("/api/clips/{clip_id}/hooks")
 def create_clip_ab_hooks(clip_id: str):
+    _validate_clip_id(clip_id)
     clips = _load_saved_clips()
     clip = next((c for c in clips if c.id == clip_id), None)
     if clip is None:
@@ -1901,6 +1949,7 @@ def create_clip_ab_hooks(clip_id: str):
 
 @app.get("/api/clips/{clip_id}/cover")
 def get_clip_cover(clip_id: str):
+    _validate_clip_id(clip_id)
     clips = _load_saved_clips()
     clip = next((c for c in clips if c.id == clip_id), None)
     if clip is None:
@@ -1923,6 +1972,7 @@ def get_clip_cover(clip_id: str):
 
 @app.get("/api/clips/{clip_id}/download")
 def download_clip_file(clip_id: str):
+    _validate_clip_id(clip_id)
     mp4_path = CLIPS_DIR / f"{clip_id}.mp4"
     if not mp4_path.exists():
         raise HTTPException(status_code=404, detail="Fichier MP4 introuvable")
@@ -1935,6 +1985,7 @@ def download_clip_file(clip_id: str):
 
 @app.get("/api/clips/{clip_id}/qr")
 def get_clip_qr(clip_id: str):
+    _validate_clip_id(clip_id)
     mp4_path = CLIPS_DIR / f"{clip_id}.mp4"
     if not mp4_path.exists():
         raise HTTPException(status_code=404, detail="Clip introuvable")
@@ -1946,6 +1997,7 @@ def get_clip_qr(clip_id: str):
 
 @app.post("/api/clips/{clip_id}/edit")
 def edit_clip(clip_id: str, req: EditClipRequest):
+    _validate_clip_id(clip_id)
     clips = _load_saved_clips()
     idx = next((i for i, c in enumerate(clips) if c.id == clip_id), None)
     if idx is None:
@@ -1960,25 +2012,38 @@ def edit_clip(clip_id: str, req: EditClipRequest):
             detail="La fin du clip doit être au moins 3s après le début.",
         )
 
+    # Always persist corrected subtitles (even when saving metadata without video re-render)
+    saved_subs = CLIP_SOURCES_DIR / f"{clip_id}.json"
+    if req.custom_subtitles is not None:
+        CLIP_SOURCES_DIR.mkdir(parents=True, exist_ok=True)
+        saved_subs.write_text(
+            json.dumps([s.model_dump() for s in req.custom_subtitles], ensure_ascii=False),
+            encoding="utf-8",
+        )
+
     new_duration = clip.duration
     video_url = clip.video_url
     thumb_url = clip.thumbnail_url
 
     if req.rerender_video:
+        if clip.montage_mode != "best_moments":
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Le re-montage vidéo complet est réservé aux clips « Meilleurs Moments » "
+                    "pour ne pas écraser ton montage spécial (Edit/Core, Morale 2D, Histoire ou Décryptage). "
+                    "Utilise « Sauvegarder texte seul » pour modifier le titre, la légende et les hashtags."
+                ),
+            )
+
         edit_work_dir = WORK_DIR / f"edit-{uuid.uuid4().hex[:8]}"
         edit_work_dir.mkdir(parents=True, exist_ok=True)
         try:
             out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
             out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+            tmp_mp4 = edit_work_dir / f"{clip_id}.mp4"
+            tmp_thumb = edit_work_dir / f"{clip_id}.jpg"
             saved_slice = CLIP_SOURCES_DIR / f"{clip_id}.mp4"
-            saved_subs = CLIP_SOURCES_DIR / f"{clip_id}.json"
-
-            # Save user-corrected subtitles if provided!
-            if req.custom_subtitles is not None:
-                saved_subs.write_text(
-                    json.dumps([s.model_dump() for s in req.custom_subtitles], ensure_ascii=False),
-                    encoding="utf-8",
-                )
 
             retention_bg_path = (
                 resolve_retention_bg_video(req.retention_bg, req.retention_bg_url, edit_work_dir)
@@ -2003,12 +2068,14 @@ def edit_clip(clip_id: str, req: EditClipRequest):
                 if req.custom_subtitles is not None:
                     segments = req.custom_subtitles
                 elif saved_subs.exists():
-                    segments = [TranscriptSegment(**s) for s in json.loads(saved_subs.read_text(encoding="utf-8"))]
+                    try:
+                        segments = [TranscriptSegment(**s) for s in json.loads(saved_subs.read_text(encoding="utf-8"))]
+                    except Exception:
+                        segments = []
                 else:
                     segments = []
             else:
                 # Priority 2: Local YouTube cache (offline!) or re-download if needed
-                used_fallback_rendered = False
                 try:
                     if not clip.source_url:
                         raise RuntimeError("NO_SOURCE_URL")
@@ -2036,19 +2103,14 @@ def edit_clip(clip_id: str, req: EditClipRequest):
                     render_start = 0.0
                     render_end = max(4.0, clip.duration)
                     segments = req.custom_subtitles if req.custom_subtitles is not None else []
-                    used_fallback_rendered = True
-
-                if used_fallback_rendered and req.custom_subtitles is None:
-                    # Existing MP4 already has burned captions unless user supplied custom overrides
-                    pass
 
             _, _, new_duration = render_tiktok_clip(
                 source_video=source_video,
                 segments=segments,
                 start_time=render_start,
                 end_time=render_end,
-                output_mp4=out_mp4,
-                output_thumb=out_thumb,
+                output_mp4=tmp_mp4,
+                output_thumb=tmp_thumb,
                 caption_style=req.caption_style,
                 framing_mode=req.framing_mode,
                 pacing_speed=req.pacing_speed,
@@ -2068,10 +2130,18 @@ def edit_clip(clip_id: str, req: EditClipRequest):
                 pacing_score=clip.score_breakdown.pacing,
                 retention_bg_video=retention_bg_path,
             )
+            if not tmp_mp4.exists() or tmp_mp4.stat().st_size < 10000:
+                raise RuntimeError("Le fichier MP4 re-rendu est vide ou incomplet.")
+            shutil.move(str(tmp_mp4), str(out_mp4))
+            if tmp_thumb.exists() and tmp_thumb.stat().st_size > 500:
+                shutil.move(str(tmp_thumb), str(out_thumb))
+
             bust = int(time.time())
             video_url = f"/media/clips/{clip_id}.mp4?v={bust}"
             if out_thumb.exists():
                 thumb_url = f"/media/thumbs/{clip_id}.jpg?v={bust}"
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(
                 status_code=500, detail=f"Erreur lors du re-montage : {exc}"
@@ -2104,10 +2174,17 @@ def edit_clip(clip_id: str, req: EditClipRequest):
 
 @app.delete("/api/clips/{clip_id}")
 def delete_clip(clip_id: str):
+    _validate_clip_id(clip_id)
     clips = _load_saved_clips()
     remaining = [c for c in clips if c.id != clip_id]
     _save_clips_index(remaining)
-    for p in (CLIPS_DIR / f"{clip_id}.mp4", THUMBS_DIR / f"{clip_id}.jpg"):
+    for p in (
+        CLIPS_DIR / f"{clip_id}.mp4",
+        THUMBS_DIR / f"{clip_id}.jpg",
+        CLIP_SOURCES_DIR / f"{clip_id}.mp4",
+        CLIP_SOURCES_DIR / f"{clip_id}.json",
+        COVERS_DIR / f"{clip_id}_cover.jpg",
+    ):
         if p.exists():
             p.unlink(missing_ok=True)
     return {"deleted": clip_id}
@@ -2131,7 +2208,10 @@ def schedule_clip(req: ScheduleClipRequest):
     clip = next((c for c in clips if c.id == req.clip_id), None)
     if clip is None:
         raise HTTPException(status_code=404, detail="Clip introuvable")
-    post = SCHEDULER.schedule_clip(clip, scheduled_at=req.scheduled_at)
+    try:
+        post = SCHEDULER.schedule_clip(clip, scheduled_at=req.scheduled_at)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Date de planification invalide.")
     return {"item": post.model_dump()}
 
 
@@ -2153,14 +2233,20 @@ def update_scheduled_post(item_id: str, req: UpdateScheduleRequest):
     cur = items[idx]
     patch: Dict = {}
     if req.scheduled_at:
-        patch["scheduled_at"] = req.scheduled_at
-        patch["status"] = "scheduled"
-        patch["last_error"] = None
+        try:
+            norm_dt = parse_paris_dt(req.scheduled_at)
+            norm_iso = norm_dt.isoformat()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Date de planification invalide.")
+        if norm_iso != cur.scheduled_at:
+            patch["scheduled_at"] = norm_iso
+            patch["status"] = "scheduled"
+            patch["last_error"] = None
     if req.caption_text is not None:
         patch["caption_text"] = req.caption_text
     if req.hashtags is not None:
         patch["hashtags"] = req.hashtags
-    updated = cur.model_copy(update=patch)
+    updated = cur.model_copy(update=patch) if patch else cur
     items[idx] = updated
     SCHEDULER.save_schedule(items)
     return {"item": updated.model_dump()}

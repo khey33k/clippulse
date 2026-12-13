@@ -15,15 +15,20 @@ from services.editor import _find_bold_font_path, _wrap_text_lines
 
 def detect_lan_ip() -> str:
     """Returns the Mac's local Wi-Fi IPv4 address (e.g. 192.168.1.30) for iPhone QR transfer."""
+    sock: Optional[socket.socket] = None
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.settimeout(1.0)
         sock.connect(("8.8.8.8", 80))
-        ip = sock.getsockname()[0]
-        sock.close()
-        return ip
+        return sock.getsockname()[0]
     except Exception:
         return "127.0.0.1"
+    finally:
+        if sock is not None:
+            try:
+                sock.close()
+            except Exception:
+                pass
 
 
 def generate_qr_png_bytes(url: str) -> bytes:
@@ -92,14 +97,14 @@ def generate_clip_cover_jpg(
     # Auto-size huge bold cover headline (2-3 lines dead-center for TikTok 3:4 profile grid crop!)
     f_size = 86
     font = load_f(f_size)
-    lines = _wrap_text_lines(display_txt, draw, font, max_width=880, max_lines=3)
+    lines = _wrap_text_lines(display_txt, draw, font, max_width=880, max_lines=3) or ["CLIP VIRAL"]
     while f_size > 46:
         max_w = max((draw.textbbox((0, 0), ln, font=font)[2] - draw.textbbox((0, 0), ln, font=font)[0]) for ln in lines)
         if max_w <= 880:
             break
         f_size -= 6
         font = load_f(f_size)
-        lines = _wrap_text_lines(display_txt, draw, font, max_width=880, max_lines=3)
+        lines = _wrap_text_lines(display_txt, draw, font, max_width=880, max_lines=3) or ["CLIP VIRAL"]
 
     metrics = [draw.textbbox((0, 0), ln, font=font) for ln in lines]
     line_hs = [bb[3] - bb[1] for bb in metrics]
@@ -218,7 +223,32 @@ Réponds en JSON strict :
 """
     res = _call_gemini_json(prompt)
     if res and isinstance(res.get("hooks"), list) and len(res["hooks"]) >= 3:
-        return res
+        normalized_hooks: List[Dict[str, Any]] = []
+        default_angles = ("Curiosité", "Fait Choc", "Controverse")
+        for idx, h in enumerate(res["hooks"][:3]):
+            if not isinstance(h, dict):
+                continue
+            htxt = str(h.get("hook_text") or "").strip()
+            if not htxt:
+                continue
+            try:
+                sc = max(70, min(99, int(h.get("score", 94))))
+            except (TypeError, ValueError):
+                sc = 94
+            normalized_hooks.append(
+                {
+                    "angle": str(h.get("angle") or default_angles[idx]).strip(),
+                    "hook_text": htxt,
+                    "score": sc,
+                    "why": str(h.get("why") or "Hook optimisé pour stopper le scroll.").strip(),
+                }
+            )
+        if len(normalized_hooks) >= 3:
+            first_comment = str(
+                res.get("first_comment")
+                or "Honnêtement, tu aurais réagi comment à sa place ? Dis-le en commentaire 👇"
+            ).strip()
+            return {"hooks": normalized_hooks, "first_comment": first_comment}
 
     base = title[:42].strip() or "ce moment fou"
     return {

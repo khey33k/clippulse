@@ -171,7 +171,10 @@ def mix_sfx_events_into_wav(
             str(out_wav),
         ]
     )
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=60)
+    except subprocess.TimeoutExpired:
+        return base_wav
     if res.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 1000:
         return out_wav
     return base_wav

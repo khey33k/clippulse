@@ -107,6 +107,7 @@ export interface StoryIdea {
 export interface StoryGenerationConfig {
   sourceMode: "suggested" | "custom" | "url";
   topic: string;
+  urlAngle?: string;
   youtubeUrl: string;
   targetDuration: number;
   voiceKey: VoiceKey;

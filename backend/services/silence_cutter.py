@@ -14,21 +14,25 @@ def _detect_silences(
     min_silence_sec: float = 0.48,
 ) -> List[Tuple[float, float]]:
     ffmpeg_bin = resolve_ffmpeg_bin()
-    res = subprocess.run(
-        [
-            ffmpeg_bin,
-            "-i",
-            str(video_path),
-            "-af",
-            f"silencedetect=noise={noise_db}:d={min_silence_sec:.2f}",
-            "-f",
-            "null",
-            "-",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-i",
+                str(video_path),
+                "-af",
+                f"silencedetect=noise={noise_db}:d={min_silence_sec:.2f}",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=45,
+        )
+    except subprocess.TimeoutExpired:
+        return []
     silences: List[Tuple[float, float]] = []
     cur_start: float = -1.0
     for line in res.stderr.splitlines():
@@ -46,12 +50,16 @@ def _detect_silences(
 
 def _probe_duration(video_path: Path) -> float:
     ffmpeg_bin = resolve_ffmpeg_bin()
-    res = subprocess.run(
-        [ffmpeg_bin, "-i", str(video_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            [ffmpeg_bin, "-i", str(video_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+    except subprocess.TimeoutExpired:
+        return 0.0
     m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", res.stderr)
     if not m:
         return 0.0

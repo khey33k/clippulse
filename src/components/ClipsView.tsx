@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CalendarClock,
   Check,
@@ -55,21 +55,39 @@ export function ClipsView({
   const [editingClip, setEditingClip] = useState<ClipItem | null>(null);
   const [qrClip, setQrClip] = useState<ClipItem | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<"score" | "recent">("score");
+  const [sortBy, setSortBy] = useState<"score" | "recent">("recent");
   const [demoPlayingMusic, setDemoPlayingMusic] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      stopMusicPreview();
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedClip) {
       stopMusicPreview();
       setDemoPlayingMusic(false);
     } else {
-      // Keep open modal synced if the clip was edited
+      // Keep open modal synced if the clip was edited or deleted
       const latest = clips.find((c) => c.id === selectedClip.id);
-      if (latest && latest !== selectedClip) {
+      if (!latest) {
+        setSelectedClip(null);
+      } else if (latest !== selectedClip) {
         setSelectedClip(latest);
       }
     }
-  }, [selectedClip, clips]);
+    if (qrClip && !clips.some((c) => c.id === qrClip.id)) {
+      setQrClip(null);
+    }
+    if (editingClip && !clips.some((c) => c.id === editingClip.id)) {
+      setEditingClip(null);
+    }
+  }, [selectedClip, qrClip, editingClip, clips]);
 
   const sortedClips = [...clips].sort((a, b) =>
     sortBy === "score"
@@ -81,9 +99,15 @@ export function ClipsView({
     const firstComment = `Et toi honnêtement, tu aurais réagi comment ? Dis-le en commentaire 👇`;
     const fullText = `${clip.captionText}\n\n${clip.hashtags.join(" ")}\n\n--- 1er commentaire à épingler ---\n${firstComment}`;
     try {
-      await navigator.clipboard.writeText(fullText);
+      await navigator.clipboard?.writeText(fullText);
       setCopiedId(clip.id);
-      setTimeout(() => setCopiedId(null), 2200);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedId(null);
+        copyTimerRef.current = null;
+      }, 2200);
     } catch {
       // Fallback ignored
     }
@@ -91,16 +115,27 @@ export function ClipsView({
 
   const handleShare = async (clip: ClipItem) => {
     const shareText = `${clip.title}\n\n${clip.captionText}\n${clip.hashtags.join(" ")}`;
+    const rawUrl = clip.videoUrl || clip.sourceUrl;
+    let resolvedUrl = rawUrl;
+    if (rawUrl && rawUrl.startsWith("/")) {
+      try {
+        resolvedUrl = new URL(rawUrl, window.location.origin).toString();
+      } catch {
+        resolvedUrl = clip.sourceUrl || rawUrl;
+      }
+    }
     if (navigator.share) {
       try {
         await navigator.share({
           title: clip.title,
           text: shareText,
-          url: clip.videoUrl || clip.sourceUrl,
+          url: resolvedUrl,
         });
         return;
-      } catch {
-        // User cancelled
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") {
+          return;
+        }
       }
     }
     handleCopyCaption(clip);
@@ -328,9 +363,9 @@ export function ClipsView({
                 {clip.captionText}
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {clip.hashtags.map((tag) => (
+                {clip.hashtags.map((tag, idx) => (
                   <span
-                    key={tag}
+                    key={`${tag}-${idx}`}
                     className="text-[11px] font-semibold text-pulse-cyan/90"
                   >
                     {tag}
@@ -508,7 +543,7 @@ export function ClipsView({
                             );
                           }
                         }}
-                        className="absolute bottom-22 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-pulse-cyan/40 bg-black/75 px-4 py-2 text-xs font-bold text-pulse-cyan backdrop-blur"
+                        className="absolute bottom-[5.5rem] left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-pulse-cyan/40 bg-black/75 px-4 py-2 text-xs font-bold text-pulse-cyan backdrop-blur"
                       >
                         {demoPlayingMusic ? (
                           <Pause className="h-3.5 w-3.5 fill-current" />
@@ -545,7 +580,7 @@ export function ClipsView({
                 </button>
                 {selectedClip.videoUrl && (
                   <a
-                    href={selectedClip.videoUrl}
+                    href={getClipDownloadUrl(selectedClip.id)}
                     download={`${selectedClip.id}.mp4`}
                     className="rounded-xl bg-pulse-pink px-3.5 py-2 text-xs font-bold text-white"
                   >

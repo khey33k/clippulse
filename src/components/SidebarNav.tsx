@@ -144,7 +144,11 @@ export function SidebarNav({
             )}
             <div>
               <p className="text-xs font-bold text-white">
-                {health.status === "ok" ? "Moteur FFmpeg Actif" : "Mode Démo Rapide"}
+                {health.status === "ok"
+                  ? health.ffmpeg
+                    ? "Moteur FFmpeg Actif"
+                    : "Serveur Actif (FFmpeg manquant)"
+                  : "Mode Démo Rapide"}
               </p>
               <p className="text-[10px] text-zinc-400">
                 {health.status === "ok"

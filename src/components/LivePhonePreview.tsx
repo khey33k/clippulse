@@ -178,7 +178,7 @@ export function LivePhonePreview({
               {/* Floor strip */}
               <div className="absolute inset-x-0 bottom-0 h-20 bg-[#46291e]" />
             </div>
-          ) : config.framingMode === "blur_cinema" ? (
+          ) : montageMode === "best_moments" && config.framingMode === "blur_cinema" ? (
             <>
               <img
                 src={previewImage}
@@ -193,7 +193,7 @@ export function LivePhonePreview({
                 />
               </div>
             </>
-          ) : config.framingMode === "split_screen" ? (
+          ) : montageMode === "best_moments" && config.framingMode === "split_screen" ? (
             <div className="flex h-full w-full flex-col">
               <div className="h-1/2 w-full overflow-hidden border-b border-white/15">
                 <img
@@ -216,7 +216,7 @@ export function LivePhonePreview({
               alt="Aperçu 9:16"
               className={`h-full w-full object-cover transition-transform duration-1000 ${
                 montageMode === "edit_core"
-                  ? "scale-105 contrast-110 saturate-90 sepia-[.15]"
+                  ? "scale-105 contrast-110 saturate-[0.9] sepia-[.15]"
                   : config.autoZoom
                   ? "scale-105"
                   : "scale-100"
@@ -317,7 +317,7 @@ export function LivePhonePreview({
 
               <div className="absolute bottom-4 left-3 right-12 z-20 space-y-1 text-left">
                 <p className="text-[10px] font-bold text-white">
-                  {config.watermarkText || "@clip.rd"}
+                  {effectiveWatermark || "@clip.rd"}
                 </p>
                 <p className="line-clamp-1 text-[9px] text-white/80">
                   Le moment qui change tout 🔥 #pourtoi #fyp

@@ -26,6 +26,7 @@ from services.editor import (
 )
 from services.music import prepare_background_music
 from services.voiceover import synthesize_french_voiceover
+from services.youtube import _ytdlp_cookie_args, _ytdlp_js_args
 
 CURATED_STORY_IDEAS: List[Dict[str, Any]] = [
     {
@@ -530,6 +531,7 @@ def _fetch_unique_scene_broll(
     work_dir: Path,
     scene_idx: int,
     used_video_ids: set,
+    state_lock: Optional[Any] = None,
 ) -> Optional[Path]:
     """
     Fetches a 100% UNIQUE, real HD cinematic video clip matching the scene's exact
@@ -588,11 +590,20 @@ def _fetch_unique_scene_broll(
             vid = str(item.get("id") or "").strip()
             dur = float(item.get("duration") or 0.0)
             title_low = str(item.get("title") or "").lower()
-            if not vid or vid in used_video_ids:
+            if not vid:
                 continue
             if any(bw in title_low for bw in banned_words):
                 continue
             if 15.0 <= dur <= 720.0:
+                if state_lock is not None:
+                    with state_lock:
+                        if vid in used_video_ids:
+                            continue
+                        used_video_ids.add(vid)
+                else:
+                    if vid in used_video_ids:
+                        continue
+                    used_video_ids.add(vid)
                 chosen_id = vid
                 chosen_url = f"https://www.youtube.com/watch?v={vid}"
                 chosen_dur = dur
@@ -601,7 +612,6 @@ def _fetch_unique_scene_broll(
         if not chosen_url or not chosen_id:
             return None
 
-        used_video_ids.add(chosen_id)
         raw_dl = work_dir / f"broll_raw_{scene_idx:02d}.mp4"
         if raw_dl.exists():
             raw_dl.unlink()
@@ -613,10 +623,8 @@ def _fetch_unique_scene_broll(
         dl_cmd = [
             ytdlp,
             "--no-playlist",
-            "--js-runtimes",
-            "node:/usr/local/bin/node",
-            "--remote-components",
-            "ejs:github",
+            *_ytdlp_js_args(),
+            *_ytdlp_cookie_args(),
             "--download-sections",
             f"*{fmt_sec(start_s)}-{fmt_sec(end_s)}",
             "-f",
@@ -641,6 +649,7 @@ def _fetch_unique_openverse_photo(
     query: str,
     out_img: Path,
     used_photo_urls: set,
+    state_lock: Optional[Any] = None,
 ) -> Optional[Path]:
     """
     Ultra-fast (~0.7s) free Creative Commons high-res photography search via Openverse API.
@@ -661,16 +670,22 @@ def _fetch_unique_openverse_photo(
             results = r.json().get("results") or []
             for item in results:
                 img_url = str(item.get("url") or "").strip()
-                if not img_url or img_url in used_photo_urls:
+                if not img_url or img_url.lower().endswith(".svg"):
                     continue
-                if img_url.lower().endswith(".svg"):
-                    continue
+                if state_lock is not None:
+                    with state_lock:
+                        if img_url in used_photo_urls:
+                            continue
+                        used_photo_urls.add(img_url)
+                else:
+                    if img_url in used_photo_urls:
+                        continue
+                    used_photo_urls.add(img_url)
                 try:
                     ir = client.get(img_url, timeout=10.0)
                     if ir.status_code == 200:
                         saved = _save_valid_image_as_jpg(ir.content, out_img)
                         if saved:
-                            used_photo_urls.add(img_url)
                             return saved
                 except Exception:
                     continue
@@ -733,7 +748,7 @@ def _animate_image_to_clip(
         "21",
         str(out_mp4),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)
     if res.returncode != 0:
         raise RuntimeError(f"Erreur animation scène : {res.stderr[-300:]}")
     return out_mp4
@@ -776,7 +791,7 @@ def _cut_broll_segment(
         "21",
         str(out_mp4),
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
     if res.returncode != 0:
         raise RuntimeError(f"Erreur découpe B-roll : {res.stderr[-300:]}")
     return out_mp4
@@ -901,7 +916,7 @@ def render_animated_story_video(
             broll_query = " ".join(words[:5]) or str(script.get("title") or "cinematic dark night")
 
         if animation_style == "youtube_broll" and source_video and source_video.exists():
-            usable = max(10.0, source_duration - scene_dur - 2.0)
+            usable = max(0.0, source_duration - scene_dur - 0.5)
             broll_start = (usable * (idx + 0.5)) / max(1, len(valid_scenes))
             _cut_broll_segment(source_video, broll_start, scene_dur, seg_mp4, out_w, out_h)
             return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
@@ -926,9 +941,7 @@ def render_animated_story_video(
             )
             return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
 
-        # 2. Unlimited 0 € real HD cinematic video B-roll matched to THIS exact scene (thread-safe dedup)
-        with state_lock:
-            snapshot_ids = set(used_video_ids)
+        # 2. Unlimited 0 € real HD cinematic video B-roll matched to THIS exact scene (atomic thread-safe dedup)
         broll_ok = _fetch_unique_scene_broll(
             query=broll_query,
             duration_sec=scene_dur,
@@ -937,24 +950,20 @@ def render_animated_story_video(
             out_h=out_h,
             work_dir=work_dir,
             scene_idx=idx,
-            used_video_ids=snapshot_ids,
+            used_video_ids=used_video_ids,
+            state_lock=state_lock,
         )
         if broll_ok is not None:
-            with state_lock:
-                used_video_ids.update(snapshot_ids)
             return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
 
-        # 3. Ultra-fast unique high-res photography (Openverse CC) + 30fps Ken Burns
-        with state_lock:
-            snapshot_urls = set(used_photo_urls)
+        # 3. Ultra-fast unique high-res photography (Openverse CC) + 30fps Ken Burns (atomic thread-safe dedup)
         photo_path = _fetch_unique_openverse_photo(
             query=broll_query,
             out_img=work_dir / f"photo_{idx:02d}.jpg",
-            used_photo_urls=snapshot_urls,
+            used_photo_urls=used_photo_urls,
+            state_lock=state_lock,
         )
         if photo_path is not None:
-            with state_lock:
-                used_photo_urls.update(snapshot_urls)
             _animate_image_to_clip(
                 image_path=photo_path,
                 duration_sec=scene_dur,
@@ -1041,6 +1050,7 @@ def render_animated_story_video(
         ],
         check=True,
         capture_output=True,
+        timeout=90,
     )
 
     # Mix synced studio SFX (boom on hook + whoosh on every scene cut!)
@@ -1192,13 +1202,17 @@ def render_animated_story_video(
         ]
     )
 
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=240)
     if res.returncode != 0:
         raise RuntimeError(f"Erreur rendu Histoire Animée : {res.stderr[-450:]}")
 
-    subprocess.run(
-        [ffmpeg_bin, "-y", "-ss", "1.0", "-i", str(output_mp4), "-vframes", "1", "-q:v", "3", str(output_thumb)],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        subprocess.run(
+            [ffmpeg_bin, "-y", "-ss", "1.0", "-i", str(output_mp4), "-vframes", "1", "-q:v", "3", str(output_thumb)],
+            capture_output=True,
+            check=False,
+            timeout=20,
+        )
+    except subprocess.TimeoutExpired:
+        pass
     return output_mp4, output_thumb, total_duration
