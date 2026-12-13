@@ -1,60 +1,64 @@
-# ClipPulse — Studio IA de Clips Viraux (TikTok, Reels, Shorts)
+# ClipPulse V3 — Studio IA de Clips Viraux (TikTok, Reels, Shorts)
 
-Application web & PWA iPhone (100% compatible **Lovable**) couplée à un moteur vidéo **Python + yt-dlp + FFmpeg + IA** pour transformer automatiquement n'importe quelle vidéo YouTube en clips 9:16 prêts pour les **Pour Toi**.
+Studio web & PWA iPhone 18 Pro **100 % local (0 €)** couplé à un moteur vidéo **Python (FastAPI) + yt-dlp + FFmpeg + OpenCV YuNet + Pillow + Edge-TTS + Gemini 2.5 Flash**.
 
-## Fonctionnalités incluses
+## Les 5 modes de montage
 
-- **Extraction automatique depuis lien YouTube** : détecte les moments à plus fort potentiel viral (Hook 3s, Rétention, Émotion, Rythme) via **Gemini 2.5 Flash**, **OpenAI GPT-4o-mini**, ou le moteur heuristique local.
-- **Durées au choix** : presets rapides `15s`, `30s`, `45s`, `60s+` (monétisable), `90s`, ou plage **personnalisée** (min/max).
-- **Montage Génération TikTok (FFmpeg 1080×1920 9:16)** :
-  - 3 modes de recadrage : `Auto 9:16` (avec zoom dynamique anti-ennui), `Flou Cinéma`, `Split Screen`.
-  - Sous-titres karaoké mot-à-mot animés : `Hormozi Bold`, `MrBeast Pop`, `Néon TikTok`, `Minimal Luxe`, ou sans texte.
-  - Bannière Hook visuelle dans les 3,5 premières secondes.
-  - Rythme réglable (`1.0x`, `1.05x`, `1.10x`) + normalisation audio EBU R128 (`loudnorm`).
-- **Radar Idées Virales (Pour Toi)** : suggestions de vidéos YouTube par niche (Podcasts, Business, Tech & IA, Sport, Humour, Storytelling, Gaming) avec hooks recommandés et bouton 1-clic *« Clipper cette vidéo »*.
-- **PWA iPhone native** : barre de navigation basse style iOS, safe-area Dynamic Island/Home bar, icône écran d'accueil, partage natif iOS.
+1. **Meilleurs Moments (`best_moments`)** — Lien YouTube → détection IA des séquences virales (découpe chirurgicale rapide sur podcasts longs), suivi visage YuNet, jump-cuts silences, Whisper local optionnel, split-screen rétention, sous-titres karaoké, musique Auto-Ducking & watermark `@clip.rd`.
+2. **Edit / Core (`edit_core`)** — Compilation multi-liens (1 à 4 vidéos YouTube avec quotas équilibrés & alternance round-robin), 4 ambiances (`nostalgie_core`, `hard_edit`, `funny_core`, `dark_street`), synthé Slowed+Reverb 78 BPM ou import MP3 perso avec détection auto du BPM & beat-drop, flashs synchronisés et étalonnage cinéma.
+3. **Morale 2D (`motion_2d`)** — Paraboles psychologiques animées 30fps anti-aliasées (22 scènes vectorielles dédiées + art vectoriel FLUX.1 + crossfades 0,20s + voix off neurale FR).
+4. **Histoire + Voix Off (`story_voiceover`)** — Histoires narrées 9:16 depuis idées IA, sujet perso ou lien YouTube : illustrations FLUX.1 uniques / B-roll HD / photos CC + Ken Burns 30fps + transitions `xfade` + SFX synchronisés.
+5. **Décryptage Clip (`music_breakdown`)** — Analyse visuelle Gemini Vision des plans réels d'un clip musical avec effet Freeze-Frame Zoom Loupe, réticule néon, badges `DÉTAIL #1..N` et voix off explicative.
 
----
+## Outils Studio inclus
 
-## 1. Mettre le site sur Lovable
-
-1. Crée un dépôt GitHub et pousse tout ce dossier :
-   ```bash
-   git init
-   git add .
-   git commit -m "Initial ClipPulse studio"
-   git branch -M main
-   git remote add origin https://github.com/<ton-compte>/clippulse.git
-   git push -u origin main
-   ```
-2. Dans **Lovable**, importe ton dépôt GitHub (la racine contient directement le projet Vite + React + TypeScript + Tailwind standard).
-3. Même sans backend connecté, l'app fonctionne immédiatement en **Mode Démo interactif** pour tester et personnaliser le design dans Lovable.
+- **Éditeur Pro de Clip** : titre/hook, 3 Hooks A/B IA, correcteur de sous-titres inline, cover 9:16, transfert iPhone express par QR Code.
+- **Planning Auto (1 clip / jour)** : créneaux de pics TikTok France, notifications iPhone (`ntfy.sh`), Webhooks (Make / Zapier / Discord) et TikTok Content Posting API.
+- **Mode Série Batch** : génération multi-épisodes (`PARTIE 1/N..N/N`) avec planification automatique.
+- **Session YouTube & Stockage Mac** : import `cookies.txt` en 1 clic, import de musiques MP3 perso et nettoyage disque 1-clic.
 
 ---
 
-## 2. Déployer le moteur vidéo réel (`/backend`)
+## Architecture du dépôt
 
-Pour télécharger réellement les vidéos YouTube et exporter les fichiers MP4 9:16 montés :
-
-### Option rapide : Railway ou Render (Docker inclus)
-1. Crée un nouveau service sur **Railway** (ou **Render**) connecté au même dépôt GitHub.
-2. Défini le **Root Directory** sur `backend` (le `Dockerfile` installe automatiquement Python 3.12, `ffmpeg`, `yt-dlp` et les polices).
-3. Ajoute la variable d'environnement :
-   - `GEMINI_API_KEY` *(recommandé — gratuit sur Google AI Studio)* ou `OPENAI_API_KEY`.
-4. Copie l'URL publique de ton serveur (ex: `https://clippulse-api.up.railway.app`) et colle-la dans l'onglet **Studio** de l'app (ou dans `VITE_API_URL`).
+```text
+├── src/                        # Frontend React 18 + TypeScript + Tailwind CSS (Vite, port 8080)
+│   ├── App.tsx                 # État global, polling jobs, sync backend, routing légal
+│   ├── lib/api.ts              # Client API typé (proxy /api -> 127.0.0.1:8000)
+│   ├── lib/audioPreview.ts     # Préécoute Web Audio des presets musicaux
+│   ├── data/demoData.ts        # Presets, styles karaoké, extractYoutubeId()
+│   ├── types/clip.ts           # Contrats TypeScript complets
+│   └── components/             # CreateView, ClipsView, ClipEditorModal, ScheduleView,
+│                               # SettingsView, TrendsView, EditCorePanel, StoryStudioPanel,
+│                               # MoraleStudioPanel, MusicBreakdownPanel, LivePhonePreview
+└── backend/                    # Backend FastAPI (Uvicorn, port 8000)
+    ├── main.py                 # Routes REST, pipelines async, gestion cache/stockage
+    ├── models.py               # Modèles Pydantic v2
+    └── services/
+        ├── youtube.py          # yt-dlp (cookies, JS runtime, découpe chirurgicale, VTT)
+        ├── analyzer.py         # Scoring viral (Gemini 2.5 Flash / OpenAI / heuristique)
+        ├── editor.py           # Montage FFmpeg 9:16, ASS/PNG karaoké, Auto-Ducking
+        ├── core_editor.py      # Moteur Edit / Core multi-sources + BPM/Beat-Drop
+        ├── motion_explainer.py # Script & pipeline Morale 2D
+        ├── morale_renderer.py  # Rendu 2D anti-aliasé 30fps (22 scènes)
+        ├── story_engine.py     # Pipeline Histoire + FLUX.1 + B-roll + Openverse
+        ├── music_breakdown.py  # Décryptage clip Gemini Vision + Freeze Loupe
+        ├── character_animator.py # Fallback animation personnage 30fps
+        ├── face_tracker.py     # Détection & recadrage visage OpenCV YuNet
+        ├── voiceover.py        # Edge-TTS neural FR + fallback macOS say
+        ├── transcriber.py      # Transcription Whisper local optionnelle
+        ├── silence_cutter.py   # Jump-cuts silences & remapping sous-titres
+        ├── transitions.py      # Enchaînements FFmpeg xfade synchronisés
+        ├── music.py / sfx.py   # Synthèse musicale & sound design (boom/whoosh/shutter)
+        ├── retention_bg.py     # Vidéos split-screen rétention
+        ├── viral_pack.py       # Cover 9:16, QR Code LAN, 3 Hooks A/B, plans série
+        ├── trends.py           # Radar tendances YouTube
+        └── scheduler.py        # Scheduler auto 1/jour (Europe/Paris)
+```
 
 ---
 
-## 3. Installer sur ton iPhone
-
-1. Ouvre l'URL publiée de ton app Lovable dans **Safari** sur iPhone.
-2. Appuie sur le bouton **Partager** (carré avec flèche vers le haut).
-3. Choisis **« Sur l'écran d'accueil »** → **Ajouter**.
-4. Lance **ClipPulse** en plein écran comme une vraie application iOS !
-
----
-
-## 4. Tester en local sur Mac
+## Démarrage en local (Mac)
 
 ### Frontend
 ```bash
@@ -69,5 +73,15 @@ cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-uvicorn main:app --reload --port 8000
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+### Vérifications rapides
+```bash
+# TypeScript strict + build production
+npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+npm run build
+
+# Syntaxe Python backend
+backend/.venv/bin/python -m py_compile backend/main.py backend/models.py backend/services/*.py
 ```

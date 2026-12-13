@@ -2,10 +2,14 @@ node_modules
 dist
 .env
 .env.local
+*.tsbuildinfo
 backend/__pycache__
 backend/**/__pycache__
 backend/.venv
 backend/venv
 backend/storage
 backend/.env
+backend/assets/music/
+backend/assets/sfx/
+backend/assets/retention/
 .DS_Store
