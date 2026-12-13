@@ -56,14 +56,18 @@ export function LivePhonePreview({
 
   const hookBannerLabel =
     overrideTitle?.trim() ||
-    (montageMode === "music_breakdown"
+    (montageMode === "edit_core"
+      ? "la réelle vie de maes 🥀"
+      : montageMode === "music_breakdown"
       ? "LES SECRETS CACHÉS DE CE CLIP 🔥"
       : montageMode === "story_voiceover"
       ? "L'HISTOIRE VRAIE QUE PERSONNE CONNAÎT"
       : "ATTENDS LA FIN 🔥");
 
   const chapterBadge =
-    montageMode === "music_breakdown"
+    montageMode === "edit_core"
+      ? "EDIT / CORE • BEAT-SYNC"
+      : montageMode === "music_breakdown"
       ? "SYMBOLE CACHÉ #1"
       : montageMode === "story_voiceover"
       ? "ACTE 1 • LE SECRET"
@@ -211,7 +215,11 @@ export function LivePhonePreview({
               src={previewImage}
               alt="Aperçu 9:16"
               className={`h-full w-full object-cover transition-transform duration-1000 ${
-                config.autoZoom ? "scale-105" : "scale-100"
+                montageMode === "edit_core"
+                  ? "scale-105 contrast-110 saturate-90 sepia-[.15]"
+                  : config.autoZoom
+                  ? "scale-105"
+                  : "scale-100"
               }`}
             />
           )}
@@ -225,17 +233,33 @@ export function LivePhonePreview({
             </span>
           </div>
 
-          {montageMode !== "motion_2d" && config.addHookBanner && config.titleOverlayMode !== "none" && (
-            <div className="absolute inset-x-4 top-12 z-20 flex flex-col items-center gap-1.5">
-              <div className="line-clamp-2 rounded-xl bg-gradient-to-r from-pulse-pink to-rose-500 px-3 py-1.5 text-center text-[10px] font-black uppercase tracking-wide text-white shadow-neonPink">
+          {montageMode === "edit_core" ? (
+            <div className="absolute inset-x-4 top-16 z-20 flex flex-col items-center gap-1.5 text-center">
+              <p className="line-clamp-2 text-[14px] font-black tracking-tight text-amber-50 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
                 {hookBannerLabel}
-              </div>
+              </p>
+              <span className="text-[8px] font-semibold tracking-[0.22em] text-white/75 drop-shadow">
+                • MOMENTS VRAIS •
+              </span>
               {chapterBadge && (
-                <div className="rounded-full border border-pulse-cyan/60 bg-black/75 px-2.5 py-0.5 text-[8px] font-black tracking-wider text-pulse-cyan backdrop-blur">
+                <div className="mt-1 rounded-full border border-pulse-pink/50 bg-black/65 px-2.5 py-0.5 text-[8px] font-black tracking-wider text-pulse-cyan backdrop-blur">
                   {chapterBadge}
                 </div>
               )}
             </div>
+          ) : (
+            montageMode !== "motion_2d" && config.addHookBanner && config.titleOverlayMode !== "none" && (
+              <div className="absolute inset-x-4 top-12 z-20 flex flex-col items-center gap-1.5">
+                <div className="line-clamp-2 rounded-xl bg-gradient-to-r from-pulse-pink to-rose-500 px-3 py-1.5 text-center text-[10px] font-black uppercase tracking-wide text-white shadow-neonPink">
+                  {hookBannerLabel}
+                </div>
+                {chapterBadge && (
+                  <div className="rounded-full border border-pulse-cyan/60 bg-black/75 px-2.5 py-0.5 text-[8px] font-black tracking-wider text-pulse-cyan backdrop-blur">
+                    {chapterBadge}
+                  </div>
+                )}
+              </div>
+            )
           )}
 
           {montageMode !== "motion_2d" && config.captionStyle !== "none" && (

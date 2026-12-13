@@ -3,8 +3,10 @@ import {
   BackendHealth,
   ClipGenerationConfig,
   ClipItem,
+  CoreAudioStatus,
   CustomMusicSlot,
   EditClipPayload,
+  EditCoreConfig,
   JobStatus,
   MoraleGenerationConfig,
   MoraleIdea,
@@ -265,6 +267,88 @@ export async function startMoraleJob(
   }
   const data = await res.json();
   return { jobId: data.job_id };
+}
+
+export async function startEditCoreJob(
+  config: EditCoreConfig
+): Promise<{ jobId: string }> {
+  const cleanUrls = config.youtubeUrls.map((u) => u.trim()).filter(Boolean);
+  const res = await fetch(buildApiUrl("/api/jobs/edit-core"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      youtube_urls: cleanUrls,
+      vibe: config.vibe,
+      core_title: config.coreTitle.trim(),
+      target_duration: config.targetDuration,
+      clip_count: config.clipCount,
+      color_grade: config.colorGrade,
+      music_style: config.musicStyle,
+      audio_mix: config.audioMix,
+      music_volume: config.musicVolume,
+      caption_style: config.captionStyle,
+      face_tracking: config.faceTracking,
+      beat_flash: config.beatFlash,
+      watermark_text: config.watermarkText,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Erreur serveur (${res.status})`);
+  }
+  const data = await res.json();
+  return { jobId: data.job_id };
+}
+
+export async function fetchCoreAudioStatus(): Promise<CoreAudioStatus | null> {
+  try {
+    const res = await fetch(buildApiUrl("/api/assets/core-audio"));
+    if (!res.ok) return null;
+    const d = await res.json();
+    return {
+      hasCustomAudio: Boolean(d.has_custom_audio),
+      filename: d.filename || null,
+      sizeMb: Number(d.size_mb ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadCoreAudioFile(file: File): Promise<CoreAudioStatus> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(buildApiUrl("/api/assets/core-audio/upload"), {
+    method: "POST",
+    body: fd,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Échec de l'import du son MP3");
+  }
+  const d = await res.json();
+  return {
+    hasCustomAudio: Boolean(d.has_custom_audio),
+    filename: d.filename || null,
+    sizeMb: Number(d.size_mb ?? 0),
+  };
+}
+
+export async function deleteCoreAudioFile(): Promise<CoreAudioStatus | null> {
+  try {
+    const res = await fetch(buildApiUrl("/api/assets/core-audio"), {
+      method: "DELETE",
+    });
+    if (!res.ok) return null;
+    const d = await res.json();
+    return {
+      hasCustomAudio: Boolean(d.has_custom_audio),
+      filename: d.filename || null,
+      sizeMb: Number(d.size_mb ?? 0),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchStoryIdeas(category = "all"): Promise<StoryIdea[]> {

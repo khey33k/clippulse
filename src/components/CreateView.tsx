@@ -22,6 +22,7 @@ import {
   Youtube,
   Zap,
 } from "lucide-react";
+import { EditCorePanel } from "@/components/EditCorePanel";
 import { LivePhonePreview } from "@/components/LivePhonePreview";
 import { MoraleStudioPanel } from "@/components/MoraleStudioPanel";
 import { MusicBreakdownPanel } from "@/components/MusicBreakdownPanel";
@@ -36,6 +37,7 @@ import {
 import { playMusicPreview, stopMusicPreview } from "@/lib/audioPreview";
 import {
   ClipGenerationConfig,
+  EditCoreConfig,
   FramingMode,
   JobStatus,
   MontageMode,
@@ -54,6 +56,8 @@ interface CreateViewProps {
   onChangeMontageMode: (mode: MontageMode) => void;
   config: ClipGenerationConfig;
   onChangeConfig: (next: ClipGenerationConfig) => void;
+  editCoreConfig: EditCoreConfig;
+  onChangeEditCoreConfig: (next: EditCoreConfig) => void;
   storyConfig: StoryGenerationConfig;
   onChangeStoryConfig: (next: StoryGenerationConfig) => void;
   breakdownConfig: MusicBreakdownConfig;
@@ -95,6 +99,8 @@ export function CreateView({
   onChangeMontageMode,
   config,
   onChangeConfig,
+  editCoreConfig,
+  onChangeEditCoreConfig,
   storyConfig,
   onChangeStoryConfig,
   breakdownConfig,
@@ -135,9 +141,24 @@ export function CreateView({
       ? Boolean(extractYoutubeId(moraleConfig.youtubeUrl))
       : Boolean(moraleConfig.topic.trim());
 
+  const editCoreReady = useMemo(
+    () => editCoreConfig.youtubeUrls.some((u) => Boolean(extractYoutubeId(u))),
+    [editCoreConfig.youtubeUrls]
+  );
+
+  const editCorePrimaryUrl = useMemo(
+    () =>
+      editCoreConfig.youtubeUrls.find((u) => Boolean(extractYoutubeId(u))) ||
+      editCoreConfig.youtubeUrls[0] ||
+      "",
+    [editCoreConfig.youtubeUrls]
+  );
+
   const canGenerate =
     montageMode === "best_moments"
       ? Boolean(youtubeId)
+      : montageMode === "edit_core"
+      ? editCoreReady
       : montageMode === "story_voiceover"
       ? storyReady
       : montageMode === "motion_2d"
@@ -147,6 +168,8 @@ export function CreateView({
   const ctaLabel =
     montageMode === "best_moments"
       ? `Générer ${config.clipCount} clip${config.clipCount > 1 ? "s" : ""} Pour Toi`
+      : montageMode === "edit_core"
+      ? `Créer l'Edit / Core (${editCoreConfig.clipCount} plans • ~${editCoreConfig.targetDuration}s)`
       : montageMode === "story_voiceover"
       ? `Créer l'Histoire Animée (${storyConfig.targetDuration}s)`
       : montageMode === "motion_2d"
@@ -288,24 +311,34 @@ export function CreateView({
             compact
             montageMode={montageMode}
             overrideYoutubeUrl={
-              montageMode === "music_breakdown"
+              montageMode === "edit_core"
+                ? editCorePrimaryUrl
+                : montageMode === "music_breakdown"
                 ? breakdownConfig.youtubeUrl
                 : montageMode === "story_voiceover"
                 ? storyConfig.youtubeUrl
                 : config.youtubeUrl
             }
             overrideTitle={
-              montageMode === "story_voiceover" ? storyConfig.topic : undefined
+              montageMode === "edit_core"
+                ? editCoreConfig.coreTitle || undefined
+                : montageMode === "story_voiceover"
+                ? storyConfig.topic
+                : undefined
             }
             overrideWatermark={
-              montageMode === "story_voiceover"
+              montageMode === "edit_core"
+                ? editCoreConfig.watermarkText
+                : montageMode === "story_voiceover"
                 ? storyConfig.watermarkText
                 : montageMode === "music_breakdown"
                 ? breakdownConfig.watermarkText
                 : config.watermarkText
             }
             overrideDuration={
-              montageMode === "story_voiceover"
+              montageMode === "edit_core"
+                ? editCoreConfig.targetDuration
+                : montageMode === "story_voiceover"
                 ? storyConfig.targetDuration
                 : montageMode === "music_breakdown"
                 ? breakdownConfig.targetDuration
@@ -315,8 +348,8 @@ export function CreateView({
         </div>
       )}
 
-      {/* 4-MODE PRO STUDIO SWITCHER */}
-      <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
+      {/* 5-MODE PRO STUDIO SWITCHER */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
         {[
           {
             id: "best_moments" as const,
@@ -324,6 +357,13 @@ export function CreateView({
             subtitle: "Lien YouTube → Clips 9:16",
             icon: Scissors,
             badge: "Auto-Cut IA",
+          },
+          {
+            id: "edit_core" as const,
+            title: "Edit / Core",
+            subtitle: "Maes Core, Beat-Drop, Série",
+            icon: Film,
+            badge: "Beat-Sync ✨",
           },
           {
             id: "motion_2d" as const,
@@ -417,6 +457,13 @@ export function CreateView({
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         {/* LEFT COLUMN: Controls (8 cols on Desktop) */}
         <div className="space-y-5 lg:col-span-7 xl:col-span-8">
+          {montageMode === "edit_core" && (
+            <EditCorePanel
+              config={editCoreConfig}
+              onChange={onChangeEditCoreConfig}
+            />
+          )}
+
           {montageMode === "motion_2d" && (
             <MoraleStudioPanel
               config={moraleConfig}
@@ -1273,24 +1320,34 @@ export function CreateView({
               config={config}
               montageMode={montageMode}
               overrideYoutubeUrl={
-                montageMode === "music_breakdown"
+                montageMode === "edit_core"
+                  ? editCorePrimaryUrl
+                  : montageMode === "music_breakdown"
                   ? breakdownConfig.youtubeUrl
                   : montageMode === "story_voiceover"
                   ? storyConfig.youtubeUrl
                   : config.youtubeUrl
               }
               overrideTitle={
-                montageMode === "story_voiceover" ? storyConfig.topic : undefined
+                montageMode === "edit_core"
+                  ? editCoreConfig.coreTitle || undefined
+                  : montageMode === "story_voiceover"
+                  ? storyConfig.topic
+                  : undefined
               }
               overrideWatermark={
-                montageMode === "story_voiceover"
+                montageMode === "edit_core"
+                  ? editCoreConfig.watermarkText
+                  : montageMode === "story_voiceover"
                   ? storyConfig.watermarkText
                   : montageMode === "music_breakdown"
                   ? breakdownConfig.watermarkText
                   : config.watermarkText
               }
               overrideDuration={
-                montageMode === "story_voiceover"
+                montageMode === "edit_core"
+                  ? editCoreConfig.targetDuration
+                  : montageMode === "story_voiceover"
                   ? storyConfig.targetDuration
                   : montageMode === "music_breakdown"
                   ? breakdownConfig.targetDuration

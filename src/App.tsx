@@ -19,6 +19,7 @@ import {
   getJobStatus,
   scheduleClipOnServer,
   startClipJob,
+  startEditCoreJob,
   startMoraleJob,
   startMusicBreakdownJob,
   startSeriesJob,
@@ -31,6 +32,7 @@ import {
   ClipItem,
   DurationPreset,
   EditClipPayload,
+  EditCoreConfig,
   JobStatus,
   MontageMode,
   MoraleGenerationConfig,
@@ -112,6 +114,22 @@ const DEFAULT_MORALE_CONFIG: MoraleGenerationConfig = {
   watermarkText: "@clip.rd",
 };
 
+const DEFAULT_EDIT_CORE_CONFIG: EditCoreConfig = {
+  youtubeUrls: [""],
+  vibe: "nostalgie_core",
+  coreTitle: "",
+  targetDuration: 32,
+  clipCount: 9,
+  colorGrade: "auto",
+  musicStyle: "slowed_reverb",
+  audioMix: "core_blend",
+  musicVolume: 0.4,
+  captionStyle: "minimal",
+  faceTracking: true,
+  beatFlash: true,
+  watermarkText: "@clip.rd",
+};
+
 export default function App() {
   const [routePath, setRoutePath] = useState<string>(() =>
     window.location.pathname.replace(/\/+$/, "") || "/"
@@ -119,6 +137,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("create");
   const [montageMode, setMontageMode] = useState<MontageMode>("best_moments");
   const [config, setConfig] = useState<ClipGenerationConfig>(DEFAULT_CONFIG);
+  const [editCoreConfig, setEditCoreConfig] = useState<EditCoreConfig>(
+    DEFAULT_EDIT_CORE_CONFIG
+  );
   const [storyConfig, setStoryConfig] = useState<StoryGenerationConfig>(
     DEFAULT_STORY_CONFIG
   );
@@ -233,7 +254,9 @@ export default function App() {
 
     try {
       const { jobId } =
-        montageMode === "story_voiceover"
+        montageMode === "edit_core"
+          ? await startEditCoreJob(editCoreConfig)
+          : montageMode === "story_voiceover"
           ? await startStoryJob(storyConfig)
           : montageMode === "motion_2d"
           ? await startMoraleJob(moraleConfig)
@@ -251,7 +274,9 @@ export default function App() {
           setActiveJob(null);
           setActiveTab("clips");
           showToast(
-            montageMode === "story_voiceover"
+            montageMode === "edit_core"
+              ? "Ton Edit / Core viral est prêt !"
+              : montageMode === "story_voiceover"
               ? "Ton histoire animée + voix off est prête !"
               : montageMode === "motion_2d"
               ? "Ton animation 2D Morale Cachée est prête !"
@@ -513,6 +538,8 @@ export default function App() {
               onChangeMontageMode={setMontageMode}
               config={config}
               onChangeConfig={setConfig}
+              editCoreConfig={editCoreConfig}
+              onChangeEditCoreConfig={setEditCoreConfig}
               storyConfig={storyConfig}
               onChangeStoryConfig={setStoryConfig}
               breakdownConfig={breakdownConfig}

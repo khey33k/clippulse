@@ -17,7 +17,25 @@ MusicPreset = Literal[
 ]
 ScheduleStatus = Literal["scheduled", "publishing", "published", "failed"]
 TikTokPostMode = Literal["inbox_draft", "direct_post"]
-MontageMode = Literal["best_moments", "story_voiceover", "music_breakdown", "motion_2d"]
+MontageMode = Literal[
+    "best_moments",
+    "edit_core",
+    "story_voiceover",
+    "music_breakdown",
+    "motion_2d",
+]
+CoreVibe = Literal["nostalgie_core", "hard_edit", "funny_core", "dark_street"]
+CoreColorGrade = Literal["auto", "nostalgie_35mm", "dark_cinema", "vhs_retro", "clean_vibrant"]
+CoreAudioMix = Literal["core_blend", "edit_drop", "music_only"]
+CoreMusicStyle = Literal[
+    "slowed_reverb",
+    "phonk_drive",
+    "luxury_trap",
+    "suspense_story",
+    "lofi_podcast",
+    "custom_core",
+    "none",
+]
 VoiceKey = Literal["henri", "remy", "denise", "vivienne"]
 StoryAnimationStyle = Literal["animated_character", "ai_cinematic", "comic_dark", "youtube_broll"]
 BreakdownAngle = Literal["all_secrets", "hidden_symbols", "cinema_refs", "story_theory"]
@@ -116,6 +134,22 @@ class CreateMoraleJobRequest(BaseModel):
     music_volume: float = Field(default=0.18, ge=0.05, le=0.45)
     music_auto_duck: bool = True
     pacing_speed: float = Field(default=1.0, ge=0.95, le=1.15)
+    watermark_text: str = "@clip.rd"
+
+
+class CreateEditCoreRequest(BaseModel):
+    youtube_urls: List[str] = Field(default_factory=list, min_length=1, max_length=4)
+    vibe: CoreVibe = "nostalgie_core"
+    core_title: str = ""
+    target_duration: int = Field(default=32, ge=15, le=75)
+    clip_count: int = Field(default=9, ge=5, le=16)
+    color_grade: CoreColorGrade = "auto"
+    music_style: CoreMusicStyle = "slowed_reverb"
+    audio_mix: CoreAudioMix = "core_blend"
+    music_volume: float = Field(default=0.38, ge=0.08, le=0.85)
+    caption_style: CaptionStyle = "minimal"
+    face_tracking: bool = True
+    beat_flash: bool = True
     watermark_text: str = "@clip.rd"
 
 

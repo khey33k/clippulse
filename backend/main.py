@@ -8,7 +8,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from models import (
     AutoQueueRequest,
     ClipModel,
+    CreateEditCoreRequest,
     CreateJobRequest,
     CreateMoraleJobRequest,
     CreateMusicBreakdownRequest,
@@ -34,6 +35,12 @@ from models import (
     UpdateScheduleRequest,
 )
 from services.analyzer import detect_viral_scenes, get_active_ai_provider
+from services.core_editor import (
+    CUSTOM_CORE_STEM,
+    get_custom_core_audio_path,
+    render_edit_core_video,
+    select_core_moments,
+)
 from services.editor import render_tiktok_clip, resolve_ffmpeg_bin
 from services.motion_explainer import (
     generate_morale_ideas,
@@ -1148,6 +1155,39 @@ async def upload_retention_video(file: UploadFile = File(...)):
     return get_retention_status()
 
 
+@app.get("/api/assets/core-audio")
+def get_core_audio_status():
+    p = get_custom_core_audio_path()
+    return {
+        "has_custom_audio": p is not None,
+        "filename": p.name if p else None,
+        "size_mb": round(p.stat().st_size / (1024 ** 2), 2) if p else 0.0,
+    }
+
+
+@app.post("/api/assets/core-audio/upload")
+async def upload_core_audio(file: UploadFile = File(...)):
+    ext = Path(file.filename or "sound.mp3").suffix.lower()
+    if ext not in (".mp3", ".wav", ".m4a"):
+        raise HTTPException(status_code=400, detail="Format audio accepté : MP3, WAV ou M4A.")
+    data = await file.read()
+    if len(data) < 2000 or len(data) > 35 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Fichier audio invalide (max 35 Mo).")
+    ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+    for old_ext in ("mp3", "wav", "m4a"):
+        (ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}.{old_ext}").unlink(missing_ok=True)
+    dest = ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}{ext}"
+    dest.write_bytes(data)
+    return get_core_audio_status()
+
+
+@app.delete("/api/assets/core-audio")
+def delete_core_audio():
+    for ext in ("mp3", "wav", "m4a"):
+        (ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}.{ext}").unlink(missing_ok=True)
+    return get_core_audio_status()
+
+
 @app.get("/api/storage/stats")
 def get_storage_stats():
     usage = shutil.disk_usage(STORAGE_DIR)
@@ -1255,6 +1295,268 @@ def save_ai_key(payload: AiKeyRequest):
 @app.get("/api/morale/ideas")
 def get_morale_ideas(category: str = Query(default="all")):
     return {"ideas": generate_morale_ideas(category=category)}
+
+
+def _run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
+    job_work_dir = WORK_DIR / job_id
+    job_work_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        clean_urls = [u.strip() for u in req.youtube_urls if u and u.strip()][:4]
+        if not clean_urls:
+            raise RuntimeError("Ajoute au moins un lien YouTube pour créer ton Edit / Core.")
+
+        # 1. Fetch metadata & transcripts for all 1..4 episodes/videos
+        sources: List[Dict] = []
+        for s_idx, url in enumerate(clean_urls):
+            _update_job(
+                job_id,
+                status="transcribing",
+                progress=round(10 + (s_idx / len(clean_urls)) * 18, 1),
+                step_label=f"Analyse vidéo {s_idx + 1}/{len(clean_urls)} (métadonnées & sous-titres)...",
+            )
+            vid, vcache, segs, meta = _ensure_meta_and_transcript(url, job_work_dir)
+            cached_full = next(
+                (
+                    p
+                    for p in sorted(vcache.glob(f"{vid}.*"), key=lambda x: x.stat().st_size, reverse=True)
+                    if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov") and _is_complete_av_file(p)
+                ),
+                None,
+            )
+            sources.append(
+                {
+                    "url": url,
+                    "vid": vid,
+                    "vcache": vcache,
+                    "segments": segs,
+                    "meta": meta,
+                    "cached_video": cached_full,
+                }
+            )
+
+        primary_meta = sources[0]["meta"]
+        _update_job(
+            job_id,
+            source_title=primary_meta.get("title"),
+            source_thumbnail=primary_meta.get("thumbnail"),
+            source_channel=primary_meta.get("channel"),
+            status="analyzing",
+            progress=32,
+            step_label=f"Sélection IA des {req.clip_count} moments cultes pour ton Edit / Core...",
+        )
+
+        plan = select_core_moments(
+            sources=sources,
+            vibe=req.vibe,
+            clip_count=req.clip_count,
+            target_duration=req.target_duration,
+            custom_title=req.core_title,
+            work_dir=job_work_dir,
+        )
+        moments = plan["moments"]
+
+        # 2. Acquire each micro-clip surgically (instant from cache, or fast 6s section download!)
+        shot_specs: List[Dict] = []
+        total_m = max(1, len(moments))
+        for m_idx, m in enumerate(moments):
+            src = sources[m["source_idx"]]
+            src_dur = float(src["meta"].get("duration") or 600.0)
+            st = float(m["start_time"])
+            en = float(m["end_time"])
+
+            _update_job(
+                job_id,
+                status="downloading",
+                progress=round(38 + (m_idx / total_m) * 26, 1),
+                step_label=f"Extraction chirurgicale plan {m_idx + 1}/{total_m}...",
+            )
+
+            cached_vid: Optional[Path] = src.get("cached_video")
+            if cached_vid is not None and cached_vid.exists():
+                shot_specs.append(
+                    {
+                        "video_path": cached_vid,
+                        "rel_start": st,
+                        "start_time": st,
+                        "end_time": en,
+                        "seg_offset": st,
+                        "segments": src["segments"],
+                    }
+                )
+            elif src_dur > 420.0:
+                # Surgical 6s slice download -> tiny ~2 MB per shot instead of 400 MB full episode!
+                slice_pad = 1.2
+                dl_s = max(0.0, st - slice_pad)
+                dl_e = min(src_dur, en + 2.2)
+                slice_mp4 = job_work_dir / f"core_dl_{m_idx:02d}.mp4"
+                try:
+                    download_video_section(src["url"], dl_s, dl_e, slice_mp4, max_height=720)
+                    if _is_complete_av_file(slice_mp4):
+                        rel_segs = [
+                            TranscriptSegment(
+                                start=round(max(0.0, sg.start - dl_s), 3),
+                                end=round(max(0.1, sg.end - dl_s), 3),
+                                text=sg.text,
+                            )
+                            for sg in src["segments"]
+                            if sg.end > dl_s - 0.5 and sg.start < dl_e + 0.5
+                        ]
+                        shot_specs.append(
+                            {
+                                "video_path": slice_mp4,
+                                "rel_start": max(0.0, st - dl_s),
+                                "start_time": st,
+                                "end_time": en,
+                                "seg_offset": max(0.0, st - dl_s),
+                                "segments": rel_segs,
+                            }
+                        )
+                        continue
+                except Exception:
+                    pass
+                # Graceful fallback to full cached download if section cutting fails on this stream
+                full_v, full_segs, _ = _ensure_cached_source(src["url"], job_work_dir)
+                src["cached_video"] = full_v
+                src["segments"] = full_segs
+                shot_specs.append(
+                    {
+                        "video_path": full_v,
+                        "rel_start": st,
+                        "start_time": st,
+                        "end_time": en,
+                        "seg_offset": st,
+                        "segments": full_segs,
+                    }
+                )
+            else:
+                full_v, full_segs, _ = _ensure_cached_source(src["url"], job_work_dir)
+                src["cached_video"] = full_v
+                src["segments"] = full_segs
+                shot_specs.append(
+                    {
+                        "video_path": full_v,
+                        "rel_start": st,
+                        "start_time": st,
+                        "end_time": en,
+                        "seg_offset": st,
+                        "segments": full_segs,
+                    }
+                )
+
+        _update_job(
+            job_id,
+            status="rendering",
+            progress=72,
+            source_title=plan["core_title"],
+            step_label=f"Montage Edit / Core beat-sync ({len(shot_specs)} plans + étalonnage + musique)...",
+        )
+
+        clip_id = f"core-{uuid.uuid4().hex[:9]}"
+        out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+        out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+
+        _, _, final_dur = render_edit_core_video(
+            shot_specs=shot_specs,
+            vibe=req.vibe,
+            core_title=plan["core_title"],
+            target_duration=req.target_duration,
+            color_grade=req.color_grade,
+            music_style=req.music_style,
+            audio_mix=req.audio_mix,
+            music_volume=req.music_volume,
+            caption_style=req.caption_style,
+            face_tracking=req.face_tracking,
+            beat_flash=req.beat_flash,
+            watermark_text=req.watermark_text,
+            output_mp4=out_mp4,
+            output_thumb=out_thumb,
+            work_dir=job_work_dir,
+        )
+
+        mapped_music: str = (
+            req.music_style
+            if req.music_style in ("phonk_drive", "luxury_trap", "suspense_story", "lofi_podcast", "none")
+            else "auto_ai"
+        )
+        excerpt = " • ".join(m["quote"] for m in moments[:3] if m.get("quote"))[:160]
+        if not excerpt:
+            excerpt = f"Edit / Core {len(shot_specs)} moments cultes — {plan['core_title']}"
+
+        clip_item = ClipModel(
+            id=clip_id,
+            title=plan["title"],
+            hook_text=plan["core_title"],
+            viral_score=int(plan["viral_score"]),
+            score_breakdown=ScoreBreakdown(
+                hook=96,
+                retention=97,
+                emotion=95 if req.vibe == "nostalgie_core" else 93,
+                pacing=98 if req.vibe == "hard_edit" else 94,
+            ),
+            start_time=0.0,
+            end_time=final_dur,
+            duration=final_dur,
+            video_url=f"/media/clips/{clip_id}.mp4",
+            thumbnail_url=f"/media/thumbs/{clip_id}.jpg" if out_thumb.exists() else primary_meta.get("thumbnail", ""),
+            source_title=primary_meta.get("title") or plan["title"],
+            source_url=clean_urls[0],
+            caption_text=plan["caption_text"],
+            hashtags=plan["hashtags"],
+            reason=plan["reason"],
+            transcript_excerpt=excerpt,
+            caption_style=req.caption_style,
+            framing_mode="auto_9_16",
+            music_preset=mapped_music,  # type: ignore[arg-type]
+            watermark_text=req.watermark_text,
+            title_overlay_mode="hook_3s",
+            montage_mode="edit_core",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+        _append_clips([clip_item])
+        _update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            step_label="Ton Edit / Core viral est prêt !",
+            clips=[clip_item],
+        )
+    except Exception as exc:
+        _update_job(
+            job_id,
+            status="failed",
+            progress=100,
+            step_label="Échec de la création Edit / Core",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(job_work_dir, ignore_errors=True)
+
+
+@app.post("/api/jobs/edit-core")
+def create_edit_core_job(req: CreateEditCoreRequest):
+    if shutil.which("ffmpeg") is None or shutil.which("yt-dlp") is None:
+        raise HTTPException(status_code=503, detail="ffmpeg ou yt-dlp non installé.")
+    clean_urls = [u.strip() for u in req.youtube_urls if u and u.strip()]
+    if not clean_urls:
+        raise HTTPException(
+            status_code=400,
+            detail="Colle au moins un lien YouTube (ou plusieurs épisodes d'une série).",
+        )
+
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = JobResponse(
+        job_id=job_id,
+        status="queued",
+        progress=5,
+        step_label="Initialisation du studio Edit / Core Beat-Sync...",
+        clips=[],
+    )
+    threading.Thread(
+        target=_run_edit_core_pipeline, args=(job_id, req), daemon=True
+    ).start()
+    return {"job_id": job_id}
 
 
 @app.post("/api/jobs/morale")

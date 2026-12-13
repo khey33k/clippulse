@@ -27,9 +27,56 @@ export type TikTokPostMode = "inbox_draft" | "direct_post";
 
 export type MontageMode =
   | "best_moments"
+  | "edit_core"
   | "story_voiceover"
   | "music_breakdown"
   | "motion_2d";
+
+export type CoreVibe =
+  | "nostalgie_core"
+  | "hard_edit"
+  | "funny_core"
+  | "dark_street";
+
+export type CoreColorGrade =
+  | "auto"
+  | "nostalgie_35mm"
+  | "dark_cinema"
+  | "vhs_retro"
+  | "clean_vibrant";
+
+export type CoreAudioMix = "core_blend" | "edit_drop" | "music_only";
+
+export type CoreMusicStyle =
+  | "slowed_reverb"
+  | "phonk_drive"
+  | "luxury_trap"
+  | "suspense_story"
+  | "lofi_podcast"
+  | "custom_core"
+  | "none";
+
+export interface EditCoreConfig {
+  youtubeUrls: string[];
+  vibe: CoreVibe;
+  coreTitle: string;
+  targetDuration: number;
+  clipCount: number;
+  colorGrade: CoreColorGrade;
+  musicStyle: CoreMusicStyle;
+  audioMix: CoreAudioMix;
+  musicVolume: number;
+  captionStyle: CaptionStyle;
+  faceTracking: boolean;
+  beatFlash: boolean;
+  watermarkText: string;
+}
+
+export interface CoreAudioStatus {
+  hasCustomAudio: boolean;
+  filename: string | null;
+  sizeMb: number;
+}
 
 export type VoiceKey = "henri" | "remy" | "denise" | "vivienne";
 

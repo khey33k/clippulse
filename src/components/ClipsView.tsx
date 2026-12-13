@@ -245,6 +245,11 @@ export function ClipsView({
                           Morale 2D
                         </span>
                       )}
+                      {clip.montageMode === "edit_core" && (
+                        <span className="rounded-full bg-gradient-to-r from-pulse-pink/30 to-pulse-cyan/30 px-2 py-0.5 text-[9px] font-bold text-white">
+                          Edit / Core
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1">
                       <button
