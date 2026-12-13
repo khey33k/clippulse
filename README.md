@@ -85,3 +85,20 @@ npm run build
 # Syntaxe Python backend
 backend/.venv/bin/python -m py_compile backend/main.py backend/models.py backend/services/*.py
 ```
+
+---
+
+## Sécurité & déploiement
+
+- **Local (Mac)** : rien à configurer, tout fonctionne comme avant.
+- **Backend exposé sur Internet (Render, Railway…)** : définis **`CLIPPULSE_API_TOKEN`** (généré automatiquement par `render.yaml`). Toutes les routes `/api/*` exigent alors l'en-tête `X-API-Key`; saisis le jeton dans *Réglages → Jeton d'API*. Sans cela, n'importe qui peut lancer des jobs, lire/écraser tes clés IA et supprimer tes clips.
+- Mets aussi `CORS_ORIGINS` sur l'URL exacte de ton frontend plutôt que `*`.
+- Seuls `/media/clips` et `/media/thumbs` sont servis publiquement ; `youtube_cookies.txt`, la config de publication et les index ne sont jamais exposés.
+- Les liens YouTube sont validés strictement puis reconstruits en URL canonique avant d'être transmis à `yt-dlp` (aucune injection d'option possible) ; les webhooks refusent les adresses privées/locales (SSRF) ; les valeurs écrites dans `.env` refusent les retours à la ligne.
+
+## Tests & CI
+
+```bash
+cd backend && pip install -r requirements-dev.txt && pytest -q tests
+```
+La CI GitHub (`.github/workflows/ci.yml`) exécute typecheck + build du frontend, compilation Python et tests backend à chaque push.

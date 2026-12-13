@@ -29,9 +29,11 @@ import {
   fetchRetentionStatus,
   fetchStorageStats,
   getApiBaseUrl,
+  getApiToken,
   saveAiApiKey,
   saveYoutubeCookiesBrowser,
   setApiBaseUrl,
+  setApiToken,
   uploadCustomMusicFile,
   uploadRetentionVideoFile,
   uploadYoutubeCookiesFile,
@@ -52,6 +54,7 @@ export function SettingsView({
   onClipsChanged,
 }: SettingsViewProps) {
   const [urlInput, setUrlInput] = useState(getApiBaseUrl());
+  const [tokenInput, setTokenInput] = useState(getApiToken());
   const [testing, setTesting] = useState(false);
   const [savedMsg, setSavedMsg] = useState<StatusBanner>(null);
 
@@ -229,6 +232,7 @@ export function SettingsView({
     setTesting(true);
     setSavedMsg(null);
     setApiBaseUrl(urlInput);
+    setApiToken(tokenInput);
     const next = await checkBackendHealth(urlInput);
     onHealthUpdated(next);
     if (next.status === "ok") {
@@ -801,6 +805,17 @@ export function SettingsView({
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="Automatique en local (ou https://ton-api.up.railway.app)"
+              className="w-full rounded-2xl border border-white/10 bg-black/50 px-4 py-3 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
+            />
+            <label className="block text-xs font-semibold text-zinc-300">
+              Jeton d&apos;API (si ton backend est protégé par CLIPPULSE_API_TOKEN)
+            </label>
+            <input
+              type="password"
+              autoComplete="off"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder="Laisser vide en local"
               className="w-full rounded-2xl border border-white/10 bg-black/50 px-4 py-3 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
             />
             <button

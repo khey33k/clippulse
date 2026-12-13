@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -9,6 +10,8 @@ from typing import Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 import httpx
+
+from services.security import sanitize_env_value, validate_public_http_url
 
 from models import (
     ClipModel,
@@ -99,18 +102,23 @@ class AutoPublishScheduler:
     def update_config(self, req: UpdatePublishConfigRequest) -> PublishConfigModel:
         current = self.load_config().model_dump()
         if req.public_base_url is not None:
-            current["public_base_url"] = req.public_base_url.strip().rstrip("/")
+            current["public_base_url"] = validate_public_http_url(
+                req.public_base_url, allow_private=True
+            ).rstrip("/") if req.public_base_url.strip() else ""
         if req.ntfy_topic is not None:
-            current["ntfy_topic"] = req.ntfy_topic.strip()
+            topic = req.ntfy_topic.strip().lstrip("/")
+            if topic and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic):
+                raise ValueError("Topic ntfy invalide (lettres, chiffres, - et _ uniquement).")
+            current["ntfy_topic"] = topic
         if req.webhook_url is not None:
-            current["webhook_url"] = req.webhook_url.strip()
+            current["webhook_url"] = validate_public_http_url(req.webhook_url)
         if req.tiktok_enabled is not None:
             current["tiktok_enabled"] = req.tiktok_enabled
         if req.tiktok_post_mode is not None:
             current["tiktok_post_mode"] = req.tiktok_post_mode
 
         if req.tiktok_access_token is not None:
-            tok = req.tiktok_access_token.strip()
+            tok = sanitize_env_value(req.tiktok_access_token, max_len=2048)
             if tok:
                 os.environ["TIKTOK_ACCESS_TOKEN"] = tok
             else:
@@ -305,7 +313,7 @@ class AutoPublishScheduler:
         )
 
     def _send_webhook(self, post: ScheduledPostModel, cfg: PublishConfigModel) -> str:
-        url = cfg.webhook_url.strip()
+        url = validate_public_http_url(cfg.webhook_url)
         full_caption = f"{post.caption_text}\n\n{' '.join(post.hashtags)}".strip()
         media_url = (
             f"{cfg.public_base_url}{post.clip_video_url}"

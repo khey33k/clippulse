@@ -7,20 +7,14 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from models import TranscriptSegment
-
-
-YOUTUBE_PATTERNS = [
-    r"(?:youtube\.com/watch\?(?:[^#]*&)?v=|youtu\.be/|youtube\.com/shorts/|youtube\.com/live/|youtube\.com/embed/)([a-zA-Z0-9_-]{11})",
-    r"^([a-zA-Z0-9_-]{11})$",
-]
+from services.security import canonical_youtube_url, parse_youtube_video_id
 
 
 def extract_video_id(url: str) -> str:
-    for pattern in YOUTUBE_PATTERNS:
-        m = re.search(pattern, url.strip())
-        if m:
-            return m.group(1)
-    raise ValueError("Lien YouTube invalide.")
+    vid = parse_youtube_video_id(url)
+    if not vid:
+        raise ValueError("Lien YouTube invalide.")
+    return vid
 
 
 def _ytdlp_js_args() -> List[str]:
@@ -73,7 +67,8 @@ def fetch_video_metadata(youtube_url: str) -> Dict:
         "--dump-single-json",
         "--no-playlist",
         "--no-warnings",
-        youtube_url,
+        "--",
+        canonical_youtube_url(youtube_url),
     ]
     try:
         result = subprocess.run(
@@ -142,7 +137,8 @@ def download_video_section(
         "--no-warnings",
         "-o",
         str(out_mp4),
-        youtube_url,
+        "--",
+        canonical_youtube_url(youtube_url),
     ]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
@@ -189,7 +185,8 @@ def download_video(
         "--no-warnings",
         "-o",
         out_template,
-        youtube_url,
+        "--",
+        canonical_youtube_url(youtube_url),
     ]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=360)
@@ -350,7 +347,8 @@ def fetch_transcript(
         "vtt",
         "-o",
         str(sub_dir / "%(id)s.%(ext)s"),
-        youtube_url,
+        "--",
+        canonical_youtube_url(youtube_url),
     ]
     try:
         subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=45)

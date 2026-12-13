@@ -9,7 +9,11 @@ services:
     envVars:
       - key: LOW_MEMORY_MODE
         value: "1"
+      # Remplace "*" par l'URL exacte de ton frontend (ex. https://clippulse.vercel.app)
       - key: CORS_ORIGINS
         value: "*"
+      # Jeton généré automatiquement : à coller dans Réglages > Jeton d'API
+      - key: CLIPPULSE_API_TOKEN
+        generateValue: true
       - key: GEMINI_API_KEY
         sync: false

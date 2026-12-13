@@ -1,5 +1,18 @@
 from typing import List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from services.security import parse_youtube_video_id
+
+
+def _check_youtube(value: str, *, required: bool) -> str:
+    v = (value or "").strip()
+    if not v:
+        if required:
+            raise ValueError("Lien YouTube requis.")
+        return ""
+    if parse_youtube_video_id(v) is None:
+        raise ValueError("Lien YouTube invalide.")
+    return v
 
 
 CaptionStyle = Literal["hormozi", "mrbeast", "neon", "minimal", "none"]
@@ -80,6 +93,16 @@ class CreateJobRequest(BaseModel):
     retention_bg: RetentionBgPreset = "none"
     retention_bg_url: str = ""
 
+    @field_validator("youtube_url")
+    @classmethod
+    def _validate_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=True)
+
+    @field_validator("retention_bg_url")
+    @classmethod
+    def _validate_retention_bg_url(cls, value: str) -> str:
+        return _check_youtube(value, required=False)
+
 
 class CreateSeriesJobRequest(BaseModel):
     mode: Literal["story_voiceover", "motion_2d"] = "story_voiceover"
@@ -109,6 +132,11 @@ class CreateStoryJobRequest(BaseModel):
     title_overlay_mode: TitleOverlayMode = "hook_3s"
     watermark_text: str = "@clip.rd"
 
+    @field_validator("youtube_url")
+    @classmethod
+    def _validate_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=False)
+
 
 class CreateMusicBreakdownRequest(BaseModel):
     youtube_url: str
@@ -124,6 +152,11 @@ class CreateMusicBreakdownRequest(BaseModel):
     title_overlay_mode: TitleOverlayMode = "full_video"
     watermark_text: str = "@clip.rd"
 
+    @field_validator("youtube_url")
+    @classmethod
+    def _validate_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=True)
+
 
 class CreateMoraleJobRequest(BaseModel):
     topic: str = ""
@@ -135,6 +168,11 @@ class CreateMoraleJobRequest(BaseModel):
     music_auto_duck: bool = True
     pacing_speed: float = Field(default=1.0, ge=0.95, le=1.15)
     watermark_text: str = "@clip.rd"
+
+    @field_validator("youtube_url")
+    @classmethod
+    def _validate_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=False)
 
 
 class CreateEditCoreRequest(BaseModel):
@@ -151,6 +189,11 @@ class CreateEditCoreRequest(BaseModel):
     face_tracking: bool = True
     beat_flash: bool = True
     watermark_text: str = "@clip.rd"
+
+    @field_validator("youtube_urls")
+    @classmethod
+    def _validate_youtube_urls(cls, value: List[str]) -> List[str]:
+        return [_check_youtube(u, required=True) for u in value if u and u.strip()]
 
 
 class EditClipRequest(BaseModel):
@@ -172,6 +215,11 @@ class EditClipRequest(BaseModel):
     retention_bg: RetentionBgPreset = "none"
     retention_bg_url: str = ""
     custom_subtitles: Optional[List[TranscriptSegment]] = None
+
+    @field_validator("retention_bg_url")
+    @classmethod
+    def _validate_retention_bg_url(cls, value: str) -> str:
+        return _check_youtube(value, required=False)
 
 
 class ScoreBreakdown(BaseModel):

@@ -25,6 +25,7 @@ import {
 import { VIRAL_SUGGESTIONS } from "@/data/demoData";
 
 const STORAGE_KEY_API_URL = "clippulse_api_url";
+const STORAGE_KEY_API_TOKEN = "clippulse_api_token";
 const VALID_MUSIC_PRESETS: ReadonlySet<string> = new Set([
   "auto_ai",
   "phonk_drive",
@@ -81,6 +82,31 @@ export function setApiBaseUrl(url: string): void {
   } catch {}
 }
 
+export function getApiToken(): string {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_API_TOKEN);
+    if (saved) return saved.trim();
+  } catch {}
+  return ((import.meta.env.VITE_API_TOKEN as string | undefined) || "").trim();
+}
+
+export function setApiToken(token: string): void {
+  try {
+    const t = token.trim();
+    if (t) localStorage.setItem(STORAGE_KEY_API_TOKEN, t);
+    else localStorage.removeItem(STORAGE_KEY_API_TOKEN);
+  } catch {}
+}
+
+/** fetch + en-tête X-API-Key (jeton optionnel, requis si le backend est protégé). */
+function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const token = getApiToken();
+  if (!token) return fetch(input, init);
+  const headers = new Headers(init.headers);
+  headers.set("X-API-Key", token);
+  return fetch(input, { ...init, headers });
+}
+
 function buildApiUrl(path: string, overrideBase?: string): string {
   const base = (
     overrideBase !== undefined ? overrideBase : getApiBaseUrl()
@@ -105,7 +131,7 @@ export async function checkBackendHealth(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3500);
   try {
-    const res = await fetch(buildApiUrl("/api/health", overrideUrl), {
+    const res = await apiFetch(buildApiUrl("/api/health", overrideUrl), {
       signal: controller.signal,
     });
     if (!res.ok) throw new Error("Health check failed");
@@ -194,7 +220,7 @@ export async function saveAiApiKey(
   provider: "gemini" | "openai" | "huggingface",
   apiKey: string
 ): Promise<BackendHealth> {
-  const res = await fetch(buildApiUrl("/api/config/ai-key"), {
+  const res = await apiFetch(buildApiUrl("/api/config/ai-key"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ provider, api_key: apiKey.trim() }),
@@ -209,7 +235,7 @@ export async function saveAiApiKey(
 
 export async function fetchStorageStats(): Promise<StorageStats | null> {
   try {
-    const res = await fetch(buildApiUrl("/api/storage/stats"));
+    const res = await apiFetch(buildApiUrl("/api/storage/stats"));
     if (!res.ok) return null;
     const d = await res.json();
     return {
@@ -229,7 +255,7 @@ export async function fetchStorageStats(): Promise<StorageStats | null> {
 export async function cleanupStorage(
   target: "cache" | "old_clips" = "cache"
 ): Promise<{ freedMb: number; removedClips: number; stats: StorageStats }> {
-  const res = await fetch(buildApiUrl("/api/storage/cleanup"), {
+  const res = await apiFetch(buildApiUrl("/api/storage/cleanup"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ target }),
@@ -256,7 +282,7 @@ export async function cleanupStorage(
 
 export async function fetchMoraleIdeas(category = "all"): Promise<MoraleIdea[]> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       buildApiUrl(`/api/morale/ideas?category=${encodeURIComponent(category)}`)
     );
     if (!res.ok) return [];
@@ -277,7 +303,7 @@ export async function fetchMoraleIdeas(category = "all"): Promise<MoraleIdea[]> 
 export async function startMoraleJob(
   config: MoraleGenerationConfig
 ): Promise<{ jobId: string }> {
-  const res = await fetch(buildApiUrl("/api/jobs/morale"), {
+  const res = await apiFetch(buildApiUrl("/api/jobs/morale"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -304,7 +330,7 @@ export async function startEditCoreJob(
   config: EditCoreConfig
 ): Promise<{ jobId: string }> {
   const cleanUrls = config.youtubeUrls.map((u) => u.trim()).filter(Boolean);
-  const res = await fetch(buildApiUrl("/api/jobs/edit-core"), {
+  const res = await apiFetch(buildApiUrl("/api/jobs/edit-core"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -333,7 +359,7 @@ export async function startEditCoreJob(
 
 export async function fetchCoreAudioStatus(): Promise<CoreAudioStatus | null> {
   try {
-    const res = await fetch(buildApiUrl("/api/assets/core-audio"));
+    const res = await apiFetch(buildApiUrl("/api/assets/core-audio"));
     if (!res.ok) return null;
     const d = await res.json();
     return {
@@ -349,7 +375,7 @@ export async function fetchCoreAudioStatus(): Promise<CoreAudioStatus | null> {
 export async function uploadCoreAudioFile(file: File): Promise<CoreAudioStatus> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(buildApiUrl("/api/assets/core-audio/upload"), {
+  const res = await apiFetch(buildApiUrl("/api/assets/core-audio/upload"), {
     method: "POST",
     body: fd,
   });
@@ -366,7 +392,7 @@ export async function uploadCoreAudioFile(file: File): Promise<CoreAudioStatus> 
 }
 
 export async function deleteCoreAudioFile(): Promise<CoreAudioStatus> {
-  const res = await fetch(buildApiUrl("/api/assets/core-audio"), {
+  const res = await apiFetch(buildApiUrl("/api/assets/core-audio"), {
     method: "DELETE",
   });
   if (!res.ok) {
@@ -383,7 +409,7 @@ export async function deleteCoreAudioFile(): Promise<CoreAudioStatus> {
 
 export async function fetchStoryIdeas(category = "all"): Promise<StoryIdea[]> {
   try {
-    const res = await fetch(
+    const res = await apiFetch(
       buildApiUrl(`/api/story/ideas?category=${encodeURIComponent(category)}`)
     );
     if (!res.ok) return [];
@@ -411,7 +437,7 @@ export async function fetchStoryIdeas(category = "all"): Promise<StoryIdea[]> {
 export async function startStoryJob(
   config: StoryGenerationConfig
 ): Promise<{ jobId: string }> {
-  const res = await fetch(buildApiUrl("/api/jobs/story"), {
+  const res = await apiFetch(buildApiUrl("/api/jobs/story"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -444,7 +470,7 @@ export async function startStoryJob(
 export async function startMusicBreakdownJob(
   config: MusicBreakdownConfig
 ): Promise<{ jobId: string }> {
-  const res = await fetch(buildApiUrl("/api/jobs/music-breakdown"), {
+  const res = await apiFetch(buildApiUrl("/api/jobs/music-breakdown"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -473,7 +499,7 @@ export async function startMusicBreakdownJob(
 export async function startClipJob(
   config: ClipGenerationConfig
 ): Promise<{ jobId: string }> {
-  const res = await fetch(buildApiUrl("/api/jobs"), {
+  const res = await apiFetch(buildApiUrl("/api/jobs"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -515,7 +541,7 @@ export async function editServerClip(
   clipId: string,
   payload: EditClipPayload
 ): Promise<ClipItem> {
-  const res = await fetch(buildApiUrl(`/api/clips/${clipId}/edit`), {
+  const res = await apiFetch(buildApiUrl(`/api/clips/${clipId}/edit`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -552,7 +578,7 @@ export async function editServerClip(
 export async function saveYoutubeCookiesBrowser(
   browser: string
 ): Promise<BackendHealth> {
-  const res = await fetch(buildApiUrl("/api/config/youtube-cookies"), {
+  const res = await apiFetch(buildApiUrl("/api/config/youtube-cookies"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ browser }),
@@ -569,7 +595,7 @@ export async function uploadYoutubeCookiesFile(
 ): Promise<BackendHealth> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(buildApiUrl("/api/config/youtube-cookies-file"), {
+  const res = await apiFetch(buildApiUrl("/api/config/youtube-cookies-file"), {
     method: "POST",
     body: fd,
   });
@@ -581,7 +607,7 @@ export async function uploadYoutubeCookiesFile(
 }
 
 export async function deleteYoutubeCookiesFile(): Promise<BackendHealth> {
-  const res = await fetch(buildApiUrl("/api/config/youtube-cookies-file"), {
+  const res = await apiFetch(buildApiUrl("/api/config/youtube-cookies-file"), {
     method: "DELETE",
   });
   if (!res.ok) {
@@ -593,7 +619,7 @@ export async function deleteYoutubeCookiesFile(): Promise<BackendHealth> {
 
 export async function fetchClipSubtitles(clipId: string): Promise<SubtitleLine[]> {
   try {
-    const res = await fetch(buildApiUrl(`/api/clips/${clipId}/subtitles`));
+    const res = await apiFetch(buildApiUrl(`/api/clips/${clipId}/subtitles`));
     if (!res.ok) return [];
     const data = await res.json();
     return (data.subtitles || []).map((s: Record<string, any>) => ({
@@ -609,7 +635,7 @@ export async function fetchClipSubtitles(clipId: string): Promise<SubtitleLine[]
 export async function generateClipAbHooks(
   clipId: string
 ): Promise<{ hooks: AbHookOption[]; firstComment: string }> {
-  const res = await fetch(buildApiUrl(`/api/clips/${clipId}/hooks`), {
+  const res = await apiFetch(buildApiUrl(`/api/clips/${clipId}/hooks`), {
     method: "POST",
   });
   if (!res.ok) {
@@ -641,7 +667,7 @@ export function getClipDownloadUrl(clipId: string): string {
 
 export async function fetchCustomMusicSlots(): Promise<CustomMusicSlot[]> {
   try {
-    const res = await fetch(buildApiUrl("/api/music/custom"));
+    const res = await apiFetch(buildApiUrl("/api/music/custom"));
     if (!res.ok) return [];
     const data = await res.json();
     return (data.tracks || []).map((t: Record<string, any>) => ({
@@ -662,7 +688,7 @@ export async function uploadCustomMusicFile(
   const fd = new FormData();
   fd.append("preset", preset);
   fd.append("file", file);
-  const res = await fetch(buildApiUrl("/api/music/upload"), {
+  const res = await apiFetch(buildApiUrl("/api/music/upload"), {
     method: "POST",
     body: fd,
   });
@@ -682,7 +708,7 @@ export async function uploadCustomMusicFile(
 export async function deleteCustomMusicFile(
   preset: string
 ): Promise<CustomMusicSlot[]> {
-  const res = await fetch(buildApiUrl(`/api/music/custom/${preset}`), {
+  const res = await apiFetch(buildApiUrl(`/api/music/custom/${preset}`), {
     method: "DELETE",
   });
   if (!res.ok) {
@@ -703,7 +729,7 @@ export async function fetchRetentionStatus(): Promise<{
   customSizeMb: number;
 } | null> {
   try {
-    const res = await fetch(buildApiUrl("/api/retention/status"));
+    const res = await apiFetch(buildApiUrl("/api/retention/status"));
     if (!res.ok) return null;
     const d = await res.json();
     return {
@@ -720,7 +746,7 @@ export async function uploadRetentionVideoFile(
 ): Promise<{ hasCustomFile: boolean; customSizeMb: number }> {
   const fd = new FormData();
   fd.append("file", file);
-  const res = await fetch(buildApiUrl("/api/retention/upload"), {
+  const res = await apiFetch(buildApiUrl("/api/retention/upload"), {
     method: "POST",
     body: fd,
   });
@@ -738,7 +764,7 @@ export async function uploadRetentionVideoFile(
 export async function startSeriesJob(
   cfg: SeriesJobConfig
 ): Promise<{ jobId: string }> {
-  const res = await fetch(buildApiUrl("/api/jobs/series"), {
+  const res = await apiFetch(buildApiUrl("/api/jobs/series"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -764,7 +790,7 @@ export async function startSeriesJob(
 }
 
 export async function getJobStatus(jobId: string): Promise<JobStatus> {
-  const res = await fetch(buildApiUrl(`/api/jobs/${jobId}`));
+  const res = await apiFetch(buildApiUrl(`/api/jobs/${jobId}`));
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     const error = new Error(
@@ -789,7 +815,7 @@ export async function getJobStatus(jobId: string): Promise<JobStatus> {
 
 export async function fetchServerClips(): Promise<ClipItem[] | null> {
   try {
-    const res = await fetch(buildApiUrl("/api/clips"));
+    const res = await apiFetch(buildApiUrl("/api/clips"));
     if (!res.ok) return null;
     const data = await res.json();
     return (data.clips || []).map(mapClipFromApi);
@@ -799,7 +825,7 @@ export async function fetchServerClips(): Promise<ClipItem[] | null> {
 }
 
 export async function deleteServerClip(clipId: string): Promise<void> {
-  await fetch(buildApiUrl(`/api/clips/${clipId}`), {
+  await apiFetch(buildApiUrl(`/api/clips/${clipId}`), {
     method: "DELETE",
   }).catch(() => {});
 }
@@ -812,7 +838,7 @@ export async function fetchScheduleState(): Promise<{
   config: PublishConfig;
 } | null> {
   try {
-    const res = await fetch(buildApiUrl("/api/schedule"));
+    const res = await apiFetch(buildApiUrl("/api/schedule"));
     if (!res.ok) return null;
     const data = await res.json();
     return {
@@ -836,7 +862,7 @@ export async function scheduleClipOnServer(
   clipId: string,
   scheduledAt?: string
 ): Promise<ScheduledPost> {
-  const res = await fetch(buildApiUrl("/api/schedule"), {
+  const res = await apiFetch(buildApiUrl("/api/schedule"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -855,7 +881,7 @@ export async function scheduleClipOnServer(
 export async function autoQueueClipsOnServer(
   clipIds: string[] = []
 ): Promise<ScheduledPost[]> {
-  const res = await fetch(buildApiUrl("/api/schedule/auto-queue"), {
+  const res = await apiFetch(buildApiUrl("/api/schedule/auto-queue"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ clip_ids: clipIds }),
@@ -872,7 +898,7 @@ export async function updateScheduledPostOnServer(
   itemId: string,
   scheduledAt: string
 ): Promise<ScheduledPost> {
-  const res = await fetch(buildApiUrl(`/api/schedule/${itemId}`), {
+  const res = await apiFetch(buildApiUrl(`/api/schedule/${itemId}`), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ scheduled_at: scheduledAt }),
@@ -888,7 +914,7 @@ export async function updateScheduledPostOnServer(
 export async function publishScheduledNowOnServer(
   itemId: string
 ): Promise<ScheduledPost> {
-  const res = await fetch(buildApiUrl(`/api/schedule/${itemId}/publish-now`), {
+  const res = await apiFetch(buildApiUrl(`/api/schedule/${itemId}/publish-now`), {
     method: "POST",
   });
   if (!res.ok) {
@@ -900,7 +926,7 @@ export async function publishScheduledNowOnServer(
 }
 
 export async function deleteScheduledPostOnServer(itemId: string): Promise<void> {
-  const res = await fetch(buildApiUrl(`/api/schedule/${itemId}`), {
+  const res = await apiFetch(buildApiUrl(`/api/schedule/${itemId}`), {
     method: "DELETE",
   });
   if (!res.ok) {
@@ -917,7 +943,7 @@ export async function updatePublishConfigOnServer(payload: {
   tiktokPostMode?: "inbox_draft" | "direct_post";
   tiktokAccessToken?: string;
 }): Promise<PublishConfig> {
-  const res = await fetch(buildApiUrl("/api/publish/config"), {
+  const res = await apiFetch(buildApiUrl("/api/publish/config"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -941,7 +967,7 @@ export async function testPublishChannelsOnServer(): Promise<{
   ok: boolean;
   message: string;
 }> {
-  const res = await fetch(buildApiUrl("/api/publish/test"), { method: "POST" });
+  const res = await apiFetch(buildApiUrl("/api/publish/test"), { method: "POST" });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(extractErrorMessage(err, "Échec du test des canaux"));
@@ -958,7 +984,7 @@ export async function fetchViralSuggestions(
   try {
     const params = new URLSearchParams({ niche });
     if (query.trim()) params.set("query", query.trim());
-    const res = await fetch(buildApiUrl(`/api/trends?${params.toString()}`), {
+    const res = await apiFetch(buildApiUrl(`/api/trends?${params.toString()}`), {
       signal: controller.signal,
     });
     if (res.ok) {

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import threading
@@ -11,9 +12,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -53,6 +54,7 @@ from services.music_breakdown import (
     extract_music_video_keyframes,
     render_music_breakdown_video,
 )
+from services.security import read_upload_limited, sanitize_env_value
 from services.retention_bg import (
     ASSETS_RETENTION_DIR,
     get_custom_retention_path,
@@ -117,20 +119,52 @@ for _orphan in list(WORK_DIR.iterdir()):
 
 app = FastAPI(title="ClipPulse Video Engine API", version="3.0.0")
 
-allowed_origins = os.getenv("CORS_ORIGINS", "*").split(",")
+allowed_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in allowed_origins],
+    allow_origins=allowed_origins or ["*"],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-app.mount("/media", StaticFiles(directory=str(STORAGE_DIR)), name="media")
+# Jeton d'API optionnel : si CLIPPULSE_API_TOKEN est défini (recommandé dès que le
+# backend est exposé sur Internet), toute route /api/* (sauf /api/health) exige
+# l'en-tête « X-API-Key ». Sans variable, comportement local inchangé.
+_PUBLIC_API_PATHS = {"/api/health"}
+# Lecture seule, chargées via <img>/<a> (impossible d'envoyer un en-tête) et déjà
+# protégées par un identifiant de clip aléatoire, comme /media.
+_PUBLIC_MEDIA_API = re.compile(r"^/api/clips/[A-Za-z0-9_-]{3,64}/(download|qr|cover)$")
+
+
+@app.middleware("http")
+async def require_api_token(request: Request, call_next):
+    token = os.getenv("CLIPPULSE_API_TOKEN", "").strip()
+    path = request.url.path
+    if (
+        token
+        and request.method != "OPTIONS"
+        and path.startswith("/api/")
+        and path not in _PUBLIC_API_PATHS
+        and not (request.method == "GET" and _PUBLIC_MEDIA_API.match(path))
+    ):
+        provided = request.headers.get("x-api-key", "")
+        if not secrets.compare_digest(provided.encode("utf-8"), token.encode("utf-8")):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Jeton d'API manquant ou invalide."},
+            )
+    return await call_next(request)
+
+
+# Seuls les clips et miniatures sont servis publiquement. Le reste de STORAGE_DIR
+# (youtube_cookies.txt, publish_config.json, index, cache…) n'est JAMAIS exposé.
+app.mount("/media/clips", StaticFiles(directory=str(CLIPS_DIR)), name="media_clips")
+app.mount("/media/thumbs", StaticFiles(directory=str(THUMBS_DIR)), name="media_thumbs")
 
 JOBS: Dict[str, JobResponse] = {}
 JOBS_LOCK = threading.Lock()
-INDEX_LOCK = threading.Lock()
+INDEX_LOCK = threading.RLock()
 ALLOWED_MUSIC_PRESETS = (
     "phonk_drive",
     "suspense_story",
@@ -171,15 +205,24 @@ def _load_saved_clips() -> List[ClipModel]:
 
 def _save_clips_index(clips: List[ClipModel]) -> None:
     with INDEX_LOCK:
-        CLIPS_INDEX.write_text(
+        tmp = CLIPS_INDEX.with_suffix(".json.tmp")
+        tmp.write_text(
             json.dumps([c.model_dump() for c in clips], ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+        tmp.replace(CLIPS_INDEX)  # écriture atomique : jamais d'index tronqué
 
 
 def _append_clips(new_clips: List[ClipModel]) -> None:
-    existing = _load_saved_clips()
-    _save_clips_index(new_clips + existing)
+    with INDEX_LOCK:  # lecture + écriture atomiques (jobs concurrents)
+        existing = _load_saved_clips()
+        _save_clips_index(new_clips + existing)
+
+
+def _register_job(job_id: str, job: JobResponse) -> None:
+    with JOBS_LOCK:
+        JOBS[job_id] = job
+        _prune_old_jobs_locked()
 
 
 def _update_job(job_id: str, **kwargs) -> None:
@@ -193,6 +236,9 @@ def _update_job(job_id: str, **kwargs) -> None:
 
 
 def _write_env_key(env_name: str, value: str) -> None:
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", env_name or ""):
+        raise ValueError("Nom de variable invalide.")
+    value = sanitize_env_value(value)  # refuse \n / \r : pas d'injection de variables
     env_path = BASE_DIR / ".env"
     lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
     updated = False
@@ -1095,11 +1141,18 @@ def save_youtube_cookies_browser(payload: YoutubeCookiesRequest):
 
 @app.post("/api/config/youtube-cookies-file")
 async def upload_youtube_cookies_file(file: UploadFile = File(...)):
-    data = await file.read()
-    if len(data) < 50 or len(data) > 5 * 1024 * 1024:
+    try:
+        data = await read_upload_limited(file, 5 * 1024 * 1024)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Fichier cookies.txt invalide.")
+    if len(data) < 50:
         raise HTTPException(status_code=400, detail="Fichier cookies.txt invalide.")
     dest = STORAGE_DIR / "youtube_cookies.txt"
     dest.write_bytes(data)
+    try:
+        dest.chmod(0o600)
+    except OSError:
+        pass
     os.environ.pop("YTDLP_COOKIES_BROWSER", None)
     _write_env_key("YTDLP_COOKIES_BROWSER", "")
     return health()
@@ -1155,8 +1208,11 @@ async def upload_custom_music(
     ext = Path(file.filename or "track.mp3").suffix.lower().lstrip(".")
     if ext not in ("mp3", "wav", "m4a"):
         raise HTTPException(status_code=400, detail="Format accepté : MP3, WAV ou M4A.")
-    data = await file.read()
-    if len(data) < 2000 or len(data) > 30 * 1024 * 1024:
+    try:
+        data = await read_upload_limited(file, 30 * 1024 * 1024)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Fichier audio invalide (max 30 Mo).")
+    if len(data) < 2000:
         raise HTTPException(status_code=400, detail="Fichier audio invalide (max 30 Mo).")
     ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
     for old_ext in ("mp3", "wav", "m4a"):
@@ -1189,8 +1245,11 @@ async def upload_retention_video(file: UploadFile = File(...)):
     ext = Path(file.filename or "gameplay.mp4").suffix.lower()
     if ext not in (".mp4", ".mov", ".mkv", ".webm"):
         raise HTTPException(status_code=400, detail="Format accepté : MP4, MOV, MKV ou WEBM.")
-    data = await file.read()
-    if len(data) < 10000 or len(data) > 150 * 1024 * 1024:
+    try:
+        data = await read_upload_limited(file, 150 * 1024 * 1024)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Vidéo invalide (max 150 Mo).")
+    if len(data) < 10000:
         raise HTTPException(status_code=400, detail="Vidéo invalide (max 150 Mo).")
     dest = get_custom_retention_path()
     dest.write_bytes(data)
@@ -1212,8 +1271,11 @@ async def upload_core_audio(file: UploadFile = File(...)):
     ext = Path(file.filename or "sound.mp3").suffix.lower()
     if ext not in (".mp3", ".wav", ".m4a"):
         raise HTTPException(status_code=400, detail="Format audio accepté : MP3, WAV ou M4A.")
-    data = await file.read()
-    if len(data) < 2000 or len(data) > 35 * 1024 * 1024:
+    try:
+        data = await read_upload_limited(file, 35 * 1024 * 1024)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Fichier audio invalide (max 35 Mo).")
+    if len(data) < 2000:
         raise HTTPException(status_code=400, detail="Fichier audio invalide (max 35 Mo).")
     ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
     for old_ext in ("mp3", "wav", "m4a"):
@@ -1262,9 +1324,10 @@ def cleanup_storage(payload: StorageCleanupRequest):
         + _dir_size_bytes(CLIP_SOURCES_DIR)
     )
 
-    has_active_job = any(
-        j.status in ("queued", "processing") for j in JOBS.values()
-    )
+    with JOBS_LOCK:
+        has_active_job = any(
+            j.status in ("queued", "processing") for j in JOBS.values()
+        )
     if CACHE_DIR.exists() and not has_active_job:
         for child in CACHE_DIR.iterdir():
             if child.is_dir():
@@ -1333,12 +1396,15 @@ def save_ai_key(payload: AiKeyRequest):
         "huggingface": "HF_TOKEN",
     }
     env_name = env_map[provider]
+    try:
+        key = sanitize_env_value(key, max_len=512)
+        _write_env_key(env_name, key)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Clé API invalide (caractères interdits).")
     if key:
         os.environ[env_name] = key
     else:
         os.environ.pop(env_name, None)
-
-    _write_env_key(env_name, key)
     return health()
 
 
@@ -1620,12 +1686,15 @@ def create_edit_core_job(req: CreateEditCoreRequest):
         )
 
     job_id = uuid.uuid4().hex[:12]
-    JOBS[job_id] = JobResponse(
-        job_id=job_id,
-        status="queued",
-        progress=5,
-        step_label="Initialisation du studio Edit / Core Beat-Sync...",
-        clips=[],
+    _register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label="Initialisation du studio Edit / Core Beat-Sync...",
+            clips=[],
+        ),
     )
     threading.Thread(
         target=_run_edit_core_pipeline, args=(job_id, req), daemon=True
@@ -1644,12 +1713,15 @@ def create_morale_job(req: CreateMoraleJobRequest):
         )
 
     job_id = uuid.uuid4().hex[:12]
-    JOBS[job_id] = JobResponse(
-        job_id=job_id,
-        status="queued",
-        progress=5,
-        step_label="Initialisation du moteur Animation 2D Morale Cachée...",
-        clips=[],
+    _register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label="Initialisation du moteur Animation 2D Morale Cachée...",
+            clips=[],
+        ),
     )
     threading.Thread(
         target=_run_morale_pipeline, args=(job_id, req), daemon=True
@@ -1673,12 +1745,15 @@ def create_story_job(req: CreateStoryJobRequest):
         )
 
     job_id = uuid.uuid4().hex[:12]
-    JOBS[job_id] = JobResponse(
-        job_id=job_id,
-        status="queued",
-        progress=5,
-        step_label="Préparation du studio Histoire Animée + Voix Off...",
-        clips=[],
+    _register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label="Préparation du studio Histoire Animée + Voix Off...",
+            clips=[],
+        ),
     )
     threading.Thread(
         target=_run_story_pipeline, args=(job_id, req), daemon=True
@@ -1694,12 +1769,15 @@ def create_music_breakdown_job(req: CreateMusicBreakdownRequest):
         )
 
     job_id = uuid.uuid4().hex[:12]
-    JOBS[job_id] = JobResponse(
-        job_id=job_id,
-        status="queued",
-        progress=5,
-        step_label="Initialisation du décryptage visuel de clip...",
-        clips=[],
+    _register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label="Initialisation du décryptage visuel de clip...",
+            clips=[],
+        ),
     )
     threading.Thread(
         target=_run_music_breakdown_pipeline, args=(job_id, req), daemon=True
@@ -1716,12 +1794,15 @@ def create_job(req: CreateJobRequest):
         )
 
     job_id = uuid.uuid4().hex[:12]
-    JOBS[job_id] = JobResponse(
-        job_id=job_id,
-        status="queued",
-        progress=5,
-        step_label="Initialisation du pipeline...",
-        clips=[],
+    _register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label="Initialisation du pipeline...",
+            clips=[],
+        ),
     )
 
     worker = threading.Thread(target=_run_pipeline, args=(job_id, req), daemon=True)
@@ -1731,9 +1812,11 @@ def create_job(req: CreateJobRequest):
 
 @app.get("/api/jobs/{job_id}", response_model=JobResponse)
 def get_job(job_id: str):
-    if job_id not in JOBS:
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+    if job is None:
         raise HTTPException(status_code=404, detail="Job introuvable")
-    return JOBS[job_id]
+    return job
 
 
 def _run_series_pipeline(job_id: str, req: CreateSeriesJobRequest) -> None:
@@ -1883,12 +1966,15 @@ def create_series_job(req: CreateSeriesJobRequest):
     if not req.theme.strip():
         raise HTTPException(status_code=400, detail="Indique le thème de ta série.")
     job_id = uuid.uuid4().hex[:12]
-    JOBS[job_id] = JobResponse(
-        job_id=job_id,
-        status="queued",
-        progress=5,
-        step_label=f"Lancement de la série ({req.episode_count} épisodes)...",
-        clips=[],
+    _register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label=f"Lancement de la série ({req.episode_count} épisodes)...",
+            clips=[],
+        ),
     )
     threading.Thread(target=_run_series_pipeline, args=(job_id, req), daemon=True).start()
     return {"job_id": job_id}
@@ -1990,7 +2076,10 @@ def get_clip_qr(clip_id: str):
     if not mp4_path.exists():
         raise HTTPException(status_code=404, detail="Clip introuvable")
     lan_ip = detect_lan_ip()
-    dl_url = f"http://{lan_ip}:8000/api/clips/{clip_id}/download"
+    public_base = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    api_port = os.getenv("PORT", "8000")
+    base = public_base or f"http://{lan_ip}:{api_port}"
+    dl_url = f"{base}/api/clips/{clip_id}/download"
     png_bytes = generate_qr_png_bytes(dl_url)
     return Response(content=png_bytes, media_type="image/png")
 
@@ -2175,9 +2264,10 @@ def edit_clip(clip_id: str, req: EditClipRequest):
 @app.delete("/api/clips/{clip_id}")
 def delete_clip(clip_id: str):
     _validate_clip_id(clip_id)
-    clips = _load_saved_clips()
-    remaining = [c for c in clips if c.id != clip_id]
-    _save_clips_index(remaining)
+    with INDEX_LOCK:
+        clips = _load_saved_clips()
+        remaining = [c for c in clips if c.id != clip_id]
+        _save_clips_index(remaining)
     for p in (
         CLIPS_DIR / f"{clip_id}.mp4",
         THUMBS_DIR / f"{clip_id}.jpg",
@@ -2276,7 +2366,10 @@ def get_publish_config():
 
 @app.post("/api/publish/config")
 def update_publish_config(req: UpdatePublishConfigRequest):
-    return SCHEDULER.update_config(req).model_dump()
+    try:
+        return SCHEDULER.update_config(req).model_dump()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/publish/test")
