@@ -26,6 +26,7 @@ from core.state import (
     validate_clip_id,
 )
 from models import EditClipRequest, TranscriptSegment
+from services.core_editor import recomposite_special_clip
 from services.editor import render_tiktok_clip
 from services.retention_bg import resolve_retention_bg_video
 from services.viral_pack import (
@@ -175,16 +176,6 @@ def edit_clip(clip_id: str, req: EditClipRequest):
     thumb_url = clip.thumbnail_url
 
     if req.rerender_video:
-        if clip.montage_mode != "best_moments":
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Le re-montage vidéo complet est réservé aux clips « Meilleurs Moments » "
-                    "pour ne pas écraser ton montage spécial (Edit/Core, Morale 2D, Histoire ou Décryptage). "
-                    "Utilise « Sauvegarder texte seul » pour modifier le titre, la légende et les hashtags."
-                ),
-            )
-
         edit_work_dir = WORK_DIR / f"edit-{uuid.uuid4().hex[:8]}"
         edit_work_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -192,108 +183,168 @@ def edit_clip(clip_id: str, req: EditClipRequest):
             out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
             tmp_mp4 = edit_work_dir / f"{clip_id}.mp4"
             tmp_thumb = edit_work_dir / f"{clip_id}.jpg"
-            saved_slice = CLIP_SOURCES_DIR / f"{clip_id}.mp4"
 
-            retention_bg_path = (
-                resolve_retention_bg_video(
-                    req.retention_bg, req.retention_bg_url, edit_work_dir
-                )
-                if req.retention_bg != "none"
-                else None
-            )
+            if clip.montage_mode != "best_moments":
+                clean_master = CLIP_SOURCES_DIR / f"{clip_id}_clean.mp4"
+                has_clean = clean_master.exists() and is_complete_av_file(clean_master)
+                if has_clean:
+                    src_for_edit = clean_master
+                elif out_mp4.exists() and is_complete_av_file(out_mp4):
+                    src_for_edit = edit_work_dir / "existing_special.mp4"
+                    shutil.copy2(out_mp4, src_for_edit)
+                else:
+                    raise HTTPException(
+                        status_code=404,
+                        detail="Fichier MP4 introuvable pour ce montage.",
+                    )
 
-            trim_unchanged = (
-                abs(new_start - clip.start_time) < 0.25
-                and abs(new_end - clip.end_time) < 0.25
-            )
-
-            source_video: Path
-            segments: List[TranscriptSegment]
-            render_start: float
-            render_end: float
-
-            if saved_slice.exists() and is_complete_av_file(saved_slice) and trim_unchanged:
-                source_video = saved_slice
-                render_start = 0.0
-                render_end = max(4.0, clip.end_time - clip.start_time)
+                edit_segs: List[TranscriptSegment] = []
                 if req.custom_subtitles is not None:
-                    segments = req.custom_subtitles
+                    edit_segs = req.custom_subtitles
                 elif saved_subs.exists():
                     try:
-                        segments = [
+                        edit_segs = [
                             TranscriptSegment(**s)
                             for s in json.loads(saved_subs.read_text(encoding="utf-8"))
                         ]
                     except Exception:
+                        edit_segs = []
+
+                _, _, new_duration = recomposite_special_clip(
+                    source_mp4=src_for_edit,
+                    has_clean_master=has_clean,
+                    output_mp4=tmp_mp4,
+                    output_thumb=tmp_thumb,
+                    work_dir=edit_work_dir,
+                    trim_start=new_start,
+                    trim_end=new_end,
+                    hook_text=req.hook_text,
+                    title_overlay_mode=req.title_overlay_mode,
+                    watermark_text=req.watermark_text,
+                    prev_watermark_text=clip.watermark_text,
+                    caption_style=req.caption_style,
+                    segments=edit_segs,
+                    music_preset=req.music_preset,
+                    prev_music_preset=clip.music_preset,
+                    music_volume=req.music_volume,
+                    montage_mode=clip.montage_mode,
+                )
+                if not tmp_mp4.exists() or tmp_mp4.stat().st_size < 10000:
+                    raise RuntimeError("Le fichier MP4 re-rendu est vide ou incomplet.")
+                shutil.move(str(tmp_mp4), str(out_mp4))
+                if tmp_thumb.exists() and tmp_thumb.stat().st_size > 500:
+                    shutil.move(str(tmp_thumb), str(out_thumb))
+                if not has_clean:
+                    new_start = 0.0
+                    new_end = new_duration
+
+                bust = int(time.time())
+                video_url = f"/media/clips/{clip_id}.mp4?v={bust}"
+                if out_thumb.exists():
+                    thumb_url = f"/media/thumbs/{clip_id}.jpg?v={bust}"
+            else:
+                saved_slice = CLIP_SOURCES_DIR / f"{clip_id}.mp4"
+
+                retention_bg_path = (
+                    resolve_retention_bg_video(
+                        req.retention_bg, req.retention_bg_url, edit_work_dir
+                    )
+                    if req.retention_bg != "none"
+                    else None
+                )
+
+                trim_unchanged = (
+                    abs(new_start - clip.start_time) < 0.25
+                    and abs(new_end - clip.end_time) < 0.25
+                )
+
+                source_video: Path
+                segments: List[TranscriptSegment]
+                render_start: float
+                render_end: float
+
+                if saved_slice.exists() and is_complete_av_file(saved_slice) and trim_unchanged:
+                    source_video = saved_slice
+                    render_start = 0.0
+                    render_end = max(4.0, clip.end_time - clip.start_time)
+                    if req.custom_subtitles is not None:
+                        segments = req.custom_subtitles
+                    elif saved_subs.exists():
+                        try:
+                            segments = [
+                                TranscriptSegment(**s)
+                                for s in json.loads(saved_subs.read_text(encoding="utf-8"))
+                            ]
+                        except Exception:
+                            segments = []
+                    else:
                         segments = []
                 else:
-                    segments = []
-            else:
-                try:
-                    if not clip.source_url:
-                        raise RuntimeError("NO_SOURCE_URL")
-                    source_video, segments, _meta = ensure_cached_source(
-                        clip.source_url, edit_work_dir
-                    )
-                    render_start = new_start
-                    render_end = new_end
-                    if req.custom_subtitles is not None:
-                        segments = [
-                            TranscriptSegment(
-                                start=round(new_start + s.start, 3),
-                                end=round(new_start + s.end, 3),
-                                text=s.text,
-                            )
-                            for s in req.custom_subtitles
-                        ]
-                except Exception:
-                    if not out_mp4.exists():
-                        raise
-                    local_copy = edit_work_dir / "existing_clip.mp4"
-                    shutil.copy2(out_mp4, local_copy)
-                    source_video = local_copy
-                    render_start = 0.0
-                    render_end = max(4.0, clip.duration)
-                    segments = (
-                        req.custom_subtitles if req.custom_subtitles is not None else []
-                    )
+                    try:
+                        if not clip.source_url:
+                            raise RuntimeError("NO_SOURCE_URL")
+                        source_video, segments, _meta = ensure_cached_source(
+                            clip.source_url, edit_work_dir
+                        )
+                        render_start = new_start
+                        render_end = new_end
+                        if req.custom_subtitles is not None:
+                            segments = [
+                                TranscriptSegment(
+                                    start=round(new_start + s.start, 3),
+                                    end=round(new_start + s.end, 3),
+                                    text=s.text,
+                                )
+                                for s in req.custom_subtitles
+                            ]
+                    except Exception:
+                        if not out_mp4.exists():
+                            raise
+                        local_copy = edit_work_dir / "existing_clip.mp4"
+                        shutil.copy2(out_mp4, local_copy)
+                        source_video = local_copy
+                        render_start = 0.0
+                        render_end = max(4.0, clip.duration)
+                        segments = (
+                            req.custom_subtitles if req.custom_subtitles is not None else []
+                        )
 
-            _, _, new_duration = render_tiktok_clip(
-                source_video=source_video,
-                segments=segments,
-                start_time=render_start,
-                end_time=render_end,
-                output_mp4=tmp_mp4,
-                output_thumb=tmp_thumb,
-                caption_style=req.caption_style,
-                framing_mode=req.framing_mode,
-                pacing_speed=req.pacing_speed,
-                hook_text=req.hook_text,
-                add_hook_banner=req.title_overlay_mode != "none",
-                title_overlay_mode=req.title_overlay_mode,
-                watermark_text=req.watermark_text,
-                auto_zoom=True,
-                enhance_audio=True,
-                work_dir=edit_work_dir,
-                music_preset=req.music_preset,
-                music_volume=req.music_volume,
-                music_auto_duck=req.music_auto_duck,
-                add_sfx_hook=True,
-                clip_title=req.title,
-                emotion_score=clip.score_breakdown.emotion,
-                pacing_score=clip.score_breakdown.pacing,
-                retention_bg_video=retention_bg_path,
-            )
-            if not tmp_mp4.exists() or tmp_mp4.stat().st_size < 10000:
-                raise RuntimeError("Le fichier MP4 re-rendu est vide ou incomplet.")
-            shutil.move(str(tmp_mp4), str(out_mp4))
-            if tmp_thumb.exists() and tmp_thumb.stat().st_size > 500:
-                shutil.move(str(tmp_thumb), str(out_thumb))
+                _, _, new_duration = render_tiktok_clip(
+                    source_video=source_video,
+                    segments=segments,
+                    start_time=render_start,
+                    end_time=render_end,
+                    output_mp4=tmp_mp4,
+                    output_thumb=tmp_thumb,
+                    caption_style=req.caption_style,
+                    framing_mode=req.framing_mode,
+                    pacing_speed=req.pacing_speed,
+                    hook_text=req.hook_text,
+                    add_hook_banner=req.title_overlay_mode != "none",
+                    title_overlay_mode=req.title_overlay_mode,
+                    watermark_text=req.watermark_text,
+                    auto_zoom=True,
+                    enhance_audio=True,
+                    work_dir=edit_work_dir,
+                    music_preset=req.music_preset,
+                    music_volume=req.music_volume,
+                    music_auto_duck=req.music_auto_duck,
+                    add_sfx_hook=True,
+                    clip_title=req.title,
+                    emotion_score=clip.score_breakdown.emotion,
+                    pacing_score=clip.score_breakdown.pacing,
+                    retention_bg_video=retention_bg_path,
+                )
+                if not tmp_mp4.exists() or tmp_mp4.stat().st_size < 10000:
+                    raise RuntimeError("Le fichier MP4 re-rendu est vide ou incomplet.")
+                shutil.move(str(tmp_mp4), str(out_mp4))
+                if tmp_thumb.exists() and tmp_thumb.stat().st_size > 500:
+                    shutil.move(str(tmp_thumb), str(out_thumb))
 
-            bust = int(time.time())
-            video_url = f"/media/clips/{clip_id}.mp4?v={bust}"
-            if out_thumb.exists():
-                thumb_url = f"/media/thumbs/{clip_id}.jpg?v={bust}"
+                bust = int(time.time())
+                video_url = f"/media/clips/{clip_id}.mp4?v={bust}"
+                if out_thumb.exists():
+                    thumb_url = f"/media/thumbs/{clip_id}.jpg?v={bust}"
         except HTTPException:
             raise
         except Exception as exc:
@@ -342,6 +393,7 @@ def delete_clip(clip_id: str):
         CLIPS_DIR / f"{clip_id}.mp4",
         THUMBS_DIR / f"{clip_id}.jpg",
         CLIP_SOURCES_DIR / f"{clip_id}.mp4",
+        CLIP_SOURCES_DIR / f"{clip_id}_clean.mp4",
         CLIP_SOURCES_DIR / f"{clip_id}.json",
         COVERS_DIR / f"{clip_id}_cover.jpg",
     ):

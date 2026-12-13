@@ -9,6 +9,7 @@ from typing import Dict, List, Optional
 
 from core.state import (
     CLIPS_DIR,
+    CLIP_SOURCES_DIR,
     THUMBS_DIR,
     WORK_DIR,
     append_clips,
@@ -627,6 +628,7 @@ def run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
             cinema_bars=req.cinema_bars,
             show_title=req.show_title,
             transition_sfx=req.transition_sfx,
+            clean_master_mp4=CLIP_SOURCES_DIR / f"{clip_id}_clean.mp4",
         )
 
         mapped_music: str = (

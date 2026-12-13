@@ -2293,6 +2293,7 @@ def render_edit_core_video(
     cinema_bars: bool = False,
     show_title: bool = True,
     transition_sfx: bool = False,
+    clean_master_mp4: Optional[Path] = None,
 ) -> Tuple[Path, Path, float]:
     """
     ClipPulse V4 Cinema & Viral Beat-Drop Edit/Core Renderer:
@@ -2614,6 +2615,53 @@ def render_edit_core_video(
                 overlay_dir=work_dir / "core_sub_overlays",
             )
 
+    # Save clean pre-overlay master (stitched graded video + mastered audio, zero title/watermark/subs)
+    # so the user can later re-edit title, watermark, trim, subtitles & music cleanly in ClipEditorModal!
+    if clean_master_mp4 is not None:
+        try:
+            clean_master_mp4.parent.mkdir(parents=True, exist_ok=True)
+            cm_cmd = [ffmpeg_bin, "-y", "-i", str(stitched_vid), "-i", str(final_audio)]
+            if cinema_bars:
+                bar_h = int(round(out_h * 0.085))
+                cm_cmd.extend(
+                    [
+                        "-vf",
+                        (
+                            f"drawbox=x=0:y=0:w={out_w}:h={bar_h}:color=black:t=fill,"
+                            f"drawbox=x=0:y={out_h - bar_h}:w={out_w}:h={bar_h}:color=black:t=fill,"
+                            f"format=yuv420p"
+                        ),
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "ultrafast",
+                        "-crf",
+                        "20",
+                    ]
+                )
+            else:
+                cm_cmd.extend(["-c:v", "copy"])
+            cm_cmd.extend(
+                [
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-t",
+                    f"{total_dur:.3f}",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-movflags",
+                    "+faststart",
+                    str(clean_master_mp4),
+                ]
+            )
+            subprocess.run(cm_cmd, capture_output=True, check=False, timeout=90)
+        except Exception:
+            clean_master_mp4.unlink(missing_ok=True)
+
     # 9. Final Master Composite (Video + Optional 2.35:1 Cinema Scope Bars + Title + Subs + @clip.rd + Audio)
     cmd = [ffmpeg_bin, "-y", "-i", str(stitched_vid), "-i", str(final_audio)]
     next_idx = 2
@@ -2736,3 +2784,324 @@ def render_edit_core_video(
     )
 
     return output_mp4, output_thumb, round(total_dur, 2)
+
+
+def _probe_video_dims(media_path: Path) -> Tuple[int, int]:
+    ffprobe_bin = shutil.which("ffprobe")
+    if ffprobe_bin:
+        try:
+            res = subprocess.run(
+                [
+                    ffprobe_bin,
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=width,height",
+                    "-of",
+                    "csv=s=x:p=0",
+                    str(media_path),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+            txt = res.stdout.strip().splitlines()[0] if res.stdout.strip() else ""
+            if "x" in txt:
+                w, h = txt.split("x", 1)
+                wi, hi = int(w), int(h)
+                if wi >= 200 and hi >= 200:
+                    return wi, hi
+        except Exception:
+            pass
+    return 1080, 1920
+
+
+def recomposite_special_clip(
+    source_mp4: Path,
+    has_clean_master: bool,
+    output_mp4: Path,
+    output_thumb: Path,
+    work_dir: Path,
+    trim_start: float,
+    trim_end: float,
+    hook_text: str,
+    title_overlay_mode: str,
+    watermark_text: str,
+    prev_watermark_text: str,
+    caption_style: CaptionStyle,
+    segments: List[TranscriptSegment],
+    music_preset: MusicPreset,
+    prev_music_preset: MusicPreset,
+    music_volume: float,
+    montage_mode: str = "edit_core",
+) -> Tuple[Path, Path, float]:
+    """
+    Fast non-destructive re-compositor for compiled Edit/Core, Story, Morale 2D, and
+    Music Breakdown MP4s: trims [trim_start..trim_end], updates title overlay,
+    watermark, subtitles, and optional background music WITHOUT destroying the montage!
+    """
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    work_dir.mkdir(parents=True, exist_ok=True)
+    low_mem = os.getenv("LOW_MEMORY_MODE") == "1"
+
+    real_dur = _probe_duration(source_mp4)
+    if real_dur <= 1.0:
+        raise RuntimeError("Fichier vidéo source introuvable ou corrompu.")
+
+    safe_start = max(0.0, min(real_dur - 2.0, float(trim_start)))
+    safe_end = max(safe_start + 2.0, min(real_dur, float(trim_end)))
+    out_dur = round(safe_end - safe_start, 3)
+    out_w, out_h = _probe_video_dims(source_mp4)
+
+    # 1. Title overlay PNG (when enabled)
+    title_png: Optional[Path] = None
+    if title_overlay_mode != "none" and hook_text.strip():
+        vibe_guess: CoreVibe = "hard_edit" if hook_text.strip().isupper() else "nostalgie_core"
+        title_png = _render_core_title_png(
+            core_title=hook_text.strip(),
+            vibe=vibe_guess,
+            out_w=out_w,
+            out_h=out_h,
+            out_png=work_dir / "edit_title.png",
+        )
+
+    # 2. Watermark PNG (always draw on clean master; on already-burned legacy MP4s, draw sleek pill only if changed!)
+    watermark_png: Optional[Path] = None
+    wm_clean = watermark_text.strip()
+    wm_changed = wm_clean != (prev_watermark_text or "").strip()
+    if has_clean_master:
+        if wm_clean:
+            watermark_png = _render_core_watermark_png(
+                watermark_text=wm_clean,
+                out_w=out_w,
+                out_h=out_h,
+                out_png=work_dir / "edit_wm.png",
+                cinema_bars=False,
+            )
+    elif wm_changed and wm_clean:
+        img = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        font_path = _find_editorial_font_path("rounded_bold")
+        sz = max(16, int(round(30 * (out_w / 1080.0))))
+        font = ImageFont.truetype(font_path, sz) if font_path else ImageFont.load_default()
+        bb = draw.textbbox((0, 0), wm_clean, font=font)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        pad_x, pad_y = int(28 * (out_w / 1080.0)), int(10 * (out_w / 1080.0))
+        cx, cy = out_w // 2, int(out_h * 0.945)
+        draw.rounded_rectangle(
+            (cx - tw // 2 - pad_x, cy - th // 2 - pad_y, cx + tw // 2 + pad_x, cy + th // 2 + pad_y),
+            radius=int(18 * (out_w / 1080.0)),
+            fill=(0, 0, 0, 230),
+        )
+        draw.text((cx - tw // 2, cy - th // 2), wm_clean, font=font, fill=(255, 255, 255, 235))
+        wm_out = work_dir / "edit_wm_pill.png"
+        img.save(str(wm_out), "PNG")
+        watermark_png = wm_out
+
+    # 3. Optional subtitles shifted to trimmed range
+    shifted_subs: List[TranscriptSegment] = []
+    if caption_style != "none" and segments:
+        for sg in segments:
+            if not sg.text.strip():
+                continue
+            if sg.end <= safe_start + 0.05 or sg.start >= safe_end - 0.05:
+                continue
+            ns = max(0.0, sg.start - safe_start)
+            ne = min(out_dur, sg.end - safe_start)
+            if ne - ns >= 0.12:
+                shifted_subs.append(TranscriptSegment(start=round(ns, 3), end=round(ne, 3), text=sg.text))
+
+    use_ass = ffmpeg_supports_ass()
+    ass_path: Optional[Path] = None
+    caption_concat: Optional[Path] = None
+    if shifted_subs:
+        if use_ass:
+            ass_path = generate_tiktok_ass_file(
+                segments=shifted_subs,
+                clip_start=0.0,
+                clip_end=out_dur,
+                pacing_speed=1.0,
+                caption_style=caption_style,
+                hook_text="",
+                title_overlay_mode="none",
+                watermark_text="",
+                output_ass=work_dir / "edit_subs.ass",
+            )
+        else:
+            caption_concat, _, _ = _build_concat_caption_stream(
+                segments=shifted_subs,
+                clip_start=0.0,
+                clip_end=out_dur,
+                pacing_speed=1.0,
+                final_duration=out_dur,
+                caption_style=caption_style,
+                hook_text="",
+                title_overlay_mode="none",
+                watermark_text="",
+                overlay_dir=work_dir / "edit_sub_overlays",
+            )
+
+    # 4. Optional replacement music track ONLY if user explicitly picked a different music preset
+    new_bgm: Optional[Path] = None
+    if (
+        music_preset not in ("auto_ai", "none")
+        and music_preset != prev_music_preset
+    ):
+        bgm_out = work_dir / "edit_new_bgm.wav"
+        if music_preset in ("phonk_drive", "luxury_trap") and montage_mode == "edit_core":
+            new_bgm, _ = synthesize_hard_edit_beat(
+                duration_sec=out_dur + 0.5,
+                output_wav=bgm_out,
+                drop_time=min(3.0, out_dur * 0.2),
+                style=music_preset,
+            )
+        else:
+            new_bgm = prepare_background_music(
+                preset=music_preset,
+                duration_sec=out_dur + 0.5,
+                add_sfx_hook=False,
+                output_wav=bgm_out,
+            )
+
+    # 5. Build single-pass FFmpeg re-composite graph
+    cmd = [ffmpeg_bin, "-y", "-ss", f"{safe_start:.3f}", "-t", f"{out_dur:.3f}", "-i", str(source_mp4)]
+    next_idx = 1
+
+    bgm_idx: Optional[int] = None
+    if new_bgm is not None and new_bgm.exists():
+        cmd.extend(["-stream_loop", "-1", "-t", f"{out_dur + 0.5:.3f}", "-i", str(new_bgm)])
+        bgm_idx = next_idx
+        next_idx += 1
+
+    cap_idx: Optional[int] = None
+    if caption_concat is not None and caption_concat.exists():
+        cmd.extend(["-f", "concat", "-safe", "0", "-i", str(caption_concat)])
+        cap_idx = next_idx
+        next_idx += 1
+
+    title_idx: Optional[int] = None
+    if title_png is not None and title_png.exists():
+        cmd.extend(["-loop", "1", "-i", str(title_png)])
+        title_idx = next_idx
+        next_idx += 1
+
+    wm_idx: Optional[int] = None
+    if watermark_png is not None and watermark_png.exists():
+        cmd.extend(["-loop", "1", "-i", str(watermark_png)])
+        wm_idx = next_idx
+        next_idx += 1
+
+    f_parts: List[str] = ["[0:v]fps=30,setsar=1[v_base]"]
+    last = "v_base"
+
+    if ass_path is not None:
+        f_parts.append(f"[{last}]ass='{_escape_ffmpeg_path(ass_path)}'[v_ass]")
+        last = "v_ass"
+
+    if cap_idx is not None:
+        f_parts.append(f"[{cap_idx}:v]scale={out_w}:{out_h},fps=30[cap_v]")
+        f_parts.append(f"[{last}][cap_v]overlay=0:0:shortest=1[v_cap]")
+        last = "v_cap"
+
+    if title_idx is not None:
+        if title_overlay_mode == "full_video":
+            f_parts.append(
+                f"[{title_idx}:v]format=rgba,fade=t=in:st=0.08:d=0.25:alpha=1[t_ov]"
+            )
+            f_parts.append(f"[{last}][t_ov]overlay=0:0:shortest=1[v_title]")
+        else:
+            title_end = min(3.5, max(1.5, out_dur * 0.45))
+            f_parts.append(
+                f"[{title_idx}:v]format=rgba,fade=t=in:st=0.08:d=0.25:alpha=1,"
+                f"fade=t=out:st={max(0.4, title_end - 0.30):.3f}:d=0.30:alpha=1[t_ov]"
+            )
+            f_parts.append(
+                f"[{last}][t_ov]overlay=0:0:shortest=1:enable='between(t,0.06,{title_end + 0.05:.3f})'[v_title]"
+            )
+        last = "v_title"
+
+    if wm_idx is not None:
+        f_parts.append(f"[{last}][{wm_idx}:v]overlay=0:0:shortest=1[v_wm]")
+        last = "v_wm"
+
+    f_parts.append(f"[{last}]format=yuv420p[vout]")
+
+    # Audio mapping: keep original soundtrack cleanly, or mix/replace if a new music track was chosen
+    has_a = _has_audio_stream(source_mp4)
+    if bgm_idx is not None:
+        m_vol = max(0.15, min(0.85, float(music_volume) * 1.8 if montage_mode == "edit_core" else float(music_volume)))
+        fade_st = max(0.4, out_dur - 0.8)
+        if has_a:
+            # Blend original clip audio gently with new music track (or clean replacement for edit_core)
+            orig_gain = 0.25 if montage_mode == "edit_core" else 0.95
+            f_parts.append(
+                f"[0:a]aresample=44100,aformat=channel_layouts=stereo,volume={orig_gain:.2f}[a_orig];"
+                f"[{bgm_idx}:a]aresample=44100,aformat=channel_layouts=stereo,volume={m_vol:.2f},"
+                f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_st:.2f}:d=0.8[a_new];"
+                f"[a_orig][a_new]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+            )
+        else:
+            f_parts.append(
+                f"[{bgm_idx}:a]aresample=44100,aformat=channel_layouts=stereo,volume={m_vol:.2f},"
+                f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_st:.2f}:d=0.8,alimiter=limit=0.95[aout]"
+            )
+        a_map = "[aout]"
+    elif has_a:
+        f_parts.append(
+            f"[0:a]aresample=44100,aformat=channel_layouts=stereo,"
+            f"afade=t=out:st={max(0.3, out_dur - 0.35):.2f}:d=0.35[aout]"
+        )
+        a_map = "[aout]"
+    else:
+        a_map = None
+
+    cmd.extend(["-filter_complex", ";".join(f_parts), "-map", "[vout]"])
+    if a_map:
+        cmd.extend(["-map", a_map, "-c:a", "aac", "-b:a", "192k"])
+    else:
+        cmd.append("-an")
+    cmd.extend(
+        [
+            "-t",
+            f"{out_dur:.3f}",
+            "-threads",
+            "2" if low_mem else "0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast" if low_mem else "veryfast",
+            "-crf",
+            "21" if low_mem else "19",
+            "-movflags",
+            "+faststart",
+            str(output_mp4),
+        ]
+    )
+
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
+    if res.returncode != 0 or not output_mp4.exists() or output_mp4.stat().st_size < 10000:
+        raise RuntimeError(f"Échec du re-rendu Edit/Core : {res.stderr[-300:]}")
+
+    thumb_t = min(max(0.2, out_dur * 0.25), max(0.2, out_dur - 0.3))
+    subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-ss",
+            f"{thumb_t:.2f}",
+            "-i",
+            str(output_mp4),
+            "-vframes",
+            "1",
+            "-q:v",
+            "2",
+            str(output_thumb),
+        ],
+        capture_output=True,
+        check=False,
+        timeout=20,
+    )
+    return output_mp4, output_thumb, round(out_dur, 2)

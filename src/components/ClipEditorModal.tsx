@@ -52,11 +52,12 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
   const [musicPreset, setMusicPreset] = useState<MusicPreset>(
     clip.musicPreset || "auto_ai"
   );
-  const canRerenderVideo =
-    !clip.montageMode || clip.montageMode === "best_moments";
+  const isSpecialMontage =
+    Boolean(clip.montageMode) && clip.montageMode !== "best_moments";
+  const canRerenderVideo = !clip.isDemo;
   const [musicVolume] = useState(0.22);
   const [musicAutoDuck] = useState(true);
-  const [pacingSpeed] = useState<PacingSpeed>(1.05);
+  const [pacingSpeed] = useState<PacingSpeed>(isSpecialMontage ? 1.0 : 1.05);
   const [startTimeRaw, setStartTimeRaw] = useState(String(clip.startTime));
   const [endTimeRaw, setEndTimeRaw] = useState(String(clip.endTime));
   const [captionText, setCaptionText] = useState(clip.captionText);
@@ -453,7 +454,9 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
                 >
                   {MUSIC_TRACKS.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {m.name}
+                      {isSpecialMontage && m.id === (clip.musicPreset || "auto_ai")
+                        ? "Garder le son actuel"
+                        : m.name}
                     </option>
                   ))}
                 </select>
