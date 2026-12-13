@@ -1,5 +1,6 @@
 """Background execution pipelines driven by YouTube video sources (Best Moments, Edit/Core, Music Breakdown)."""
 
+import os
 import shutil
 import uuid
 from datetime import datetime, timezone
