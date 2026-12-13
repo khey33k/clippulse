@@ -73,6 +73,8 @@ export interface EditCoreConfig {
   beatFlash: boolean;
   velocityEffects: boolean;
   cinemaBars: boolean;
+  showTitle: boolean;
+  transitionSfx: boolean;
   watermarkText: string;
 }
 

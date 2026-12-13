@@ -192,6 +192,8 @@ class CreateEditCoreRequest(BaseModel):
     beat_flash: bool = True
     velocity_effects: bool = True
     cinema_bars: bool = False
+    show_title: bool = True
+    transition_sfx: bool = False
     watermark_text: str = "@clip.rd"
 
     @field_validator("youtube_urls")

@@ -625,6 +625,8 @@ def run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
             music_youtube_url=req.music_youtube_url,
             velocity_effects=req.velocity_effects,
             cinema_bars=req.cinema_bars,
+            show_title=req.show_title,
+            transition_sfx=req.transition_sfx,
         )
 
         mapped_music: str = (
@@ -667,7 +669,7 @@ def run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
             framing_mode="auto_9_16",
             music_preset=mapped_music,  # type: ignore[arg-type]
             watermark_text=req.watermark_text,
-            title_overlay_mode="hook_3s",
+            title_overlay_mode="hook_3s" if req.show_title else "none",
             montage_mode="edit_core",
             created_at=datetime.now(timezone.utc).isoformat(),
         )

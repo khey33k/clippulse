@@ -433,20 +433,46 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
           })}
         </div>
 
-        {/* Titre Core affiché + Étalonnage */}
+        {/* Titre Core affiché (ON/OFF) + Étalonnage */}
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-zinc-300">
-              <Sparkles className="h-3.5 w-3.5 text-pulse-pink" />
-              Titre Core affiché à l&apos;écran (optionnel)
-            </label>
-            <input
-              type="text"
-              value={config.coreTitle}
-              onChange={(e) => onChange({ ...config, coreTitle: e.target.value })}
-              placeholder='ex: la réelle vie de maes 🥀 (vide = auto IA)'
-              className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
-            />
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label className="flex items-center gap-1.5 text-[11px] font-bold text-zinc-300">
+                <Sparkles className="h-3.5 w-3.5 text-pulse-pink" />
+                Titre affiché à l&apos;écran
+              </label>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({ ...config, showTitle: !config.showTitle })
+                }
+                className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold transition ${
+                  config.showTitle
+                    ? "border-pulse-pink/50 bg-pulse-pink/15 text-pulse-pink"
+                    : "border-white/10 bg-white/[0.04] text-zinc-400 hover:text-white"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    config.showTitle ? "bg-pulse-pink" : "bg-zinc-500"
+                  }`}
+                />
+                {config.showTitle ? "Activé" : "Désactivé"}
+              </button>
+            </div>
+            {config.showTitle ? (
+              <input
+                type="text"
+                value={config.coreTitle}
+                onChange={(e) => onChange({ ...config, coreTitle: e.target.value })}
+                placeholder='ex: la réelle vie de maes (vide = auto IA)'
+                className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
+              />
+            ) : (
+              <div className="rounded-xl border border-dashed border-white/10 bg-black/30 px-3 py-2.5 text-[11px] text-zinc-500">
+                Aucun titre incrusté — vidéo 100 % propre sans texte au début
+              </div>
+            )}
           </div>
 
           <div>
@@ -885,7 +911,40 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
             </span>
           </button>
 
-          <div className="rounded-2xl border border-white/10 bg-black/40 p-2.5 sm:col-span-2">
+          <button
+            type="button"
+            onClick={() =>
+              onChange({ ...config, transitionSfx: !config.transitionSfx })
+            }
+            className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
+              config.transitionSfx
+                ? "border-pulse-cyan/50 bg-pulse-cyan/10"
+                : "border-white/10 bg-white/[0.03]"
+            }`}
+          >
+            <div>
+              <p className="flex items-center gap-1 text-xs font-bold text-white">
+                <Volume2 className="h-3.5 w-3.5 text-pulse-cyan" />
+                Bruitages transitions
+              </p>
+              <p className="text-[10px] text-zinc-400">
+                Whoosh / boom / riser SFX
+              </p>
+            </div>
+            <span
+              className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
+                config.transitionSfx ? "bg-pulse-cyan" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 rounded-full bg-white transition ${
+                  config.transitionSfx ? "translate-x-4" : "translate-x-0"
+                }`}
+              />
+            </span>
+          </button>
+
+          <div className="rounded-2xl border border-white/10 bg-black/40 p-2.5">
             <label className="mb-1 flex items-center gap-1 text-[10px] font-bold text-zinc-400">
               <AtSign className="h-3 w-3 text-pulse-cyan" />
               Watermark bas milieu

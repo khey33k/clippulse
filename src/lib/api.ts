@@ -350,6 +350,8 @@ export async function startEditCoreJob(
       beat_flash: config.beatFlash,
       velocity_effects: config.velocityEffects,
       cinema_bars: config.cinemaBars,
+      show_title: config.showTitle,
+      transition_sfx: config.transitionSfx,
       watermark_text: config.watermarkText,
     }),
   });

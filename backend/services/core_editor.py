@@ -2291,6 +2291,8 @@ def render_edit_core_video(
     music_youtube_url: str = "",
     velocity_effects: bool = True,
     cinema_bars: bool = False,
+    show_title: bool = True,
+    transition_sfx: bool = False,
 ) -> Tuple[Path, Path, float]:
     """
     ClipPulse V4 Cinema & Viral Beat-Drop Edit/Core Renderer:
@@ -2539,9 +2541,9 @@ def render_edit_core_video(
     else:
         shutil.copy2(voice_track, mixed_audio)
 
-    # Layer synced studio SFX (riser -> heavy cinema boom on EXACT Beat Drop + whooshes/pops!)
+    # Layer synced studio SFX ONLY when transition_sfx is explicitly enabled!
     sfx_events: List[Tuple[float, str, float]] = []
-    if cut_times:
+    if transition_sfx and cut_times:
         first_drop = cut_times[0]
         if vibe in ("hard_edit", "dark_street") or audio_mix == "edit_drop":
             if first_drop > 0.85:
@@ -2561,9 +2563,9 @@ def render_edit_core_video(
     else:
         final_audio = mixed_audio
 
-    # 8. Build Glowing Editorial Core Title PNG + Subtitles + @clip.rd Watermark
+    # 8. Build Glowing Editorial Core Title PNG (only when show_title=True!) + Subtitles + @clip.rd Watermark
     title_png: Optional[Path] = None
-    if core_title.strip():
+    if show_title and core_title.strip():
         title_png = _render_core_title_png(
             core_title=core_title.strip(),
             vibe=vibe,

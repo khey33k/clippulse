@@ -87,9 +87,12 @@ def test_edit_core_request_validates_music_youtube_url():
         clip_count=18,
         velocity_effects=True,
         cinema_bars=True,
+        show_title=False,
     )
     assert ok.music_youtube_url == "https://youtu.be/dQw4w9WgXcQ"
     assert ok.clip_count == 18
+    assert ok.show_title is False
+    assert ok.transition_sfx is False
 
     with pytest.raises(ValueError):
         CreateEditCoreRequest(

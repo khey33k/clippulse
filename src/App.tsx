@@ -131,6 +131,8 @@ const DEFAULT_EDIT_CORE_CONFIG: EditCoreConfig = {
   beatFlash: true,
   velocityEffects: true,
   cinemaBars: true,
+  showTitle: true,
+  transitionSfx: false,
   watermarkText: "@clip.rd",
 };
 

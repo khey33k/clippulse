@@ -19,6 +19,8 @@ interface LivePhonePreviewProps {
   overrideTitle?: string;
   overrideWatermark?: string;
   overrideDuration?: number;
+  hideTitle?: boolean;
+  showCinemaBars?: boolean;
 }
 
 const DEMO_WORDS = ["CE", "MOMENT", "VA", "PERCER", "LES", "POUR TOI"];
@@ -31,6 +33,8 @@ export function LivePhonePreview({
   overrideTitle,
   overrideWatermark,
   overrideDuration,
+  hideTitle = false,
+  showCinemaBars = false,
 }: LivePhonePreviewProps) {
   const [activeWordIdx, setActiveWordIdx] = useState(0);
   const [showSafeZone, setShowSafeZone] = useState(true);
@@ -233,20 +237,29 @@ export function LivePhonePreview({
             </span>
           </div>
 
+          {showCinemaBars && (
+            <>
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[8.5%] bg-black" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[8.5%] bg-black" />
+            </>
+          )}
+
           {montageMode === "edit_core" ? (
-            <div className="absolute inset-x-4 top-16 z-20 flex flex-col items-center gap-1.5 text-center">
-              <p className="line-clamp-2 text-[14px] font-black tracking-tight text-amber-50 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
-                {hookBannerLabel}
-              </p>
-              <span className="text-[8px] font-semibold tracking-[0.22em] text-white/75 drop-shadow">
-                • MOMENTS VRAIS •
-              </span>
-              {chapterBadge && (
-                <div className="mt-1 rounded-full border border-pulse-pink/50 bg-black/65 px-2.5 py-0.5 text-[8px] font-black tracking-wider text-pulse-cyan backdrop-blur">
-                  {chapterBadge}
-                </div>
-              )}
-            </div>
+            !hideTitle ? (
+              <div className="absolute inset-x-4 top-16 z-20 flex flex-col items-center gap-1.5 text-center">
+                <p className="line-clamp-2 text-[14px] font-black tracking-tight text-amber-50 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
+                  {hookBannerLabel}
+                </p>
+                <span className="text-[8px] font-semibold tracking-[0.22em] text-white/75 drop-shadow">
+                  • MOMENTS VRAIS •
+                </span>
+                {chapterBadge && (
+                  <div className="mt-1 rounded-full border border-pulse-pink/50 bg-black/65 px-2.5 py-0.5 text-[8px] font-black tracking-wider text-pulse-cyan backdrop-blur">
+                    {chapterBadge}
+                  </div>
+                )}
+              </div>
+            ) : null
           ) : (
             montageMode !== "motion_2d" && config.addHookBanner && config.titleOverlayMode !== "none" && (
               <div className="absolute inset-x-4 top-12 z-20 flex flex-col items-center gap-1.5">

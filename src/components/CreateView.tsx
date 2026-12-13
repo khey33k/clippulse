@@ -220,6 +220,8 @@ export function CreateView({
         : montageMode === "music_breakdown"
         ? breakdownConfig.targetDuration
         : undefined,
+    hideTitle: montageMode === "edit_core" && !editCoreConfig.showTitle,
+    showCinemaBars: montageMode === "edit_core" && editCoreConfig.cinemaBars,
   };
 
   const renderGenerateButton = () => (
