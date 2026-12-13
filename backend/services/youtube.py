@@ -55,15 +55,33 @@ def fetch_video_metadata(youtube_url: str) -> Dict:
     }
 
 
-def download_video(youtube_url: str, output_dir: Path) -> Path:
+def download_video(
+    youtube_url: str, output_dir: Path, duration_hint: float = 0.0
+) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
+    video_id = extract_video_id(youtube_url)
+    # Remove any partial fragments from interrupted downloads
+    for stale in list(output_dir.glob(f"{video_id}.*")):
+        if re.search(r"\.f\d+\.", stale.name) or ".part" in stale.name or ".ytdl" in stale.name:
+            stale.unlink(missing_ok=True)
+
     out_template = str(output_dir / "%(id)s.%(ext)s")
-    max_h = 720 if os.getenv("LOW_MEMORY_MODE") == "1" else 1080
+    # Smart resolution cap: 720p for long podcasts (>20min) or low-mem mode (4x faster & saves gigabytes!)
+    max_h = 720 if (os.getenv("LOW_MEMORY_MODE") == "1" or duration_hint > 1200) else 1080
+    ffmpeg_loc = "/opt/homebrew/bin/ffmpeg" if Path("/opt/homebrew/bin/ffmpeg").exists() else "ffmpeg"
+
     cmd = [
         "yt-dlp",
         *_ytdlp_js_args(),
+        "--ffmpeg-location",
+        ffmpeg_loc,
         "-f",
-        f"bestvideo[height<={max_h}][ext=mp4]+bestaudio[ext=m4a]/best[height<={max_h}][ext=mp4]/b",
+        (
+            f"bestvideo[height<={max_h}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={max_h}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={max_h}]+bestaudio/"
+            f"best[height<={max_h}][ext=mp4]/b"
+        ),
         "--merge-output-format",
         "mp4",
         "--no-playlist",
@@ -74,17 +92,26 @@ def download_video(youtube_url: str, output_dir: Path) -> Path:
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
+        # Clean up any leftover video-only fragments so they never poison cache
+        for stale in list(output_dir.glob(f"{video_id}.*")):
+            if re.search(r"\.f\d+\.", stale.name) or ".part" in stale.name:
+                stale.unlink(missing_ok=True)
         raise RuntimeError(
             f"Échec du téléchargement YouTube : {res.stderr.strip()[:300]}"
         )
 
-    video_id = extract_video_id(youtube_url)
     mp4_path = output_dir / f"{video_id}.mp4"
     if mp4_path.exists():
         return mp4_path
 
     candidates = sorted(
-        output_dir.glob(f"{video_id}.*"),
+        [
+            p
+            for p in output_dir.glob(f"{video_id}.*")
+            if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")
+            and not re.search(r"\.f\d+\.", p.name)
+            and ".part" not in p.name
+        ],
         key=lambda p: p.stat().st_size,
         reverse=True,
     )

@@ -868,6 +868,29 @@ def render_tiktok_clip(
 
     filter_parts.append(f"[{last_label}]format=yuv420p[vout]")
 
+    # Detect whether input video actually has an audio stream (guards against silent clips!)
+    ffprobe_bin = shutil.which("ffprobe")
+    has_src_audio = True
+    if ffprobe_bin:
+        pr = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-select_streams",
+                "a",
+                "-show_entries",
+                "stream=index",
+                "-of",
+                "csv=p=0",
+                str(active_src),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        has_src_audio = bool(pr.stdout.strip())
+
     # Voice audio prep + music mixing
     voice_steps: List[str] = []
     if effective_speed > 1.001:
@@ -880,7 +903,11 @@ def render_tiktok_clip(
     if music_input_idx is not None:
         vol = max(0.05, min(0.6, music_volume))
         fade_out_start = max(0.5, final_duration - 0.8)
-        if music_auto_duck:
+        if not has_src_audio:
+            filter_parts.append(
+                f"[{music_input_idx}:a]volume={max(vol, 0.35):.3f},afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_start:.2f}:d=0.8[aout]"
+            )
+        elif music_auto_duck:
             filter_parts.append(
                 f"[0:a]{voice_filter},asplit=2[voice_main][voice_sc];"
                 f"[{music_input_idx}:a]volume={vol:.3f},afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_start:.2f}:d=0.8[bgm_raw];"
@@ -896,7 +923,7 @@ def render_tiktok_clip(
         cmd.extend(["-filter_complex", ";".join(filter_parts), "-map", "[vout]", "-map", "[aout]"])
     else:
         cmd.extend(["-filter_complex", ";".join(filter_parts), "-map", "[vout]", "-map", "0:a?"])
-        if voice_steps:
+        if voice_steps and has_src_audio:
             cmd.extend(["-af", voice_filter])
 
     cmd.extend(

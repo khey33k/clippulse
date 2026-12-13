@@ -1,6 +1,8 @@
 import json
 import os
+import re
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -139,6 +141,35 @@ SCHEDULER = AutoPublishScheduler(
 SCHEDULER.start_background_loop()
 
 
+def _is_complete_av_file(video_path: Path) -> bool:
+    """Verifies a cached video file is not a partial DASH stream and has both video + audio."""
+    if not video_path.exists() or video_path.stat().st_size < 50000:
+        return False
+    # Reject yt-dlp unmerged format fragments like videoId.f399.mp4 or .part
+    if re.search(r"\.f\d+\.", video_path.name) or ".part" in video_path.name:
+        return False
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return True
+    res = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(video_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    types = {ln.strip() for ln in res.stdout.splitlines() if ln.strip()}
+    return "video" in types and "audio" in types
+
+
 def _ensure_cached_source(
     youtube_url: str, fallback_work_dir: Path
 ) -> Tuple[Path, List[TranscriptSegment], Dict]:
@@ -155,6 +186,11 @@ def _ensure_cached_source(
         meta = fetch_video_metadata(youtube_url)
         meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
+    # Purge any broken/partial DASH fragments (.f399.mp4, .part, etc.) from interrupted runs
+    for f in list(vcache.glob(f"{vid}.*")):
+        if re.search(r"\.f\d+\.", f.name) or ".part" in f.name or ".ytdl" in f.name:
+            f.unlink(missing_ok=True)
+
     cached_videos = sorted(
         vcache.glob(f"{vid}.*"), key=lambda p: p.stat().st_size, reverse=True
     )
@@ -162,11 +198,14 @@ def _ensure_cached_source(
         p
         for p in cached_videos
         if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")
+        and _is_complete_av_file(p)
     ]
     if cached_videos:
         source_video = cached_videos[0]
     else:
-        source_video = download_video(youtube_url, vcache)
+        source_video = download_video(
+            youtube_url, vcache, duration_hint=float(meta.get("duration") or 0)
+        )
 
     if transcript_file.exists():
         raw_segs = json.loads(transcript_file.read_text(encoding="utf-8"))
