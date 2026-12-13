@@ -192,10 +192,14 @@ def _heuristic_detect_clips(
     # If still not enough clips (e.g., short video or no transcript), slice smartly across video
     if len(picked) < clip_count:
         usable = max(1.0, total_dur - target_len)
-        for idx in range(clip_count - len(picked)):
-            ratio = (idx + 1) / (clip_count - len(picked) + 1)
-            start = round(usable * ratio, 2)
-            end = round(min(total_dur, start + target_len), 2)
+        missing = clip_count - len(picked)
+        for idx in range(missing):
+            ratio = (idx + 1) / (missing + 1)
+            start = round(max(0.0, min(usable, usable * ratio)), 2)
+            end = round(min(total_dur, max(start + 6.0, start + target_len)), 2)
+            if end - start < 4.0 and total_dur > 4.0:
+                start = round(max(0.0, total_dur - target_len), 2)
+                end = round(total_dur, 2)
             picked.append(
                 {
                     "start_time": start,

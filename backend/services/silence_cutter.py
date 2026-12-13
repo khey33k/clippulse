@@ -122,10 +122,10 @@ def apply_jump_cuts_to_clip(
     """
     ffmpeg_bin = resolve_ffmpeg_bin()
     low_mem = os.getenv("LOW_MEMORY_MODE") == "1"
-    raw_seg = work_dir / "jc_raw.mp4"
+    raw_seg = work_dir / f"{out_mp4.stem}_raw.mp4"
     dur = max(1.0, clip_end - clip_start)
 
-    subprocess.run(
+    extract_res = subprocess.run(
         [
             ffmpeg_bin,
             "-y",
@@ -149,11 +149,18 @@ def apply_jump_cuts_to_clip(
             "2",
             str(raw_seg),
         ],
-        check=True,
+        check=False,
         capture_output=True,
+        timeout=120,
     )
+    if extract_res.returncode != 0 or not raw_seg.exists() or raw_seg.stat().st_size < 10000:
+        raw_seg.unlink(missing_ok=True)
+        return source_video, 0.0, segments, []
 
-    real_dur = _probe_duration(raw_seg) or dur
+    real_dur = _probe_duration(raw_seg)
+    if real_dur < 2.0:
+        raw_seg.unlink(missing_ok=True)
+        return source_video, 0.0, segments, []
     silences = _detect_silences(raw_seg, noise_db="-32dB", min_silence_sec=0.48)
     if not silences:
         return raw_seg, real_dur, segments, []
@@ -240,10 +247,13 @@ def apply_jump_cuts_to_clip(
         capture_output=True,
         text=True,
         check=False,
+        timeout=120,
     )
 
     if res.returncode != 0 or not out_mp4.exists() or out_mp4.stat().st_size < 10000:
+        out_mp4.unlink(missing_ok=True)
         return raw_seg, real_dur, segments, []
 
+    raw_seg.unlink(missing_ok=True)
     remapped = remap_segments_after_jumpcuts(segments, keep_ranges, clip_start)
     return out_mp4, round(kept_total, 3), remapped, cut_timestamps

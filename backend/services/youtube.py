@@ -312,12 +312,16 @@ def fetch_transcript(
     except Exception:
         pass
 
-    # 2. Try yt-dlp subtitles (manual or auto-generated)
+    # 2. Try yt-dlp subtitles (manual or auto-generated, using user's configured cookies if any)
     sub_dir = work_dir / "subs"
     sub_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         "yt-dlp",
+        *_ytdlp_js_args(),
+        *_ytdlp_cookie_args(),
         "--skip-download",
+        "--no-playlist",
+        "--no-warnings",
         "--write-subs",
         "--write-auto-subs",
         "--sub-langs",
@@ -328,7 +332,7 @@ def fetch_transcript(
         str(sub_dir / "%(id)s.%(ext)s"),
         youtube_url,
     ]
-    subprocess.run(cmd, capture_output=True, text=True, check=False)
+    subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=45)
     vtts = sorted(sub_dir.glob("*.vtt"))
     for vtt in vtts:
         segs = _parse_vtt(vtt)

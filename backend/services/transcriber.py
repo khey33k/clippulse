@@ -38,20 +38,28 @@ def transcribe_clip_with_whisper(
     work_dir: Path,
     time_offset: float = 0.0,
     language: Optional[str] = None,
+    start_sec: float = 0.0,
+    duration_sec: Optional[float] = None,
+    clip_tag: str = "",
 ) -> List[TranscriptSegment]:
     """
-    Extracts 16kHz mono WAV from video_path and transcribes word-by-word with local
-    faster-whisper, grouping words into crisp 2-4 word TikTok karaoke phrases with
-    exact millisecond timestamps!
+    Extracts at most 180s of 16kHz mono WAV from video_path[start_sec : start_sec+duration_sec]
+    and transcribes word-by-word with local faster-whisper, grouping words into crisp 2-3 word
+    TikTok karaoke phrases with exact millisecond timestamps.
+
+    Strictly capped at <= 180s (<= 6.5 MB PCM WAV) so a full-length podcast can NEVER freeze CPU.
     """
     ffmpeg_bin = resolve_ffmpeg_bin()
-    wav_path = work_dir / "whisper_16k.wav"
-    res = subprocess.run(
+    safe_tag = f"_{clip_tag}" if clip_tag else ""
+    wav_path = work_dir / f"whisper_16k{safe_tag}.wav"
+
+    capped_dur = min(180.0, max(2.0, float(duration_sec))) if duration_sec is not None else 180.0
+    cmd = [ffmpeg_bin, "-y"]
+    if start_sec > 0.01:
+        cmd.extend(["-ss", f"{start_sec:.3f}"])
+    cmd.extend(["-t", f"{capped_dur:.3f}", "-i", str(video_path)])
+    cmd.extend(
         [
-            ffmpeg_bin,
-            "-y",
-            "-i",
-            str(video_path),
             "-vn",
             "-ac",
             "1",
@@ -60,14 +68,19 @@ def transcribe_clip_with_whisper(
             "-f",
             "wav",
             str(wav_path),
-        ],
-        capture_output=True,
-        check=False,
+        ]
     )
-    if res.returncode != 0 or not wav_path.exists():
-        return []
 
     try:
+        res = subprocess.run(cmd, capture_output=True, check=False, timeout=60)
+        if res.returncode != 0 or not wav_path.exists():
+            return []
+
+        wav_size = wav_path.stat().st_size
+        # 16kHz * 2 bytes/sample = 32,000 bytes/sec -> 6.5 MB is ~203s max safety guard
+        if wav_size < 1600 or wav_size > 6_500_000:
+            return []
+
         model = _get_whisper_model()
         segments_iter, _info = model.transcribe(
             str(wav_path),
@@ -144,3 +157,5 @@ def transcribe_clip_with_whisper(
         return cleaned
     except Exception:
         return []
+    finally:
+        wav_path.unlink(missing_ok=True)

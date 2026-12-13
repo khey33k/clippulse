@@ -617,9 +617,44 @@ def render_tiktok_clip(
     effective_speed = max(1.0, min(1.25, pacing_speed))
 
     active_src = source_video
-    active_start = start_time
-    active_end = end_time
+    active_start = max(0.0, float(start_time))
+    active_end = float(end_time)
     active_segments = segments
+
+    # Guard against out-of-bounds timestamps (never seek past real video EOF!)
+    ffprobe_bin = shutil.which("ffprobe")
+    real_src_dur = 0.0
+    if ffprobe_bin:
+        try:
+            pr_dur = subprocess.run(
+                [
+                    ffprobe_bin,
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                    str(source_video),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=15,
+            )
+            real_src_dur = float(pr_dur.stdout.strip() or 0.0)
+        except Exception:
+            real_src_dur = 0.0
+
+    desired_len = max(6.0, active_end - active_start) if active_end > active_start + 3.0 else 35.0
+    if real_src_dur > 4.0:
+        if active_start >= real_src_dur - 4.0:
+            active_start = max(0.0, real_src_dur - min(desired_len, real_src_dur))
+        active_end = min(real_src_dur, max(active_start + 4.0, active_end))
+        if active_end <= active_start + 3.0:
+            active_end = min(real_src_dur, active_start + desired_len)
+    elif active_end <= active_start + 3.0:
+        active_end = active_start + desired_len
 
     # 1. Optional Auto Silence Removal (Jump-Cuts + punch-in zoom)
     if remove_silences:
@@ -629,19 +664,19 @@ def render_tiktok_clip(
             jc_mp4 = work_dir / f"{output_mp4.stem}_jc.mp4"
             jc_vid, jc_dur, remapped, _cuts = apply_jump_cuts_to_clip(
                 source_video=source_video,
-                clip_start=start_time,
-                clip_end=end_time,
+                clip_start=active_start,
+                clip_end=active_end,
                 segments=segments,
                 work_dir=work_dir,
                 out_mp4=jc_mp4,
             )
-            if jc_vid.exists() and jc_dur >= 3.0:
+            if jc_vid.exists() and jc_vid != source_video and jc_dur >= 3.0:
                 active_src = jc_vid
                 # Shift remapped segments to 0-based since jc_vid starts at 0.0
                 active_segments = [
                     TranscriptSegment(
-                        start=max(0.0, round(s.start - start_time, 3)),
-                        end=max(0.1, round(s.end - start_time, 3)),
+                        start=max(0.0, round(s.start - active_start, 3)),
+                        end=max(0.1, round(s.end - active_start, 3)),
                         text=s.text,
                     )
                     for s in remapped
@@ -663,33 +698,13 @@ def render_tiktok_clip(
         try:
             from services.transcriber import transcribe_clip_with_whisper
 
-            w_src = active_src
-            if active_start > 0.05 or active_src == source_video:
-                w_slice = work_dir / f"{output_mp4.stem}_wslice.mp4"
-                subprocess.run(
-                    [
-                        ffmpeg_bin,
-                        "-y",
-                        "-ss",
-                        f"{active_start:.3f}",
-                        "-t",
-                        f"{raw_duration:.3f}",
-                        "-i",
-                        str(active_src),
-                        "-vn",
-                        "-c:a",
-                        "aac",
-                        str(w_slice),
-                    ],
-                    capture_output=True,
-                    check=False,
-                )
-                if w_slice.exists() and w_slice.stat().st_size > 2000:
-                    w_src = w_slice
             whisper_segs = transcribe_clip_with_whisper(
-                video_path=w_src,
+                video_path=active_src,
                 work_dir=work_dir,
                 time_offset=active_start,
+                start_sec=active_start,
+                duration_sec=min(180.0, raw_duration),
+                clip_tag=output_mp4.stem,
             )
             if whisper_segs:
                 active_segments = whisper_segs
@@ -965,7 +980,10 @@ def render_tiktok_clip(
         ]
     )
 
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=240)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Le montage FFmpeg a dépassé le délai maximum (4 min) sur ce clip.")
     if res.returncode != 0:
         raise RuntimeError(f"Erreur FFmpeg pendant le montage : {res.stderr[-500:]}")
 

@@ -98,6 +98,16 @@ for d in (
 ):
     d.mkdir(parents=True, exist_ok=True)
 
+# Clean up orphaned temp work folders left over from previous crashed/restarted runs
+for _orphan in list(WORK_DIR.iterdir()):
+    try:
+        if _orphan.is_dir():
+            shutil.rmtree(_orphan, ignore_errors=True)
+        else:
+            _orphan.unlink(missing_ok=True)
+    except Exception:
+        pass
+
 app = FastAPI(title="ClipPulse Video Engine API", version="3.0.0")
 
 allowed_origins = os.getenv("CORS_ORIGINS", "*").split(",")
@@ -235,17 +245,20 @@ def _ensure_cached_source(
             youtube_url, vcache, duration_hint=float(meta.get("duration") or 0)
         )
 
+    segments: List[TranscriptSegment] = []
     if transcript_file.exists():
         raw_segs = json.loads(transcript_file.read_text(encoding="utf-8"))
         segments = [TranscriptSegment(**s) for s in raw_segs]
-    else:
-        segments, _ = fetch_transcript(
+    if not any(s.text.strip() for s in segments):
+        fresh_segs, _ = fetch_transcript(
             youtube_url, fallback_work_dir, meta.get("duration", 0)
         )
-        transcript_file.write_text(
-            json.dumps([s.model_dump() for s in segments], ensure_ascii=False),
-            encoding="utf-8",
-        )
+        if any(s.text.strip() for s in fresh_segs) or not segments:
+            segments = fresh_segs
+            transcript_file.write_text(
+                json.dumps([s.model_dump() for s in segments], ensure_ascii=False),
+                encoding="utf-8",
+            )
 
     all_caches = sorted(
         [p for p in CACHE_DIR.iterdir() if p.is_dir()],
@@ -334,17 +347,20 @@ def _ensure_meta_and_transcript(
         meta = fetch_video_metadata(youtube_url)
         meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
+    segments: List[TranscriptSegment] = []
     if transcript_file.exists():
         raw_segs = json.loads(transcript_file.read_text(encoding="utf-8"))
         segments = [TranscriptSegment(**s) for s in raw_segs]
-    else:
-        segments, _ = fetch_transcript(
+    if not any(s.text.strip() for s in segments):
+        fresh_segs, _ = fetch_transcript(
             youtube_url, fallback_work_dir, meta.get("duration", 0)
         )
-        transcript_file.write_text(
-            json.dumps([s.model_dump() for s in segments], ensure_ascii=False),
-            encoding="utf-8",
-        )
+        if any(s.text.strip() for s in fresh_segs) or not segments:
+            segments = fresh_segs
+            transcript_file.write_text(
+                json.dumps([s.model_dump() for s in segments], ensure_ascii=False),
+                encoding="utf-8",
+            )
     return vid, vcache, segments, meta
 
 
