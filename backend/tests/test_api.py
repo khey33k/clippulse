@@ -80,3 +80,70 @@ def test_api_token_enforced_when_configured(client, monkeypatch):
 def test_no_token_means_open_local_mode(client, monkeypatch):
     monkeypatch.delenv("CLIPPULSE_API_TOKEN", raising=False)
     assert client.get("/api/clips").status_code == 200
+
+
+def test_config_router_read_endpoints(client, monkeypatch):
+    monkeypatch.delenv("CLIPPULSE_API_TOKEN", raising=False)
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    body = health.json()
+    assert body["status"] == "ok"
+    assert "ai_provider" in body
+    assert "ffmpeg" in body
+    assert "yt_dlp" in body
+    assert body["version"] == "3.0.0"
+
+    net = client.get("/api/network/info")
+    assert net.status_code == 200
+    assert "lan_ip" in net.json()
+
+    stats = client.get("/api/storage/stats")
+    assert stats.status_code == 200
+    assert "total_app_mb" in stats.json()
+    assert "disk_free_gb" in stats.json()
+
+
+def test_assets_router_endpoints_and_validation(client, monkeypatch):
+    monkeypatch.delenv("CLIPPULSE_API_TOKEN", raising=False)
+    assert client.get("/api/music/custom").status_code == 200
+    assert client.delete("/api/music/custom/invalid_preset").status_code == 400
+    assert client.get("/api/retention/status").status_code == 200
+    assert client.get("/api/assets/core-audio").status_code == 200
+
+
+def test_jobs_router_ideas_trends_and_404(client, monkeypatch):
+    monkeypatch.delenv("CLIPPULSE_API_TOKEN", raising=False)
+    assert client.get("/api/morale/ideas").status_code == 200
+    assert client.get("/api/story/ideas").status_code == 200
+    assert client.get("/api/trends").status_code == 200
+    assert client.get("/api/jobs/nonexistent-job-id").status_code == 404
+
+
+def test_clips_router_validation_and_404(client, monkeypatch):
+    monkeypatch.delenv("CLIPPULSE_API_TOKEN", raising=False)
+    assert client.get("/api/clips").status_code == 200
+    # Invalid clip_id rejected before touching filesystem
+    assert client.get("/api/clips/bad!id/subtitles").status_code == 400
+    assert client.get("/api/clips/bad!id/download").status_code == 400
+    assert client.delete("/api/clips/bad!id").status_code == 400
+    # Valid-format nonexistent clip returns 404
+    assert client.get("/api/clips/clip-missing999/download").status_code == 404
+    assert client.post(
+        "/api/clips/clip-missing999/edit",
+        json={"title": "Test", "hook_text": "HOOK TEST", "rerender_video": False},
+    ).status_code == 404
+
+
+def test_schedule_router_read_and_404(client, monkeypatch):
+    monkeypatch.delenv("CLIPPULSE_API_TOKEN", raising=False)
+    sched = client.get("/api/schedule")
+    assert sched.status_code == 200
+    data = sched.json()
+    assert "items" in data and "upcoming_peaks" in data and "config" in data
+
+    cfg = client.get("/api/publish/config")
+    assert cfg.status_code == 200
+    assert "timezone" in cfg.json()
+
+    assert client.patch("/api/schedule/sched-missing999", json={"caption_text": "x"}).status_code == 404
+    assert client.post("/api/schedule/sched-missing999/publish-now").status_code == 404

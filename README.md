@@ -28,13 +28,27 @@ Studio web & PWA iPhone 18 Pro **100 % local (0 €)** couplé à un moteur vid�
 │   ├── lib/audioPreview.ts     # Préécoute Web Audio des presets musicaux
 │   ├── data/demoData.ts        # Presets, styles karaoké, extractYoutubeId()
 │   ├── types/clip.ts           # Contrats TypeScript complets
-│   └── components/             # CreateView, ClipsView, ClipEditorModal, ScheduleView,
-│                               # SettingsView, TrendsView, EditCorePanel, StoryStudioPanel,
-│                               # MoraleStudioPanel, MusicBreakdownPanel, LivePhonePreview
+│   └── components/             # CreateView (shell 5 modes), BestMomentsPanel, BatchSeriesPanel,
+│                               # EditCorePanel, StoryStudioPanel, MoraleStudioPanel,
+│                               # MusicBreakdownPanel, LivePhonePreview, ClipsView,
+│                               # ClipEditorModal, ScheduleView, SettingsView, TrendsView
 └── backend/                    # Backend FastAPI (Uvicorn, port 8000)
-    ├── main.py                 # Routes REST, pipelines async, gestion cache/stockage
-    ├── models.py               # Modèles Pydantic v2
+    ├── main.py                 # Point d'entrée FastAPI, middleware API token, montage /media
+    ├── models.py               # Modèles Pydantic v2 & validateurs YouTube
+    ├── core/
+    │   └── state.py            # Répertoires, verrous, persistance atomique, cache source & scheduler
+    ├── pipelines/
+    │   ├── video_pipelines.py  # Pipelines async : Meilleurs Moments, Décryptage Clip, Edit/Core
+    │   └── story_pipelines.py  # Pipelines async : Histoire Voix Off, Morale 2D, Série Batch
+    ├── routers/
+    │   ├── config.py           # /api/health, clés IA, cookies YouTube, LAN & nettoyage disque
+    │   ├── assets.py           # Musiques perso, split-screen rétention, audio Edit/Core
+    │   ├── jobs.py             # Idées IA, tendances & lancement/suivi des jobs
+    │   ├── clips.py            # Liste, édition, sous-titres, hooks A/B, cover, QR & téléchargement
+    │   └── schedule.py         # Planning 1/jour, auto-queue & canaux de publication
+    ├── tests/                  # Suite pytest (sécurité, API/routeurs, analyzer, scheduler, jump-cuts)
     └── services/
+        ├── security.py         # URL YouTube canoniques, anti-SSRF webhooks, .env & uploads bornés
         ├── youtube.py          # yt-dlp (cookies, JS runtime, découpe chirurgicale, VTT)
         ├── analyzer.py         # Scoring viral (Gemini 2.5 Flash / OpenAI / heuristique)
         ├── editor.py           # Montage FFmpeg 9:16, ASS/PNG karaoké, Auto-Ducking
@@ -82,8 +96,8 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 npx tsc --noEmit --noUnusedLocals --noUnusedParameters
 npm run build
 
-# Syntaxe Python backend
-backend/.venv/bin/python -m py_compile backend/main.py backend/models.py backend/services/*.py
+# Syntaxe Python backend (tous les modules)
+backend/.venv/bin/python -m compileall -q backend/main.py backend/models.py backend/core backend/pipelines backend/routers backend/services backend/tests
 ```
 
 ---

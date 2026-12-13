@@ -1,0 +1,350 @@
+"""Clip library endpoints: listing, editing/re-rendering, subtitles, A/B hooks, cover, QR, download, delete."""
+
+import json
+import os
+import shutil
+import time
+import uuid
+from pathlib import Path
+from typing import List
+
+from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import FileResponse
+
+from core.state import (
+    CACHE_DIR,
+    CLIPS_DIR,
+    CLIP_SOURCES_DIR,
+    COVERS_DIR,
+    INDEX_LOCK,
+    THUMBS_DIR,
+    WORK_DIR,
+    ensure_cached_source,
+    is_complete_av_file,
+    load_saved_clips,
+    save_clips_index,
+    validate_clip_id,
+)
+from models import EditClipRequest, TranscriptSegment
+from services.editor import render_tiktok_clip
+from services.retention_bg import resolve_retention_bg_video
+from services.viral_pack import (
+    detect_lan_ip,
+    generate_ab_hooks,
+    generate_clip_cover_jpg,
+    generate_qr_png_bytes,
+)
+from services.youtube import extract_video_id
+
+router = APIRouter(tags=["clips"])
+
+
+@router.get("/api/clips")
+def list_clips():
+    return {"clips": [c.model_dump() for c in load_saved_clips()]}
+
+
+@router.get("/api/clips/{clip_id}/subtitles")
+def get_clip_subtitles(clip_id: str):
+    """Returns clip-local 0-based subtitle lines for instant inline editing."""
+    validate_clip_id(clip_id)
+    sub_file = CLIP_SOURCES_DIR / f"{clip_id}.json"
+    if sub_file.exists():
+        try:
+            return {"subtitles": json.loads(sub_file.read_text(encoding="utf-8"))}
+        except Exception:
+            pass
+    clips = load_saved_clips()
+    clip = next((c for c in clips if c.id == clip_id), None)
+    if clip and clip.source_url:
+        try:
+            vid = extract_video_id(clip.source_url)
+            tf = CACHE_DIR / vid / "transcript.json"
+            if tf.exists():
+                raw = json.loads(tf.read_text(encoding="utf-8"))
+                sliced = [
+                    {
+                        "start": round(max(0.0, float(s["start"]) - clip.start_time), 3),
+                        "end": round(max(0.1, float(s["end"]) - clip.start_time), 3),
+                        "text": s["text"],
+                    }
+                    for s in raw
+                    if float(s["end"]) > clip.start_time - 0.3
+                    and float(s["start"]) < clip.end_time + 0.3
+                ]
+                return {"subtitles": sliced}
+        except Exception:
+            pass
+    return {"subtitles": []}
+
+
+@router.post("/api/clips/{clip_id}/hooks")
+def create_clip_ab_hooks(clip_id: str):
+    validate_clip_id(clip_id)
+    clips = load_saved_clips()
+    clip = next((c for c in clips if c.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+    return generate_ab_hooks(
+        title=clip.title,
+        transcript_excerpt=clip.transcript_excerpt,
+        current_hook=clip.hook_text,
+    )
+
+
+@router.get("/api/clips/{clip_id}/cover")
+def get_clip_cover(clip_id: str):
+    validate_clip_id(clip_id)
+    clips = load_saved_clips()
+    clip = next((c for c in clips if c.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+    thumb_path = THUMBS_DIR / f"{clip_id}.jpg"
+    cover_path = COVERS_DIR / f"{clip_id}_cover.jpg"
+    generate_clip_cover_jpg(
+        thumb_path=thumb_path if thumb_path.exists() else None,
+        title=clip.title,
+        hook_text=clip.hook_text,
+        watermark_text=clip.watermark_text,
+        out_jpg=cover_path,
+    )
+    return FileResponse(
+        path=str(cover_path),
+        media_type="image/jpeg",
+        filename=f"cover-{clip_id}.jpg",
+    )
+
+
+@router.get("/api/clips/{clip_id}/download")
+def download_clip_file(clip_id: str):
+    validate_clip_id(clip_id)
+    mp4_path = CLIPS_DIR / f"{clip_id}.mp4"
+    if not mp4_path.exists():
+        raise HTTPException(status_code=404, detail="Fichier MP4 introuvable")
+    return FileResponse(
+        path=str(mp4_path),
+        media_type="video/mp4",
+        filename=f"clippulse-{clip_id}.mp4",
+    )
+
+
+@router.get("/api/clips/{clip_id}/qr")
+def get_clip_qr(clip_id: str):
+    validate_clip_id(clip_id)
+    mp4_path = CLIPS_DIR / f"{clip_id}.mp4"
+    if not mp4_path.exists():
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+    lan_ip = detect_lan_ip()
+    public_base = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    api_port = os.getenv("PORT", "8000")
+    base = public_base or f"http://{lan_ip}:{api_port}"
+    dl_url = f"{base}/api/clips/{clip_id}/download"
+    png_bytes = generate_qr_png_bytes(dl_url)
+    return Response(content=png_bytes, media_type="image/png")
+
+
+@router.post("/api/clips/{clip_id}/edit")
+def edit_clip(clip_id: str, req: EditClipRequest):
+    validate_clip_id(clip_id)
+    clips = load_saved_clips()
+    idx = next((i for i, c in enumerate(clips) if c.id == clip_id), None)
+    if idx is None:
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+
+    clip = clips[idx]
+    new_start = req.start_time if req.start_time is not None else clip.start_time
+    new_end = req.end_time if req.end_time is not None else clip.end_time
+    if new_end <= new_start + 3:
+        raise HTTPException(
+            status_code=400,
+            detail="La fin du clip doit être au moins 3s après le début.",
+        )
+
+    saved_subs = CLIP_SOURCES_DIR / f"{clip_id}.json"
+    if req.custom_subtitles is not None:
+        CLIP_SOURCES_DIR.mkdir(parents=True, exist_ok=True)
+        saved_subs.write_text(
+            json.dumps(
+                [s.model_dump() for s in req.custom_subtitles], ensure_ascii=False
+            ),
+            encoding="utf-8",
+        )
+
+    new_duration = clip.duration
+    video_url = clip.video_url
+    thumb_url = clip.thumbnail_url
+
+    if req.rerender_video:
+        if clip.montage_mode != "best_moments":
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Le re-montage vidéo complet est réservé aux clips « Meilleurs Moments » "
+                    "pour ne pas écraser ton montage spécial (Edit/Core, Morale 2D, Histoire ou Décryptage). "
+                    "Utilise « Sauvegarder texte seul » pour modifier le titre, la légende et les hashtags."
+                ),
+            )
+
+        edit_work_dir = WORK_DIR / f"edit-{uuid.uuid4().hex[:8]}"
+        edit_work_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+            out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+            tmp_mp4 = edit_work_dir / f"{clip_id}.mp4"
+            tmp_thumb = edit_work_dir / f"{clip_id}.jpg"
+            saved_slice = CLIP_SOURCES_DIR / f"{clip_id}.mp4"
+
+            retention_bg_path = (
+                resolve_retention_bg_video(
+                    req.retention_bg, req.retention_bg_url, edit_work_dir
+                )
+                if req.retention_bg != "none"
+                else None
+            )
+
+            trim_unchanged = (
+                abs(new_start - clip.start_time) < 0.25
+                and abs(new_end - clip.end_time) < 0.25
+            )
+
+            source_video: Path
+            segments: List[TranscriptSegment]
+            render_start: float
+            render_end: float
+
+            if saved_slice.exists() and is_complete_av_file(saved_slice) and trim_unchanged:
+                source_video = saved_slice
+                render_start = 0.0
+                render_end = max(4.0, clip.end_time - clip.start_time)
+                if req.custom_subtitles is not None:
+                    segments = req.custom_subtitles
+                elif saved_subs.exists():
+                    try:
+                        segments = [
+                            TranscriptSegment(**s)
+                            for s in json.loads(saved_subs.read_text(encoding="utf-8"))
+                        ]
+                    except Exception:
+                        segments = []
+                else:
+                    segments = []
+            else:
+                try:
+                    if not clip.source_url:
+                        raise RuntimeError("NO_SOURCE_URL")
+                    source_video, segments, _meta = ensure_cached_source(
+                        clip.source_url, edit_work_dir
+                    )
+                    render_start = new_start
+                    render_end = new_end
+                    if req.custom_subtitles is not None:
+                        segments = [
+                            TranscriptSegment(
+                                start=round(new_start + s.start, 3),
+                                end=round(new_start + s.end, 3),
+                                text=s.text,
+                            )
+                            for s in req.custom_subtitles
+                        ]
+                except Exception:
+                    if not out_mp4.exists():
+                        raise
+                    local_copy = edit_work_dir / "existing_clip.mp4"
+                    shutil.copy2(out_mp4, local_copy)
+                    source_video = local_copy
+                    render_start = 0.0
+                    render_end = max(4.0, clip.duration)
+                    segments = (
+                        req.custom_subtitles if req.custom_subtitles is not None else []
+                    )
+
+            _, _, new_duration = render_tiktok_clip(
+                source_video=source_video,
+                segments=segments,
+                start_time=render_start,
+                end_time=render_end,
+                output_mp4=tmp_mp4,
+                output_thumb=tmp_thumb,
+                caption_style=req.caption_style,
+                framing_mode=req.framing_mode,
+                pacing_speed=req.pacing_speed,
+                hook_text=req.hook_text,
+                add_hook_banner=req.title_overlay_mode != "none",
+                title_overlay_mode=req.title_overlay_mode,
+                watermark_text=req.watermark_text,
+                auto_zoom=True,
+                enhance_audio=True,
+                work_dir=edit_work_dir,
+                music_preset=req.music_preset,
+                music_volume=req.music_volume,
+                music_auto_duck=req.music_auto_duck,
+                add_sfx_hook=True,
+                clip_title=req.title,
+                emotion_score=clip.score_breakdown.emotion,
+                pacing_score=clip.score_breakdown.pacing,
+                retention_bg_video=retention_bg_path,
+            )
+            if not tmp_mp4.exists() or tmp_mp4.stat().st_size < 10000:
+                raise RuntimeError("Le fichier MP4 re-rendu est vide ou incomplet.")
+            shutil.move(str(tmp_mp4), str(out_mp4))
+            if tmp_thumb.exists() and tmp_thumb.stat().st_size > 500:
+                shutil.move(str(tmp_thumb), str(out_thumb))
+
+            bust = int(time.time())
+            video_url = f"/media/clips/{clip_id}.mp4?v={bust}"
+            if out_thumb.exists():
+                thumb_url = f"/media/thumbs/{clip_id}.jpg?v={bust}"
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Erreur lors du re-montage : {exc}"
+            )
+        finally:
+            shutil.rmtree(edit_work_dir, ignore_errors=True)
+
+    with INDEX_LOCK:
+        latest_clips = load_saved_clips()
+        latest_idx = next((i for i, c in enumerate(latest_clips) if c.id == clip_id), None)
+        if latest_idx is None:
+            raise HTTPException(status_code=404, detail="Clip introuvable")
+        updated = latest_clips[latest_idx].model_copy(
+            update={
+                "title": req.title.strip() or clip.title,
+                "hook_text": req.hook_text.strip(),
+                "title_overlay_mode": req.title_overlay_mode,
+                "watermark_text": req.watermark_text.strip(),
+                "caption_text": req.caption_text,
+                "hashtags": req.hashtags,
+                "caption_style": req.caption_style,
+                "framing_mode": req.framing_mode,
+                "music_preset": req.music_preset,
+                "start_time": round(new_start, 2),
+                "end_time": round(new_end, 2),
+                "duration": new_duration,
+                "video_url": video_url,
+                "thumbnail_url": thumb_url,
+            }
+        )
+        latest_clips[latest_idx] = updated
+        save_clips_index(latest_clips)
+    return {"clip": updated.model_dump()}
+
+
+@router.delete("/api/clips/{clip_id}")
+def delete_clip(clip_id: str):
+    validate_clip_id(clip_id)
+    with INDEX_LOCK:
+        clips = load_saved_clips()
+        remaining = [c for c in clips if c.id != clip_id]
+        save_clips_index(remaining)
+    for p in (
+        CLIPS_DIR / f"{clip_id}.mp4",
+        THUMBS_DIR / f"{clip_id}.jpg",
+        CLIP_SOURCES_DIR / f"{clip_id}.mp4",
+        CLIP_SOURCES_DIR / f"{clip_id}.json",
+        COVERS_DIR / f"{clip_id}_cover.jpg",
+    ):
+        if p.exists():
+            p.unlink(missing_ok=True)
+    return {"deleted": clip_id}
