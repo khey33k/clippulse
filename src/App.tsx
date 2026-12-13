@@ -149,6 +149,7 @@ const DEFAULT_SATISFYING_CONFIG: SatisfyingConfig = {
   musicStyle: "youtube_sound",
   musicYoutubeUrl: "",
   audioStartSec: -1,
+  audioGateEffect: true,
   bounceSfx: false,
   watermarkText: "@clip.rd",
 };

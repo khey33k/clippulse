@@ -478,6 +478,7 @@ def run_satisfying_pipeline(job_id: str, req: CreateSatisfyingJobRequest) -> Non
             output_mp4=out_mp4,
             output_thumb=out_thumb,
             work_dir=job_work_dir,
+            audio_gate_effect=req.audio_gate_effect,
         )
 
         mapped_music = (

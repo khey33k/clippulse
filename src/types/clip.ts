@@ -56,6 +56,7 @@ export interface SatisfyingConfig {
   musicStyle: CoreMusicStyle;
   musicYoutubeUrl: string;
   audioStartSec: number; // -1 = auto refrain/drop
+  audioGateEffect: boolean;
   bounceSfx: boolean;
   watermarkText: string;
 }

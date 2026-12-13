@@ -1,17 +1,21 @@
 """Tests unitaires pour le moteur Balle Satisfaisante / Ring Breaker (backend/services/satisfying_engine.py)."""
+import shutil
 import sys
 import wave
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from models import CreateSatisfyingJobRequest  # noqa: E402
 from services.satisfying_engine import (  # noqa: E402
+    _build_gated_satisfying_audio,
     _clean_song_reveal_title,
     _prerender_finale_overlay,
     _synthesize_bounce_ticks_wav,
+    synthesize_hard_edit_beat,
 )
 
 
@@ -47,9 +51,43 @@ def test_satisfying_job_request_validates_youtube_sound_url():
     )
     assert ok.ring_count == 1500
     assert ok.music_youtube_url == "https://youtu.be/dQw4w9WgXcQ"
+    assert ok.audio_gate_effect is True
+
+    off = CreateSatisfyingJobRequest(audio_gate_effect=False)
+    assert off.audio_gate_effect is False
 
     with pytest.raises(ValueError):
         CreateSatisfyingJobRequest(
             music_style="youtube_sound",
             music_youtube_url="--exec=id https://youtu.be/dQw4w9WgXcQ",
         )
+
+
+def test_build_gated_satisfying_audio_opens_clarity_in_holes(tmp_path):
+    if shutil.which("ffmpeg") is None and not Path("/opt/homebrew/bin/ffmpeg").exists():
+        pytest.skip("ffmpeg indisponible")
+    bgm = tmp_path / "bgm.wav"
+    synthesize_hard_edit_beat(5.5, bgm, drop_time=0.8, style="phonk_drive")
+    fps = 30
+    dur = 5.0
+    env = np.zeros(int(dur * fps), dtype=np.float32)
+    env[int(1.6 * fps) : int(3.0 * fps)] = 1.0  # ball escapes through a hole!
+    out = _build_gated_satisfying_audio(bgm, 0.0, dur, env, fps, tmp_path / "gated.wav", tmp_path)
+    assert out.exists()
+    with wave.open(str(out), "rb") as wf:
+        sr = wf.getframerate()
+        ch = wf.getnchannels()
+        raw = wf.readframes(wf.getnframes())
+    assert sr == 44100 and ch == 2
+    x = np.frombuffer(raw, dtype="<i2").astype(np.float32).reshape(-1, ch).mean(axis=1) / 32768.0
+    assert abs(len(x) / sr - dur) < 0.15
+
+    def hi_ratio(t0: float, t1: float) -> float:
+        seg = x[int(t0 * sr) : int(t1 * sr)]
+        spec = np.abs(np.fft.rfft(seg))
+        freqs = np.fft.rfftfreq(len(seg), 1.0 / sr)
+        return float(np.sum(spec[freqs > 1800] ** 2) / (np.sum(spec ** 2) + 1e-12))
+
+    trapped_hi = hi_ratio(0.3, 1.3)
+    hole_hi = hi_ratio(1.8, 2.8)
+    assert hole_hi > trapped_hi * 10.0

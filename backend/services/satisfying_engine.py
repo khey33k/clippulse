@@ -482,6 +482,150 @@ def _clean_song_reveal_title(raw_title: str) -> str:
     return clean[:28].upper() if clean else "DEVINE LE SON ?"
 
 
+def _build_gated_satisfying_audio(
+    bgm_path: Path,
+    bgm_offset: float,
+    total_dur: float,
+    clarity_env: np.ndarray,
+    fps: int,
+    out_wav: Path,
+    work_dir: Path,
+) -> Path:
+    """
+    Core viral audio effect (@lecomparo 'Devine le son' mechanic!):
+    - When `clarity_env == 0` (ball trapped bouncing on solid rings): audio is heavily
+      muffled/underwater (2-stage 420Hz lowpass) + warm saturated overdrive (`tanh`) + lower gain!
+    - When `clarity_env == 1` (ball escapes through a hole OR reaches 0 finale): audio
+      snaps WIDE OPEN into 100% crystal-clear, full-volume, full-spectrum HD music!
+    """
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    clean_wav = work_dir / "sat_clean.wav"
+    trapped_wav = work_dir / "sat_trapped.wav"
+
+    in_args: List[str] = ["-stream_loop", "-1"]
+    if bgm_offset > 0.05:
+        in_args.extend(["-ss", f"{bgm_offset:.2f}"])
+    in_args.extend(["-i", str(bgm_path)])
+
+    # 1. Crystal-clear mastered version (IMPORTANT: aresample=44100 MUST come AFTER loudnorm,
+    #    because FFmpeg's loudnorm internally upsamples to 192 kHz!)
+    r_clean = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            *in_args,
+            "-t",
+            f"{total_dur + 0.15:.3f}",
+            "-vn",
+            "-af",
+            f"loudnorm=I=-14:TP=-1.5:LRA=11,aresample=44100,aformat=channel_layouts=stereo,atrim=0:{total_dur:.3f}",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            str(clean_wav),
+        ],
+        capture_output=True,
+        check=False,
+        timeout=45,
+    )
+    if r_clean.returncode != 0 or not clean_wav.exists():
+        return bgm_path
+
+    # 2. Heavily muffled + low-pass trapped version (kills vocal/treble clarity until ball hits a hole!)
+    r_trap = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-i",
+            str(clean_wav),
+            "-af",
+            "highpass=f=60,lowpass=f=390,lowpass=f=450,aresample=44100,aformat=channel_layouts=stereo",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            str(trapped_wav),
+        ],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if r_trap.returncode != 0 or not trapped_wav.exists():
+        return clean_wav
+
+    try:
+        with wave.open(str(clean_wav), "rb") as wf:
+            n_ch = wf.getnchannels()
+            sr = wf.getframerate()
+            raw_c = wf.readframes(wf.getnframes())
+        with wave.open(str(trapped_wav), "rb") as wf:
+            raw_t = wf.readframes(wf.getnframes())
+
+        c_arr = np.frombuffer(raw_c, dtype="<i2").astype(np.float32) / 32768.0
+        t_arr = np.frombuffer(raw_t, dtype="<i2").astype(np.float32) / 32768.0
+        n_samp = min(len(c_arr), len(t_arr)) // max(1, n_ch)
+        if n_samp < sr:
+            return clean_wav
+
+        c_st = c_arr[: n_samp * n_ch].reshape(n_samp, n_ch)
+        t_st = t_arr[: n_samp * n_ch].reshape(n_samp, n_ch)
+
+        # Warm saturated overdrive on the muffled/trapped signal ("comme saturée / étouffée"!)
+        # Boosted fuzzy bass + soft-clipped saturation + controlled RMS (~0.10-0.13) so clear hole passages
+        # POP unmistakably in both clarity (highs) and loudness (~0.18-0.24), just like @lecomparo!
+        trapped_sat = np.tanh(t_st * 4.6) * 0.34
+
+        # Smooth per-frame clarity gate with snappy attack (~35ms) and smooth release (~150ms)
+        n_f = len(clarity_env)
+        smooth_f = np.zeros(n_f, dtype=np.float32)
+        cur = float(clarity_env[0]) if n_f > 0 else 0.0
+        for fi in range(n_f):
+            tgt = float(clarity_env[fi])
+            if tgt > cur:
+                cur += (tgt - cur) * 0.65  # Fast snap open when ball enters a hole!
+            else:
+                cur += (tgt - cur) * 0.24  # Smooth close back into saturated/muffled on solid wall!
+            smooth_f[fi] = cur
+
+        # Upsample smooth 30fps gate to 44.1kHz sample-accurate envelope (zero clicks!)
+        frame_times = np.arange(n_f, dtype=np.float32) / float(fps)
+        samp_times = np.arange(n_samp, dtype=np.float32) / float(sr)
+        gate = np.interp(samp_times, frame_times, smooth_f).astype(np.float32)[:, None]
+
+        mixed = trapped_sat * (1.0 - gate) + (c_st * 0.98) * gate
+
+        # Clean fade-in & fade-out
+        fade_in = np.minimum(1.0, samp_times / 0.12)
+        fade_out = np.where(
+            samp_times > (total_dur - 0.85),
+            np.maximum(0.0, (total_dur - samp_times) / 0.85),
+            1.0,
+        )
+        env = (fade_in * fade_out).astype(np.float32)[:, None]
+        final = np.clip(np.tanh(mixed * 1.05) * env, -0.97, 0.97)
+        pcm = (final * 32767.0).astype("<i2")
+
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(out_wav), "wb") as wf:
+            wf.setnchannels(n_ch)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm.tobytes())
+        return out_wav
+    finally:
+        clean_wav.unlink(missing_ok=True)
+        trapped_wav.unlink(missing_ok=True)
+
+
 def render_satisfying_ring_video(
     ring_count: int,
     target_duration: int,
@@ -498,6 +642,7 @@ def render_satisfying_ring_video(
     output_mp4: Path,
     output_thumb: Path,
     work_dir: Path,
+    audio_gate_effect: bool = True,
 ) -> Tuple[Path, Path, float, str]:
     """
     Renders a hypnotic 1080x1920 30fps Satisfying Ball Escape / Ring Breaker TikTok video
@@ -586,7 +731,10 @@ def render_satisfying_ring_video(
     ball_glow_rgb[:, :, 1] = np.clip(outer_g * 165.0 + core_g * 255.0, 0, 255)
     ball_glow_rgb[:, :, 2] = np.clip(outer_g * 55.0 + core_g * 255.0, 0, 255)
 
-    # 3. Physics State & Dynamic Climax-Locked Ring Shredding
+    # 3. Physics State & Dynamic Hole-Escape + Audio Clarity Gate!
+    # Core mechanic: ball bounces inside solid rings (audio muffled/saturated, clarity=0),
+    # physically flies THROUGH the gap when hitting a hole (shredding rings, audio 100% CLEAR, clarity=1!),
+    # then gets caught by the next solid arc until it finds the next hole — and explodes CLEAR at 0!
     rng = np.random.default_rng(2026)
     ball_r = 10.5 * scale
     bx, by = float(cx) + 18.0 * scale, float(cy) - 48.0 * scale
@@ -596,6 +744,11 @@ def render_satisfying_ring_video(
 
     broken_rings = 0
     broken_smooth = 0.0
+    escape_timer = 0.0        # > 0 while ball is actively flying through a hole shredding rings!
+    escape_cooldown = 0.0     # guarantees alternating muffled-bounce <-> clear-hole-escape cycles!
+    escape_rate = 0.0         # rings/sec shredded during current hole-escape streak
+    clarity_env = np.zeros(n_frames, dtype=np.float32)
+
     # Sparks during action: [x, y, vx, vy, life, max_life, r, g, b]
     sparks: List[List[float]] = []
     # Finale confetti squiggles & expanding shockwaves
@@ -606,8 +759,8 @@ def render_satisfying_ring_video(
 
     # Spiral geometry parameters
     n_arms = 2 if spiral_style in ("zigzag_vortex", "double_helix") else 1
-    gap_arc = 1.22 if n_arms == 2 else 1.55  # radians per opening
-    base_omega = 1.35  # rad/s rotation
+    gap_arc = 1.18 if n_arms == 2 else 1.48  # radians per opening
+    base_omega = 1.38  # rad/s rotation
     twist_base = 0.024 if spiral_style == "zigzag_vortex" else (0.038 if spiral_style == "double_helix" else 0.008)
 
     # Counter render cache (only re-render Pillow text when integer value changes!)
@@ -697,18 +850,49 @@ def render_satisfying_ring_video(
                 cur_twist = twist_base * (1.0 + 0.18 * math.sin(t * 0.65))
                 rot_angle = t * base_omega + 0.25 * math.sin(t * 0.45)
 
-                # Sub-stepped 2D physics (4 substeps/frame for rock-solid smooth trajectory!)
+                # Sub-stepped 2D physics (4 substeps/frame) with REAL HOLE ESCAPE & AUDIO CLARITY GATE!
                 sub_dt = dt / 4.0
                 prog = fi / float(max(1, action_frames - 1))
-                # S-shaped pacing curve: reaches ~65 rings at 88% so the viewer watches the outer
-                # stack physically collapse inward (120 -> 50 -> 16 -> 5 -> 1 -> 0) for max dopamine!
-                if prog < 0.88:
-                    u_p = prog / 0.88
-                    target_broken = int((total_rings - min(65, max(18, total_rings // 18))) * (u_p ** 1.08))
+                # Pre-finale suspense window (prog 0.87..0.96): ball bounces trapped on the last ~35 rings
+                # with muffled/saturated audio, then SMASHES the final gap (1 -> 0) into CRYSTAL CLEAR explosion!
+                in_pre_finale_suspense = 0.87 <= prog < 0.96
+                if prog < 0.87:
+                    u_p = prog / 0.87
+                    target_broken = int((total_rings - min(48, max(16, total_rings // 24))) * (u_p ** 1.05))
+                elif prog < 0.96:
+                    u_sus = (prog - 0.87) / 0.09
+                    base_b = total_rings - min(48, max(16, total_rings // 24))
+                    target_broken = int(base_b + (min(48, max(16, total_rings // 24)) - 8) * (u_sus ** 1.4))
                 else:
-                    u_tail = (prog - 0.88) / 0.12
-                    base_b = total_rings - min(65, max(18, total_rings // 18))
-                    target_broken = int(base_b + (total_rings - base_b) * (u_tail ** 0.92))
+                    u_end = (prog - 0.96) / 0.04
+                    target_broken = int((total_rings - 8) + 8 * u_end)
+
+                escape_cooldown = max(0.0, escape_cooldown - dt)
+                frame_in_hole = False
+
+                if escape_timer > 0.0:
+                    # Ball is actively flying THROUGH a hole corridor -> shred rings & UNLOCK CLEAR MUSIC!
+                    escape_timer = max(0.0, escape_timer - dt)
+                    frame_in_hole = True
+                    shred_now = max(1, int(round(escape_rate * dt)))
+                    max_allowed = (total_rings - 6) if fi < action_frames - 12 else total_rings
+                    shred_now = min(shred_now, max(0, max_allowed - broken_rings))
+                    if shred_now > 0:
+                        broken_rings += shred_now
+                        active_col = ring_colors[min(total_rings - 1, broken_rings)]
+                        if fi % 2 == 0:
+                            tick_events.append((t, 0.72 + 0.25 * bass, tick_counter))
+                            tick_counter += 1
+                            hit_ang = math.atan2(by - cy, bx - cx)
+                            for _sp in range(6):
+                                ang = hit_ang + float(rng.uniform(-0.75, 0.75))
+                                sp_v = float(rng.uniform(130.0, 390.0)) * scale
+                                sparks.append([
+                                    bx, by,
+                                    math.cos(ang) * sp_v, math.sin(ang) * sp_v,
+                                    0.0, float(rng.uniform(0.24, 0.52)),
+                                    float(active_col[0]), float(active_col[1]), float(active_col[2]),
+                                ])
 
                 for _ in range(4):
                     vy += gravity * sub_dt
@@ -717,62 +901,83 @@ def render_satisfying_ring_video(
                     rx = bx - cx
                     ry = by - cy
                     dist = math.hypot(rx, ry)
-                    max_r = cur_r_arena - ball_r
-                    if dist >= max_r and dist > 1e-4:
-                        nx, ny = rx / dist, ry / dist
-                        bx = cx + nx * max_r
-                        by = cy + ny * max_r
-                        # Reflect velocity with energetic bounce + slight spin angle
-                        vn = vx * nx + vy * ny
-                        if vn > 0.0:
-                            vx -= 2.02 * vn * nx
-                            vy -= 2.02 * vn * ny
-                            tang = float(rng.uniform(-42.0, 42.0)) * scale
-                            vx += -ny * tang
-                            vy += nx * tang
-                        spd = math.hypot(vx, vy)
-                        min_spd = (420.0 + 160.0 * prog) * scale
-                        max_spd = (760.0 + 200.0 * prog) * scale
-                        if spd < min_spd and spd > 1e-3:
-                            vx *= min_spd / spd
-                            vy *= min_spd / spd
-                        elif spd > max_spd:
-                            vx *= max_spd / spd
-                            vy *= max_spd / spd
 
+                    # Allow ball to physically push PAST cur_r_arena into the black hole corridor when escaping!
+                    allow_outer = (cur_r_arena + 30.0 * scale) if escape_timer > 0.0 else (cur_r_arena - ball_r)
+                    if dist >= allow_outer and dist > 1e-4:
+                        nx, ny = rx / dist, ry / dist
                         hit_theta = math.atan2(ry, rx) % (2.0 * np.pi)
                         inner_rot = (rot_angle + broken_rings * cur_twist) % (2.0 * np.pi)
                         arm_span = (2.0 * np.pi) / float(n_arms)
                         rel_a = (hit_theta - inner_rot) % arm_span
-
                         in_gap = rel_a < gap_arc
                         deficit = max(0, target_broken - broken_rings)
-                        if in_gap or deficit > max(6, total_rings * 0.025):
-                            if prog >= 0.88:
-                                # Dramatic visible final countdown: 60 -> 34 -> 16 -> 5 -> 1 -> 0!
-                                burst = max(1, min(6, int(round(deficit * 0.55)) + 1))
-                            else:
-                                burst = max(3, int(round(deficit * 0.48)) + int(rng.integers(2, 8)))
-                            if fi < action_frames - 14:
-                                burst = min(burst, max(1, (total_rings - 4) - broken_rings))
-                            else:
-                                burst = min(burst, total_rings - broken_rings)
-                            if burst > 0:
-                                broken_rings += burst
-                                active_col = ring_colors[min(total_rings - 1, broken_rings)]
-                                tick_events.append((t, 0.7 + 0.3 * bass, tick_counter))
-                                tick_counter += 1
-                                for _sp in range(min(14, 5 + burst // 3)):
-                                    ang = hit_theta + float(rng.uniform(-0.85, 0.85))
-                                    sp_v = float(rng.uniform(110.0, 420.0)) * scale
-                                    sparks.append([
-                                        bx, by,
-                                        math.cos(ang) * sp_v, math.sin(ang) * sp_v,
-                                        0.0, float(rng.uniform(0.28, 0.62)),
-                                        float(active_col[0]), float(active_col[1]), float(active_col[2]),
-                                    ])
+
+                        if (
+                            escape_timer <= 0.0
+                            and escape_cooldown <= 0.0
+                            and not in_pre_finale_suspense
+                            and (in_gap or deficit > max(28, total_rings * 0.06))
+                        ):
+                            # ENTER HOLE-ESCAPE STREAK! Ball shoots past the inner ring & audio opens CRYSTAL CLEAR!
+                            streak_dur = float(rng.uniform(0.45, 0.92))
+                            escape_timer = streak_dur
+                            escape_cooldown = streak_dur + float(rng.uniform(0.45, 0.95))
+                            want_shred = max(14, int(deficit * 1.35) + int(rng.integers(12, 36)))
+                            escape_rate = want_shred / max(0.25, streak_dur)
+                            frame_in_hole = True
+                            # Slight outward push into the gap corridor
+                            bx = cx + nx * (cur_r_arena + 6.0 * scale)
+                            by = cy + ny * (cur_r_arena + 6.0 * scale)
+                            vx = vx * 0.65 + nx * (140.0 * scale)
+                            vy = vy * 0.65 + ny * (140.0 * scale)
+                            active_col = ring_colors[min(total_rings - 1, broken_rings)]
+                            for _sp in range(10):
+                                ang = hit_theta + float(rng.uniform(-0.8, 0.8))
+                                sp_v = float(rng.uniform(140.0, 440.0)) * scale
+                                sparks.append([
+                                    bx, by,
+                                    math.cos(ang) * sp_v, math.sin(ang) * sp_v,
+                                    0.0, float(rng.uniform(0.25, 0.55)),
+                                    float(active_col[0]), float(active_col[1]), float(active_col[2]),
+                                ])
+                        elif escape_timer > 0.0:
+                            # Ball is actively riding inside the open gap corridor -> bounce smoothly off the outer gap rim!
+                            bx = cx + nx * allow_outer
+                            by = cy + ny * allow_outer
+                            vn = vx * nx + vy * ny
+                            if vn > 0.0:
+                                vx -= 1.65 * vn * nx
+                                vy -= 1.65 * vn * ny
+                                tang = float(rng.uniform(-55.0, 55.0)) * scale
+                                vx += -ny * tang
+                                vy += nx * tang
                         else:
-                            tick_events.append((t, 0.45, tick_counter))
+                            # SOLID RING BOUNCE! Snap back inside & reflect energetically (music stays saturated/muffled!)
+                            bx = cx + nx * (cur_r_arena - ball_r)
+                            by = cy + ny * (cur_r_arena - ball_r)
+                            vn = vx * nx + vy * ny
+                            if vn > 0.0:
+                                vx -= 2.02 * vn * nx
+                                vy -= 2.02 * vn * ny
+                                tang = float(rng.uniform(-48.0, 48.0)) * scale
+                                vx += -ny * tang
+                                vy += nx * tang
+                            spd = math.hypot(vx, vy)
+                            min_spd = (430.0 + 160.0 * prog) * scale
+                            max_spd = (760.0 + 190.0 * prog) * scale
+                            if spd < min_spd and spd > 1e-3:
+                                vx *= min_spd / spd
+                                vy *= min_spd / spd
+                            elif spd > max_spd:
+                                vx *= max_spd / spd
+                                vy *= max_spd / spd
+
+                            # During pre-finale suspense, chip 1-2 rings per bounce while keeping audio muffled/tense!
+                            if in_pre_finale_suspense and broken_rings < target_broken:
+                                broken_rings = min(total_rings - 2, broken_rings + max(1, min(3, target_broken - broken_rings)))
+
+                            tick_events.append((t, 0.42, tick_counter))
                             tick_counter += 1
                             for _sp in range(5):
                                 ang = hit_theta + math.pi + float(rng.uniform(-0.75, 0.75))
@@ -784,12 +989,27 @@ def render_satisfying_ring_video(
                                     255.0, 195.0, 95.0,
                                 ])
 
-                # Smooth continuous catch-up during the final 1.2s so 15 -> 8 -> 3 -> 1 -> 0 never skips!
-                if prog >= 0.90 and broken_rings < target_broken:
-                    step_up = max(1, min(4, target_broken - broken_rings))
-                    broken_rings = min(total_rings - (1 if fi < action_frames - 2 else 0), broken_rings + step_up)
+                # Smoothly pull ball back inside cur_r_arena when an escape streak finishes
+                if escape_timer <= 0.0:
+                    rx2, ry2 = bx - cx, by - cy
+                    d2 = math.hypot(rx2, ry2)
+                    max_in = cur_r_arena - ball_r
+                    if d2 > max_in and d2 > 1e-4:
+                        new_d = max(max_in, d2 - 14.0 * scale)
+                        bx = cx + (rx2 / d2) * new_d
+                        by = cy + (ry2 / d2) * new_d
+
+                # Final 0.8s burst through the last rings (12 -> 5 -> 1 -> 0) right into the Finale!
+                if prog >= 0.96:
+                    frame_in_hole = True
+                    if broken_rings < target_broken:
+                        broken_rings = min(total_rings - (1 if fi < action_frames - 2 else 0), target_broken)
                 if fi >= action_frames - 1:
                     broken_rings = total_rings
+                    frame_in_hole = True
+
+                # Record exact per-frame audio clarity gate! (1.0 = CLEAR in hole, 0.0 = MUFFLED/SATURATED on solid rings!)
+                clarity_env[fi] = 1.0 if frame_in_hole else 0.0
 
                 # Smooth continuous inward collapse of the rings!
                 broken_smooth += (float(broken_rings) - broken_smooth) * 0.24
@@ -870,14 +1090,15 @@ def render_satisfying_ring_video(
                     t_col = (int(255 * frac), int(188 * frac), int(92 * frac))
                     cv2.line(frame, p0, p1, t_col, max(1, int(ball_r * 1.15 * frac)), cv2.LINE_AA)
 
-                # Additive Neon Halo + Blazing White Comet Core!
+                # Additive Neon Halo + Blazing White Comet Core (flares brighter when escaping through a hole!)
                 ibx, iby = int(round(bx)), int(round(by))
                 x_s, y_s = max(0, ibx - glow_r), max(0, iby - glow_r)
                 x_e, y_e = min(W, ibx + glow_r + 1), min(H, iby + glow_r + 1)
                 gx_s, gy_s = x_s - (ibx - glow_r), y_s - (iby - glow_r)
                 gx_e, gy_e = gx_s + (x_e - x_s), gy_s + (y_e - y_s)
                 if x_e > x_s and y_e > y_s:
-                    patch = frame[y_s:y_e, x_s:x_e].astype(np.float32) + ball_glow_rgb[gy_s:gy_e, gx_s:gx_e] * (0.95 + 0.25 * bass)
+                    flare = (1.32 if frame_in_hole else 0.92) + 0.25 * bass
+                    patch = frame[y_s:y_e, x_s:x_e].astype(np.float32) + ball_glow_rgb[gy_s:gy_e, gx_s:gx_e] * flare
                     frame[y_s:y_e, x_s:x_e] = np.clip(patch, 0, 255).astype(np.uint8)
 
                 # Trigger Finale the instant remaining hits 0!
@@ -901,7 +1122,8 @@ def render_satisfying_ring_video(
                     # Initial explosive gold shockwave!
                     shockwaves.append([r_arena, 390.0 * scale, float(palette[0][0]), float(palette[0][1]), float(palette[0][2]), 0.95])
             else:
-                # --- EXPLOSIVE AUDIO-REACTIVE FINALE PHASE (EXACT @lecomparo STYLE!) ---
+                # --- EXPLOSIVE AUDIO-REACTIVE FINALE PHASE (100% CRYSTAL CLEAR MUSIC!) ---
+                clarity_env[fi] = 1.0
                 if not finale_triggered:
                     finale_triggered = True
                     finale_start_t = t
@@ -992,7 +1214,7 @@ def render_satisfying_ring_video(
             pass
         raise
 
-    # 5. Master Final Audio (Music + optional subtle ASMR crystal bounce ticks) & Mux!
+    # 5. Master Final Audio: Real Physics-Gated Muffled/Saturated <-> Crystal-Clear Morph + Optional Ticks!
     ticks_wav: Optional[Path] = None
     if bounce_sfx and tick_events:
         ticks_wav = _synthesize_bounce_ticks_wav(total_dur, tick_events, work_dir / "sat_ticks.wav")
@@ -1001,18 +1223,42 @@ def render_satisfying_ring_video(
     fade_out_st = max(0.5, total_dur - 0.85)
 
     if bgm_path is not None and bgm_path.exists():
-        if bgm_offset > 0.05:
-            mux_cmd.extend(["-ss", f"{bgm_offset:.2f}"])
-        mux_cmd.extend(["-stream_loop", "-1", "-t", f"{total_dur + 0.5:.3f}", "-i", str(bgm_path)])
+        if audio_gate_effect:
+            gated_wav = _build_gated_satisfying_audio(
+                bgm_path=bgm_path,
+                bgm_offset=bgm_offset,
+                total_dur=total_dur,
+                clarity_env=clarity_env,
+                fps=fps,
+                out_wav=work_dir / "sat_gated_music.wav",
+                work_dir=work_dir,
+            )
+            mux_cmd.extend(["-i", str(gated_wav)])
+            bgm_already_trimmed = True
+        else:
+            if bgm_offset > 0.05:
+                mux_cmd.extend(["-ss", f"{bgm_offset:.2f}"])
+            mux_cmd.extend(["-stream_loop", "-1", "-t", f"{total_dur + 0.5:.3f}", "-i", str(bgm_path)])
+            bgm_already_trimmed = False
+
         if ticks_wav is not None and ticks_wav.exists():
             mux_cmd.extend(["-i", str(ticks_wav)])
+            bgm_filter = (
+                "[1:a]aresample=44100,aformat=channel_layouts=stereo[bgm];"
+                if bgm_already_trimmed
+                else (
+                    f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.88,"
+                    f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_st:.2f}:d=0.85[bgm];"
+                )
+            )
             af = (
-                f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.88,"
-                f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_st:.2f}:d=0.85[bgm];"
-                f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.32[tk];"
+                f"{bgm_filter}"
+                f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.30[tk];"
                 f"[bgm][tk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
             )
             mux_cmd.extend(["-filter_complex", af, "-map", "0:v:0", "-map", "[aout]"])
+        elif bgm_already_trimmed:
+            mux_cmd.extend(["-map", "0:v:0", "-map", "1:a:0"])
         else:
             af = (
                 f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.92,"

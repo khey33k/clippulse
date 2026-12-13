@@ -384,6 +384,7 @@ export async function startSatisfyingJob(
           ? config.musicYoutubeUrl.trim()
           : "",
       audio_start_sec: config.audioStartSec,
+      audio_gate_effect: config.audioGateEffect,
       bounce_sfx: config.bounceSfx,
       watermark_text: config.watermarkText,
     }),

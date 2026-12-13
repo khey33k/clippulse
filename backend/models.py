@@ -227,6 +227,7 @@ class CreateSatisfyingJobRequest(BaseModel):
     music_style: CoreMusicStyle = "youtube_sound"
     music_youtube_url: str = ""
     audio_start_sec: float = Field(default=-1.0, ge=-1.0, le=300.0)
+    audio_gate_effect: bool = True
     bounce_sfx: bool = False
     watermark_text: str = "@clip.rd"
 

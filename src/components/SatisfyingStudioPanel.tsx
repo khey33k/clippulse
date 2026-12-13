@@ -253,10 +253,10 @@ export function SatisfyingStudioPanel({
           </span>
           <div>
             <h3 className="text-sm font-bold text-white">
-              Son / Musique (Les anneaux réagissent aux basses !)
+              Son / Musique (Saturée sur les anneaux → Nette dans les trous !)
             </h3>
             <p className="text-[11px] text-zinc-400">
-              Colle le lien YouTube d&apos;un son (ex : PNL, Maes, Ninho...) pour le format « Devine le son » ou choisis une ambiance
+              Quand la balle rebondit sur un anneau la musique est étouffée/saturée ; dès qu&apos;elle passe dans un trou (et à 0), le son devient 100 % net !
             </p>
           </div>
         </div>
@@ -377,12 +377,76 @@ export function SatisfyingStudioPanel({
           </div>
         )}
 
-        {/* Inline MP3 Uploader + Bounce SFX toggle */}
-        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        {/* Audio Gate Effect (Saturated on rings -> Crystal Clear in holes!) + Bounce SFX + MP3 Uploader */}
+        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <button
+            type="button"
+            onClick={() =>
+              onChange({ ...config, audioGateEffect: !config.audioGateEffect })
+            }
+            className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
+              config.audioGateEffect
+                ? "border-pulse-pink/55 bg-pulse-pink/10"
+                : "border-white/10 bg-white/[0.03]"
+            }`}
+          >
+            <div>
+              <p className="flex items-center gap-1 text-xs font-bold text-white">
+                <Sparkles className="h-3.5 w-3.5 text-pulse-pink" />
+                Trou = Son Net
+              </p>
+              <p className="text-[10px] text-zinc-400">
+                Saturé sur mur → net au trou
+              </p>
+            </div>
+            <span
+              className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
+                config.audioGateEffect ? "bg-pulse-pink" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 rounded-full bg-white transition ${
+                  config.audioGateEffect ? "translate-x-4" : "translate-x-0"
+                }`}
+              />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChange({ ...config, bounceSfx: !config.bounceSfx })}
+            className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
+              config.bounceSfx
+                ? "border-pulse-cyan/50 bg-pulse-cyan/10"
+                : "border-white/10 bg-white/[0.03]"
+            }`}
+          >
+            <div>
+              <p className="flex items-center gap-1 text-xs font-bold text-white">
+                <Volume2 className="h-3.5 w-3.5 text-pulse-cyan" />
+                Clics ASMR
+              </p>
+              <p className="text-[10px] text-zinc-400">
+                Notes douces aux rebonds
+              </p>
+            </div>
+            <span
+              className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
+                config.bounceSfx ? "bg-pulse-cyan" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 rounded-full bg-white transition ${
+                  config.bounceSfx ? "translate-x-4" : "translate-x-0"
+                }`}
+              />
+            </span>
+          </button>
+
           <div className="flex items-center justify-between gap-2 rounded-2xl border border-pulse-cyan/25 bg-pulse-cyan/[0.04] p-3">
             <div className="min-w-0">
               <p className="truncate text-xs font-bold text-white">
-                Importer un MP3 perso
+                Importer un MP3
               </p>
               <p className="truncate text-[10px] text-zinc-400">
                 {coreAudio?.hasCustomAudio
@@ -422,37 +486,6 @@ export function SatisfyingStudioPanel({
               )}
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => onChange({ ...config, bounceSfx: !config.bounceSfx })}
-            className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
-              config.bounceSfx
-                ? "border-pulse-cyan/50 bg-pulse-cyan/10"
-                : "border-white/10 bg-white/[0.03]"
-            }`}
-          >
-            <div>
-              <p className="flex items-center gap-1 text-xs font-bold text-white">
-                <Volume2 className="h-3.5 w-3.5 text-pulse-cyan" />
-                Clics ASMR aux rebonds
-              </p>
-              <p className="text-[10px] text-zinc-400">
-                Notes douces quand les anneaux cassent
-              </p>
-            </div>
-            <span
-              className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
-                config.bounceSfx ? "bg-pulse-cyan" : "bg-zinc-700"
-              }`}
-            >
-              <span
-                className={`block h-4 w-4 rounded-full bg-white transition ${
-                  config.bounceSfx ? "translate-x-4" : "translate-x-0"
-                }`}
-              />
-            </span>
-          </button>
         </div>
         {audioMsg && (
           <p
