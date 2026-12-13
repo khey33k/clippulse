@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CheckCircle2,
   Cpu,
@@ -6,21 +6,25 @@ import {
   Eye,
   EyeOff,
   Globe,
+  HardDrive,
   KeyRound,
   Music2,
   RefreshCw,
   Server,
   Smartphone,
   Sparkles,
+  Trash2,
   WifiOff,
 } from "lucide-react";
 import {
   checkBackendHealth,
+  cleanupStorage,
+  fetchStorageStats,
   getApiBaseUrl,
   saveAiApiKey,
   setApiBaseUrl,
 } from "@/lib/api";
-import { BackendHealth } from "@/types/clip";
+import { BackendHealth, StorageStats } from "@/types/clip";
 
 interface SettingsViewProps {
   health: BackendHealth;
@@ -39,6 +43,34 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
   const [showKey, setShowKey] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
   const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
+
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [cleaning, setCleaning] = useState(false);
+  const [cleanMsg, setCleanMsg] = useState<string | null>(null);
+
+  const loadStorage = async () => {
+    const st = await fetchStorageStats();
+    if (st) setStorageStats(st);
+  };
+
+  useEffect(() => {
+    if (health.status === "ok") {
+      loadStorage();
+    }
+  }, [health.status]);
+
+  const handleCleanup = async (target: "cache" | "old_clips") => {
+    setCleaning(true);
+    setCleanMsg(null);
+    const res = await cleanupStorage(target);
+    setCleaning(false);
+    if (res) {
+      setStorageStats(res.stats);
+      setCleanMsg(
+        `✓ ${res.freedMb.toFixed(0)} Mo libérés ! Espace libre sur ton Mac : ${res.stats.diskFreeGb} Go.`
+      );
+    }
+  };
 
   const handleSaveAndTest = async () => {
     setTesting(true);
@@ -219,6 +251,71 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
           Activation immédiate sans redémarrer.
         </p>
       </section>
+
+      {/* Mac Storage Health & 1-Click Cache Cleanup */}
+      {health.status === "ok" && storageStats && (
+        <section className="studio-card rounded-3xl p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div
+                className={`flex h-11 w-11 items-center justify-center rounded-2xl ${
+                  storageStats.diskFreeGb < 8
+                    ? "bg-amber-500/20 text-amber-300"
+                    : "bg-pulse-cyan/15 text-pulse-cyan"
+                }`}
+              >
+                <HardDrive className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-white">
+                  Stockage &amp; Nettoyage Mac
+                </h3>
+                <p className="text-xs text-zinc-400">
+                  Espace libre disque :{" "}
+                  <strong
+                    className={
+                      storageStats.diskFreeGb < 8
+                        ? "text-amber-300"
+                        : "text-emerald-300"
+                    }
+                  >
+                    {storageStats.diskFreeGb} Go
+                  </strong>{" "}
+                  • Utilisé par ClipPulse : {storageStats.totalAppMb.toFixed(0)} Mo
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={cleaning}
+                onClick={() => handleCleanup("cache")}
+                className="flex items-center gap-1.5 rounded-xl border border-pulse-cyan/35 bg-pulse-cyan/15 px-3 py-2 text-xs font-bold text-pulse-cyan transition hover:bg-pulse-cyan/25 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Vider le cache YouTube ({storageStats.cacheMb.toFixed(0)} Mo)
+              </button>
+              <button
+                type="button"
+                disabled={cleaning}
+                onClick={() => handleCleanup("old_clips")}
+                className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-bold text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5 text-pulse-pink" />
+                Garder les 5 derniers clips ({storageStats.clipsMb.toFixed(0)} Mo)
+              </button>
+            </div>
+          </div>
+
+          {cleanMsg && (
+            <p className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              {cleanMsg}
+            </p>
+          )}
+        </section>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Backend Connection Card */}

@@ -10,6 +10,7 @@ import {
   PeakSlot,
   PublishConfig,
   ScheduledPost,
+  StorageStats,
   StoryGenerationConfig,
   StoryIdea,
   ViralSuggestion,
@@ -170,6 +171,50 @@ export async function saveAiApiKey(
   };
 }
 
+export async function fetchStorageStats(): Promise<StorageStats | null> {
+  try {
+    const res = await fetch(buildApiUrl("/api/storage/stats"));
+    if (!res.ok) return null;
+    const d = await res.json();
+    return {
+      diskFreeGb: Number(d.disk_free_gb ?? 0),
+      diskTotalGb: Number(d.disk_total_gb ?? 0),
+      cacheMb: Number(d.cache_mb ?? 0),
+      workMb: Number(d.work_mb ?? 0),
+      clipsMb: Number(d.clips_mb ?? 0),
+      clipFilesCount: Number(d.clip_files_count ?? 0),
+      totalAppMb: Number(d.total_app_mb ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function cleanupStorage(
+  target: "cache" | "old_clips" = "cache"
+): Promise<{ freedMb: number; removedClips: number; stats: StorageStats } | null> {
+  const res = await fetch(buildApiUrl("/api/storage/cleanup"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target }),
+  });
+  if (!res.ok) return null;
+  const d = await res.json();
+  return {
+    freedMb: Number(d.freed_mb ?? 0),
+    removedClips: Number(d.removed_clips ?? 0),
+    stats: {
+      diskFreeGb: Number(d.disk_free_gb ?? 0),
+      diskTotalGb: Number(d.disk_total_gb ?? 0),
+      cacheMb: Number(d.cache_mb ?? 0),
+      workMb: Number(d.work_mb ?? 0),
+      clipsMb: Number(d.clips_mb ?? 0),
+      clipFilesCount: Number(d.clip_files_count ?? 0),
+      totalAppMb: Number(d.total_app_mb ?? 0),
+    },
+  };
+}
+
 export async function fetchMoraleIdeas(category = "all"): Promise<MoraleIdea[]> {
   try {
     const res = await fetch(
@@ -320,6 +365,9 @@ export async function startClipJob(
       music_volume: config.musicVolume,
       music_auto_duck: config.musicAutoDuck,
       add_sfx_hook: config.addSfxHook,
+      face_tracking: config.faceTracking,
+      remove_silences: config.removeSilences,
+      use_whisper: config.useWhisper,
     }),
   });
 

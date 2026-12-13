@@ -185,7 +185,7 @@ def _ensure_cached_source(
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
-    for stale in all_caches[4:]:
+    for stale in all_caches[2:]:
         if stale.name != vid:
             shutil.rmtree(stale, ignore_errors=True)
 
@@ -267,6 +267,9 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
                 clip_title=scene["title"],
                 emotion_score=int(sb.get("emotion", 85)),
                 pacing_score=int(sb.get("pacing", 85)),
+                face_tracking=req.face_tracking,
+                remove_silences=req.remove_silences,
+                use_whisper=req.use_whisper,
             )
 
             thumb_url = (
@@ -716,6 +719,23 @@ class AiKeyRequest(BaseModel):
     api_key: str = ""
 
 
+def _dir_size_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    total = 0
+    for p in path.rglob("*"):
+        if p.is_file():
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+class StorageCleanupRequest(BaseModel):
+    target: str = "cache"  # "cache" | "old_clips"
+
+
 @app.get("/api/health")
 def health():
     return {
@@ -727,8 +747,73 @@ def health():
         "has_openai_key": bool(os.getenv("OPENAI_API_KEY")),
         "has_hf_token": bool(os.getenv("HF_TOKEN")),
         "music_engine": True,
+        "sfx_engine": True,
+        "face_tracking": True,
+        "whisper_ready": True,
         "scheduler_active": True,
-        "version": "1.4.0",
+        "version": "2.0.0",
+    }
+
+
+@app.get("/api/storage/stats")
+def get_storage_stats():
+    usage = shutil.disk_usage(STORAGE_DIR)
+    cache_bytes = _dir_size_bytes(CACHE_DIR)
+    work_bytes = _dir_size_bytes(WORK_DIR)
+    clips_bytes = _dir_size_bytes(CLIPS_DIR) + _dir_size_bytes(THUMBS_DIR)
+    clip_count = len([p for p in CLIPS_DIR.glob("*.mp4") if p.is_file()]) if CLIPS_DIR.exists() else 0
+    return {
+        "disk_free_gb": round(usage.free / (1024 ** 3), 2),
+        "disk_total_gb": round(usage.total / (1024 ** 3), 1),
+        "cache_mb": round(cache_bytes / (1024 ** 2), 1),
+        "work_mb": round(work_bytes / (1024 ** 2), 1),
+        "clips_mb": round(clips_bytes / (1024 ** 2), 1),
+        "clip_files_count": clip_count,
+        "total_app_mb": round((cache_bytes + work_bytes + clips_bytes) / (1024 ** 2), 1),
+    }
+
+
+@app.post("/api/storage/cleanup")
+def cleanup_storage(payload: StorageCleanupRequest):
+    before_bytes = _dir_size_bytes(CACHE_DIR) + _dir_size_bytes(WORK_DIR) + _dir_size_bytes(CLIPS_DIR)
+
+    # Always clean temp work + YouTube source cache
+    if CACHE_DIR.exists():
+        for child in CACHE_DIR.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink(missing_ok=True)
+    if WORK_DIR.exists():
+        for child in WORK_DIR.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink(missing_ok=True)
+
+    removed_clips = 0
+    if payload.target == "old_clips":
+        # Keep the 5 most recent clips, delete older MP4s & thumbs + update index
+        existing = _load_clips()
+        keep_ids = {c.id for c in existing[:5]}
+        if CLIPS_DIR.exists():
+            for mp4 in CLIPS_DIR.glob("*.mp4"):
+                if mp4.stem not in keep_ids:
+                    mp4.unlink(missing_ok=True)
+                    removed_clips += 1
+        if THUMBS_DIR.exists():
+            for jpg in THUMBS_DIR.glob("*.jpg"):
+                if jpg.stem not in keep_ids:
+                    jpg.unlink(missing_ok=True)
+        _save_clips(existing[:5])
+
+    after_bytes = _dir_size_bytes(CACHE_DIR) + _dir_size_bytes(WORK_DIR) + _dir_size_bytes(CLIPS_DIR)
+    freed_mb = max(0.0, round((before_bytes - after_bytes) / (1024 ** 2), 1))
+    stats = get_storage_stats()
+    return {
+        "freed_mb": freed_mb,
+        "removed_clips": removed_clips,
+        **stats,
     }
 
 

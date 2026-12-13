@@ -600,17 +600,100 @@ def render_tiktok_clip(
     pacing_score: int = 85,
     watermark_text: str = "@clip.rd",
     title_overlay_mode: Optional[TitleOverlayMode] = None,
+    face_tracking: bool = True,
+    remove_silences: bool = False,
+    use_whisper: bool = False,
 ) -> Tuple[Path, Path, float]:
     """
-    Renders a 1080x1920 (9:16) H.264/AAC TikTok-ready MP4 clip with FFmpeg,
-    including attention-grabbing background music + Auto-Ducking, bottom-center
-    small watermark (@clip.rd), custom title overlay (3.5s or full video),
-    and zero-overlap karaoke captions.
+    Renders a 1080x1920 (9:16) H.264/AAC TikTok-ready MP4 clip with FFmpeg:
+    - Smart OpenCV Face Tracking + Auto 2-Speaker Podcast Split-Screen
+    - Optional Auto Silence Removal (Jump-Cuts + subtle punch-in zooms)
+    - Optional Local faster-whisper word-level subtitles (auto-activates if YT subs missing)
+    - Studio 44.1kHz stereo background music + Auto-Ducking + @clip.rd watermark
     """
     ffmpeg_bin = resolve_ffmpeg_bin()
-    raw_duration = max(4.0, end_time - start_time)
+    work_dir.mkdir(parents=True, exist_ok=True)
     effective_speed = max(1.0, min(1.25, pacing_speed))
+
+    active_src = source_video
+    active_start = start_time
+    active_end = end_time
+    active_segments = segments
+
+    # 1. Optional Auto Silence Removal (Jump-Cuts + punch-in zoom)
+    if remove_silences:
+        try:
+            from services.silence_cutter import apply_jump_cuts_to_clip
+
+            jc_mp4 = work_dir / f"{output_mp4.stem}_jc.mp4"
+            jc_vid, jc_dur, remapped, _cuts = apply_jump_cuts_to_clip(
+                source_video=source_video,
+                clip_start=start_time,
+                clip_end=end_time,
+                segments=segments,
+                work_dir=work_dir,
+                out_mp4=jc_mp4,
+            )
+            if jc_vid.exists() and jc_dur >= 3.0:
+                active_src = jc_vid
+                # Shift remapped segments to 0-based since jc_vid starts at 0.0
+                active_segments = [
+                    TranscriptSegment(
+                        start=max(0.0, round(s.start - start_time, 3)),
+                        end=max(0.1, round(s.end - start_time, 3)),
+                        text=s.text,
+                    )
+                    for s in remapped
+                ]
+                active_start = 0.0
+                active_end = jc_dur
+        except Exception:
+            pass
+
+    raw_duration = max(4.0, active_end - active_start)
     final_duration = round(raw_duration / effective_speed, 2)
+
+    # 2. Local faster-whisper word-level subtitles (when enabled OR when YT transcript has no speech in clip)
+    has_clip_subs = any(
+        (s.end > active_start + 0.1 and s.start < active_end - 0.1 and s.text.strip())
+        for s in active_segments
+    )
+    if caption_style != "none" and (use_whisper or not has_clip_subs):
+        try:
+            from services.transcriber import transcribe_clip_with_whisper
+
+            w_src = active_src
+            if active_start > 0.05 or active_src == source_video:
+                w_slice = work_dir / f"{output_mp4.stem}_wslice.mp4"
+                subprocess.run(
+                    [
+                        ffmpeg_bin,
+                        "-y",
+                        "-ss",
+                        f"{active_start:.3f}",
+                        "-t",
+                        f"{raw_duration:.3f}",
+                        "-i",
+                        str(active_src),
+                        "-vn",
+                        "-c:a",
+                        "aac",
+                        str(w_slice),
+                    ],
+                    capture_output=True,
+                    check=False,
+                )
+                if w_slice.exists() and w_slice.stat().st_size > 2000:
+                    w_src = w_slice
+            whisper_segs = transcribe_clip_with_whisper(
+                video_path=w_src,
+                work_dir=work_dir,
+                time_offset=active_start,
+            )
+            if whisper_segs:
+                active_segments = whisper_segs
+        except Exception:
+            pass
 
     effective_title_mode: TitleOverlayMode = (
         title_overlay_mode
@@ -633,9 +716,9 @@ def render_tiktok_clip(
     if needs_visual_text:
         if use_ass:
             ass_path = generate_tiktok_ass_file(
-                segments=segments,
-                clip_start=start_time,
-                clip_end=end_time,
+                segments=active_segments,
+                clip_start=active_start,
+                clip_end=active_end,
                 pacing_speed=effective_speed,
                 caption_style=caption_style,
                 hook_text=hook_text,
@@ -645,9 +728,9 @@ def render_tiktok_clip(
             )
         else:
             caption_concat_file, hook_overlay, watermark_png = _build_concat_caption_stream(
-                segments=segments,
-                clip_start=start_time,
-                clip_end=end_time,
+                segments=active_segments,
+                clip_start=active_start,
+                clip_end=active_end,
                 pacing_speed=effective_speed,
                 final_duration=final_duration,
                 caption_style=caption_style,
@@ -673,6 +756,21 @@ def render_tiktok_clip(
     out_w, out_h = (720, 1280) if low_mem else (1080, 1920)
     half_h = out_h // 2
 
+    # 3. Smart OpenCV Face Tracking + Auto 2-Speaker Podcast Split-Screen
+    face_track = None
+    if framing_mode == "auto_9_16" and face_tracking:
+        try:
+            from services.face_tracker import analyze_faces_for_clip
+
+            face_track = analyze_faces_for_clip(
+                source_video=active_src,
+                clip_start=active_start,
+                clip_end=active_end,
+                allow_auto_split=True,
+            )
+        except Exception:
+            face_track = None
+
     if framing_mode == "blur_cinema":
         base_filter = (
             "[0:v]split=2[bg][fg];"
@@ -680,15 +778,22 @@ def render_tiktok_clip(
             f"[fg]scale={out_w}:-2:force_original_aspect_ratio=decrease[fgscaled];"
             "[bgb][fgscaled]overlay=(W-w)/2:(H-h)/2[vbase]"
         )
-    elif framing_mode == "split_screen":
+    elif framing_mode == "split_screen" or (face_track and face_track.mode == "two_face_split"):
+        lx = face_track.left_face_norm if (face_track and face_track.mode == "two_face_split") else 0.28
+        rx = face_track.right_face_norm if (face_track and face_track.mode == "two_face_split") else 0.72
         base_filter = (
             "[0:v]split=2[top][bot];"
-            f"[top]scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h}[topc];"
-            f"[bot]scale={int(out_w * 1.5)}:{int(half_h * 1.5)}:force_original_aspect_ratio=increase,crop={out_w}:{half_h}[botc];"
+            f"[top]crop='min(iw,ih*{out_w}/{half_h})':ih:'clip(iw*{lx:.3f}-ow/2,0,iw-ow)':0,scale={out_w}:{half_h}[topc];"
+            f"[bot]crop='min(iw,ih*{out_w}/{half_h})':ih:'clip(iw*{rx:.3f}-ow/2,0,iw-ow)':0,scale={out_w}:{half_h}[botc];"
             "[topc][botc]vstack=inputs=2[vbase]"
         )
     else:
-        if auto_zoom and not low_mem:
+        if face_track and face_track.mode == "single_track":
+            base_filter = (
+                f"[0:v]crop='min(iw,trunc(ih*9/16/2)*2)':ih:'{face_track.crop_x_expr}':0,"
+                f"scale={out_w}:{out_h}:flags=lanczos[vbase]"
+            )
+        elif auto_zoom and not low_mem:
             base_filter = (
                 f"[0:v]scale=1160:2062:force_original_aspect_ratio=increase,"
                 f"crop={out_w}:{out_h}:(iw-{out_w})/2:(ih-{out_h})/2,"
@@ -709,11 +814,11 @@ def render_tiktok_clip(
         ffmpeg_bin,
         "-y",
         "-ss",
-        f"{start_time:.3f}",
+        f"{active_start:.3f}",
         "-t",
         f"{raw_duration:.3f}",
         "-i",
-        str(source_video),
+        str(active_src),
     ]
 
     next_input_idx = 1

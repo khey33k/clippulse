@@ -58,6 +58,9 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
   musicVolume: 0.22,
   musicAutoDuck: true,
   addSfxHook: true,
+  faceTracking: true,
+  removeSilences: true,
+  useWhisper: false,
 };
 
 const DEFAULT_STORY_CONFIG: StoryGenerationConfig = {

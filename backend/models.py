@@ -42,6 +42,9 @@ class CreateJobRequest(BaseModel):
     music_volume: float = Field(default=0.22, ge=0.05, le=0.6)
     music_auto_duck: bool = True
     add_sfx_hook: bool = True
+    face_tracking: bool = True
+    remove_silences: bool = True
+    use_whisper: bool = False
 
 
 class CreateStoryJobRequest(BaseModel):
@@ -49,7 +52,7 @@ class CreateStoryJobRequest(BaseModel):
     youtube_url: str = ""
     target_duration: int = Field(default=45, ge=15, le=120)
     voice_key: VoiceKey = "henri"
-    animation_style: StoryAnimationStyle = "animated_character"
+    animation_style: StoryAnimationStyle = "ai_cinematic"
     caption_style: CaptionStyle = "hormozi"
     music_preset: MusicPreset = "suspense_story"
     music_volume: float = Field(default=0.22, ge=0.05, le=0.55)

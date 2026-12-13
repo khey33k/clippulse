@@ -130,6 +130,19 @@ export interface ClipGenerationConfig {
   musicVolume: number;
   musicAutoDuck: boolean;
   addSfxHook: boolean;
+  faceTracking: boolean;
+  removeSilences: boolean;
+  useWhisper: boolean;
+}
+
+export interface StorageStats {
+  diskFreeGb: number;
+  diskTotalGb: number;
+  cacheMb: number;
+  workMb: number;
+  clipsMb: number;
+  clipFilesCount: number;
+  totalAppMb: number;
 }
 
 export interface EditClipPayload {

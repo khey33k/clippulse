@@ -1006,9 +1006,27 @@ export function CreateView({
               </div>
             </div>
 
-            {/* Pro Toggles */}
+            {/* Pro Toggles (V2: Face Tracking + Jump-Cuts + Local Whisper!) */}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {[
+                {
+                  key: "faceTracking" as const,
+                  icon: Eye,
+                  title: "Suivi Visage IA",
+                  desc: "Centre visage / Split 2 pers.",
+                },
+                {
+                  key: "removeSilences" as const,
+                  icon: Scissors,
+                  title: "Jump-Cuts Silences",
+                  desc: "Coupe blancs + punch-ins",
+                },
+                {
+                  key: "useWhisper" as const,
+                  icon: AudioLines,
+                  title: "Whisper Local 0 €",
+                  desc: "Synchro mots ultra-précise",
+                },
                 {
                   key: "addHookBanner" as const,
                   icon: Zap,
@@ -1019,7 +1037,7 @@ export function CreateView({
                   key: "autoZoom" as const,
                   icon: Sparkles,
                   title: "Zoom dynamique",
-                  desc: "Punch-ins anti-ennui",
+                  desc: "Mouvement anti-ennui",
                 },
                 {
                   key: "enhanceAudio" as const,

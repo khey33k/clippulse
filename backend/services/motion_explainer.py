@@ -155,13 +155,21 @@ SUJET : "{topic}"
 
 DURÉE CIBLE : ~{target_duration} secondes (~{target_words} mots), découpé en {scene_count} scènes progressives.
 
-Pour chaque scène, choisis la MEILLEURE animation 2D parmi :
-- "boiling_pot" : casserole sur feu + thermomètre qui monte + bulles + jauge d'énergie (idéal danger progressif, habitudes, burnout, grenouille)
-- "stacked_pills" : personnage minimaliste + pile de 3 badges rouges/jaunes qui apparaissent + thermomètre (idéal excuses, tolérance, relations toxiques, pression)
-- "energy_gauge" : personnage minimaliste + grande jauge/batterie qui se vide ou se remplit avec pourcentage animé (idéal énergie, confiance, motivation, temps)
-- "growth_curve" : graphique/courbe animée avec point lumineux qui grimpe (idéal discipline, 1% par jour, business, effet cumulé)
-- "balance_scale" : balance 2D qui bascule progressivement d'un côté à l'autre avec 2 labels courts (idéal choix, sacrifices, équilibre, illusion vs réalité)
-- "choice_paths" : personnage minimaliste face à 2 portes/chemins illuminés (idéal décision, liberté, changement de vie)
+Pour chaque scène, choisis une animation 2D DIFFÉRENTE (ne répète pas la même scène sauf si c'est une progression directe) parmi ces 14 métaphores :
+- "boiling_pot" : casserole sur feu + thermomètre qui monte + bulles + jauge d'énergie (danger progressif, habitudes, burnout, grenouille)
+- "stacked_pills" : personnage minimaliste + pile de 3 badges rouges qui apparaissent + thermomètre (excuses, tolérance, relations toxiques, pression)
+- "energy_gauge" : personnage minimaliste + grande batterie qui se vide ou se remplit avec % animé (énergie, confiance, motivation)
+- "growth_curve" : graphique exponentiel avec point lumineux qui grimpe (discipline, 1% par jour, effet cumulé)
+- "balance_scale" : balance 2D qui bascule avec 2 labels courts (choix, sacrifices, illusion vs réalité)
+- "choice_paths" : personnage face à 2 portes illuminées (décision, liberté, changement de vie)
+- "iceberg_hidden" : sommet d'iceberg au-dessus de l'eau (10% visible) vs immense base cachée sous l'eau (90% caché) (efforts invisibles, succès, traumatismes)
+- "hourglass_time" : grand sablier doré dont le sable s'écoule grain par grain avec compte à rebours (temps qui passe, procrastination, urgence)
+- "dopamine_brain" : cerveau lumineux avec impulsions électriques néon + jauge de pic (addiction téléphone, dopamine, concentration, anxiété)
+- "broken_chain" : grosse chaîne métallique qui se tend puis se brise en étincelles dorées (croyances limitantes, peur, libération, éléphant/corde)
+- "stairs_failure" : personnage qui monte un escalier lumineux, trébuche puis saute jusqu'au sommet doré (échecs, résilience, persévérance)
+- "social_mask" : masque souriant qui se soulève doucement pour révéler le vrai visage caché dessous (faux-semblants, hypocrisie, personnes trop gentilles)
+- "compass_direction" : boussole de précision dont l'aiguille s'affole puis se verrouille vers une étoile dorée (clarté, objectif, se retrouver)
+- "domino_effect" : rangée de dominos de plus en plus grands qui tombent en cascade jusqu'à un géant (petite habitude → énorme résultat)
 
 RÈGLES STRICTES :
 - `narration` : français oral fluide, SANS emoji ni astérisque (lu par voix off).
@@ -662,6 +670,216 @@ def _draw_scene_visual(
         char_x = int(_lerp(w * 0.45, w * 0.56, p))
         _draw_minimal_character(draw, char_x, floor_y, scale * 1.1, bob=math.sin(t_sec * 5.0) * 4.0, facing=1)
 
+    elif vtype == "iceberg_hidden":
+        # Waterline + animated waves
+        water_y = int(h * 0.53)
+        draw.rectangle([0, water_y, w, h], fill=(18, 42, 66))
+        cx = w // 2
+        # Submerged giant glowing base (reveals smoothly downward!)
+        depth = int(_lerp(h * 0.16, h * 0.34, p))
+        sub_pts = [
+            (cx - int(115 * scale), water_y),
+            (cx + int(115 * scale), water_y),
+            (cx + int(275 * scale), water_y + int(depth * 0.48)),
+            (cx + int(165 * scale), water_y + depth),
+            (cx - int(195 * scale), water_y + int(depth * 0.92)),
+            (cx - int(265 * scale), water_y + int(depth * 0.42)),
+        ]
+        draw.polygon(sub_pts, fill=(42, 132, 168), outline=(37, 244, 238), width=4)
+        # Inner ice facet shadow
+        draw.polygon([(cx, water_y), (cx + int(275 * scale), water_y + int(depth * 0.48)), (cx + int(165 * scale), water_y + depth), (cx - int(20 * scale), water_y + int(depth * 0.75))], fill=(26, 94, 134))
+        # Tip above water
+        tip_pts = [
+            (cx - int(115 * scale), water_y),
+            (cx - int(32 * scale), water_y - int(148 * scale)),
+            (cx + int(24 * scale), water_y - int(115 * scale)),
+            (cx + int(56 * scale), water_y - int(134 * scale)),
+            (cx + int(115 * scale), water_y),
+        ]
+        draw.polygon(tip_pts, fill=(238, 244, 252), outline=(180, 200, 220), width=3)
+        # Animated surface wave line
+        wpts = [(wx, water_y + int(math.sin(wx * 0.025 + t_sec * 4.0) * 6 * scale)) for wx in range(0, w + 16, int(18 * scale))]
+        draw.line(wpts, fill=(140, 235, 250), width=max(3, int(5 * scale)))
+        # Labels
+        top_lbl = pills[0] if len(pills) >= 1 else "10% VISIBLE"
+        bot_lbl = pills[1] if len(pills) >= 2 else "90% CACHÉ"
+        bb1 = draw.textbbox((0, 0), top_lbl, font=fonts["badge"])
+        draw.text((cx - (bb1[2] - bb1[0]) // 2, water_y - int(202 * scale)), top_lbl, font=fonts["badge"], fill=(255, 255, 255))
+        bb2 = draw.textbbox((0, 0), bot_lbl, font=fonts["small"])
+        draw.text((cx - (bb2[2] - bb2[0]) // 2, water_y + int(depth * 0.44)), bot_lbl, font=fonts["small"], fill=(250, 204, 21), stroke_width=3, stroke_fill=(0, 0, 0))
+
+    elif vtype == "hourglass_time":
+        cx, cy = w // 2, int(h * 0.57)
+        hw, hh = int(170 * scale), int(230 * scale)
+        # Wooden/gold frame bars
+        draw.rounded_rectangle([cx - hw - int(22 * scale), cy - hh - int(26 * scale), cx + hw + int(22 * scale), cy - hh + int(8 * scale)], radius=12, fill=(235, 190, 75), outline=(30, 24, 18), width=3)
+        draw.rounded_rectangle([cx - hw - int(22 * scale), cy + hh - int(8 * scale), cx + hw + int(22 * scale), cy + hh + int(26 * scale)], radius=12, fill=(235, 190, 75), outline=(30, 24, 18), width=3)
+        # Glass bulbs
+        draw.polygon([(cx - hw, cy - hh), (cx + hw, cy - hh), (cx + int(16 * scale), cy), (cx - int(16 * scale), cy)], fill=(26, 30, 40), outline=(210, 220, 235), width=4)
+        draw.polygon([(cx - int(16 * scale), cy), (cx + int(16 * scale), cy), (cx + hw, cy + hh), (cx - hw, cy + hh)], fill=(26, 30, 40), outline=(210, 220, 235), width=4)
+        # Draining top sand cone
+        rem = max(0.05, 1.0 - p * 0.92)
+        tw_top = int(hw * rem * 0.90)
+        th_top = int(hh * rem * 0.88)
+        draw.polygon([(cx - tw_top, cy - th_top), (cx + tw_top, cy - th_top), (cx, cy - int(6 * scale))], fill=(250, 204, 21))
+        # Falling golden sand stream + animated grains
+        draw.line([(cx, cy), (cx, cy + hh - int(12 * scale))], fill=(250, 204, 21), width=max(3, int(6 * scale)))
+        for gi in range(7):
+            gy = cy + int(((t_sec * 260 + gi * 36) % max(10, hh - int(20 * scale))))
+            gr = int(4 * scale)
+            draw.ellipse([cx - gr, gy - gr, cx + gr, gy + gr], fill=(255, 232, 120))
+        # Rising bottom sand pile
+        fill_p = max(0.06, p * 0.92)
+        bw_bot = int(hw * min(0.95, 0.25 + fill_p * 0.72))
+        bh_bot = int(hh * fill_p * 0.78)
+        draw.polygon([(cx - bw_bot, cy + hh - int(6 * scale)), (cx + bw_bot, cy + hh - int(6 * scale)), (cx, cy + hh - bh_bot)], fill=(245, 180, 35))
+        pct_t = f"{gauge_label} : {int(round(rem * 100))}%"
+        bb = draw.textbbox((0, 0), pct_t, font=fonts["small"])
+        draw.text((cx - (bb[2] - bb[0]) // 2, cy + hh + int(48 * scale)), pct_t, font=fonts["small"], fill=(250, 204, 21))
+
+    elif vtype == "dopamine_brain":
+        cx, cy = w // 2, int(h * 0.54)
+        # Stylized glowing dual-hemisphere brain silhouette
+        for side in (-1, 1):
+            bx = cx + int(side * 68 * scale)
+            draw.ellipse([bx - int(115 * scale), cy - int(125 * scale), bx + int(115 * scale), cy + int(110 * scale)], fill=(44, 42, 62), outline=(37, 244, 238), width=5)
+            draw.ellipse([bx - int(90 * scale), cy - int(60 * scale), bx + int(90 * scale), cy + int(130 * scale)], fill=(44, 42, 62), outline=(37, 244, 238), width=4)
+        # Pulsing neural network nodes & firing synapses
+        nodes = [
+            (cx - int(95 * scale), cy - int(50 * scale)),
+            (cx - int(45 * scale), cy + int(35 * scale)),
+            (cx - int(115 * scale), cy + int(40 * scale)),
+            (cx + int(50 * scale), cy - int(60 * scale)),
+            (cx + int(105 * scale), cy + int(15 * scale)),
+            (cx + int(40 * scale), cy + int(75 * scale)),
+            (cx, cy - int(10 * scale)),
+        ]
+        for i in range(len(nodes)):
+            n1 = nodes[i]
+            n2 = nodes[(i + 2) % len(nodes)]
+            pulse = 0.5 + 0.5 * math.sin(t_sec * 8.0 + i * 1.3)
+            col = _lerp_rgb((70, 90, 120), (250, 204, 21) if pulse > 0.65 else (37, 244, 238), pulse)
+            draw.line([n1, n2], fill=col, width=max(3, int(5 * scale)))
+        for i, (nx, ny) in enumerate(nodes):
+            r = int((10 + 5 * math.sin(t_sec * 9.0 + i)) * scale)
+            draw.ellipse([nx - r, ny - r, nx + r, ny + r], fill=(250, 204, 21) if i % 2 == 0 else (254, 44, 85), outline=(255, 255, 255), width=2)
+        # Spike level bar below brain
+        gx0, gy0 = int(w * 0.18), int(h * 0.72)
+        gw, gh = int(w * 0.64), int(56 * scale)
+        draw.rounded_rectangle([gx0, gy0, gx0 + gw, gy0 + gh], radius=16, fill=(24, 24, 34), outline=(90, 95, 115), width=3)
+        bw = int((gw - int(20 * scale)) * max(0.06, g_val / 100.0))
+        bcol = (254, 44, 85) if g_val > 70 else (37, 244, 238)
+        draw.rounded_rectangle([gx0 + int(10 * scale), gy0 + int(10 * scale), gx0 + int(10 * scale) + bw, gy0 + gh - int(10 * scale)], radius=10, fill=bcol)
+        lbl = f"{gauge_label} : {int(round(g_val))}%"
+        bb = draw.textbbox((0, 0), lbl, font=fonts["badge"])
+        draw.text((cx - (bb[2] - bb[0]) // 2, gy0 - int(44 * scale)), lbl, font=fonts["badge"], fill=(250, 204, 21))
+
+    elif vtype == "broken_chain":
+        cy = int(h * 0.56)
+        snap = p >= 0.52
+        sep = int(_lerp(0, 115 * scale, (p - 0.52) / 0.48)) if snap else 0
+        shake = int(math.sin(t_sec * 42.0) * 6 * scale) if (0.28 < p < 0.52) else 0
+        # Left & right heavy steel chain links
+        for li in range(3):
+            lx = int(w * 0.14) + li * int(96 * scale) - sep + shake
+            draw.rounded_rectangle([lx, cy - int(36 * scale), lx + int(110 * scale), cy + int(36 * scale)], radius=int(32 * scale), outline=(185, 195, 210), width=max(8, int(14 * scale)))
+            rx = int(w * 0.86) - (li + 1) * int(96 * scale) + sep - shake
+            draw.rounded_rectangle([rx, cy - int(36 * scale), rx + int(110 * scale), cy + int(36 * scale)], radius=int(32 * scale), outline=(185, 195, 210), width=max(8, int(14 * scale)))
+        if not snap:
+            # Straining center link turning glowing red-orange before snapping!
+            col = _lerp_rgb((200, 205, 215), (254, 70, 65), p / 0.52)
+            draw.rounded_rectangle([w // 2 - int(60 * scale) + shake, cy - int(38 * scale), w // 2 + int(60 * scale) + shake, cy + int(38 * scale)], radius=int(34 * scale), outline=col, width=max(8, int(15 * scale)))
+        else:
+            # Explosive golden liberation sparks at snap center!
+            sp = (p - 0.52) / 0.48
+            for si in range(10):
+                ang = (si / 10.0) * math.tau + 0.3
+                r0 = int((24 + sp * 140) * scale)
+                r1 = int((64 + sp * 200) * scale)
+                draw.line([(w // 2 + math.cos(ang) * r0, cy + math.sin(ang) * r0), (w // 2 + math.cos(ang) * r1, cy + math.sin(ang) * r1)], fill=(250, 204, 21), width=max(3, int(6 * scale)))
+            lbl = pills[0] if pills else gauge_label
+            bb = draw.textbbox((0, 0), lbl, font=fonts["small"])
+            draw.text((w // 2 - (bb[2] - bb[0]) // 2, cy + int(195 * scale)), lbl, font=fonts["small"], fill=(250, 204, 21))
+
+    elif vtype == "stairs_failure":
+        # Ascending minimalist steps -> stumble at step 2 -> triumph at golden top!
+        n_steps = 5
+        base_x = int(w * 0.14)
+        step_w = int(w * 0.145)
+        step_h = int(66 * scale)
+        for si in range(n_steps):
+            sx0 = base_x + si * step_w
+            sy0 = floor_y - (si + 1) * step_h
+            col = (250, 204, 21) if si == n_steps - 1 else (72, 78, 96)
+            draw.rectangle([sx0, sy0, sx0 + step_w + 4, floor_y], fill=col, outline=(25, 26, 34), width=3)
+        # Character climbing smoothly along steps
+        step_pos = p * (n_steps - 1)
+        cur_i = min(n_steps - 1, int(step_pos))
+        frac = step_pos - cur_i
+        cx = int(base_x + (cur_i + frac) * step_w + step_w * 0.5)
+        hop = math.sin(frac * math.pi) * 34 * scale
+        cy = int(floor_y - (cur_i + 1 + frac) * step_h - hop)
+        _draw_minimal_character(draw, cx, min(floor_y, cy), scale * 0.78, bob=0.0, facing=1)
+
+    elif vtype == "social_mask":
+        cx, cy = w // 2, int(h * 0.57)
+        # Shadowed true face underneath (introspective/tired)
+        r = int(140 * scale)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(42, 46, 62), outline=(110, 118, 140), width=4)
+        for side in (-1, 1):
+            draw.ellipse([cx + int(side * 48 * scale) - int(12 * scale), cy - int(22 * scale), cx + int(side * 48 * scale) + int(12 * scale), cy + int(2 * scale)], fill=(210, 215, 230))
+        draw.arc([cx - int(45 * scale), cy + int(42 * scale), cx + int(45 * scale), cy + int(85 * scale)], start=195, end=345, fill=(210, 215, 230), width=max(4, int(7 * scale)))
+        # Bright smiling white mask lifting up & right to reveal the truth!
+        lift = max(0.0, (p - 0.18) / 0.82)
+        mx = cx + int(lift * 165 * scale)
+        my = cy - int(lift * 145 * scale)
+        mr = int(136 * scale)
+        draw.ellipse([mx - mr, my - mr, mx + mr, my + mr], fill=(248, 248, 252), outline=(250, 204, 21), width=5)
+        for side in (-1, 1):
+            draw.arc([mx + int(side * 48 * scale) - int(22 * scale), my - int(32 * scale), mx + int(side * 48 * scale) + int(22 * scale), my + int(4 * scale)], start=190, end=350, fill=(20, 20, 26), width=max(4, int(7 * scale)))
+        draw.arc([mx - int(54 * scale), my + int(10 * scale), mx + int(54 * scale), my + int(76 * scale)], start=15, end=165, fill=(20, 20, 26), width=max(5, int(8 * scale)))
+
+    elif vtype == "compass_direction":
+        cx, cy = w // 2, int(h * 0.57)
+        cr = int(195 * scale)
+        draw.ellipse([cx - cr, cy - cr, cx + cr, cy + cr], fill=(26, 28, 38), outline=(220, 224, 236), width=6)
+        draw.ellipse([cx - int(cr * 0.86), cy - int(cr * 0.86), cx + int(cr * 0.86), cy + int(cr * 0.86)], outline=(85, 92, 112), width=2)
+        # Cardinal N/E/S/W labels
+        for txt, dx, dy in [("N", 0, -cr + int(34 * scale)), ("S", 0, cr - int(58 * scale)), ("E", cr - int(42 * scale), -int(14 * scale)), ("O", -cr + int(24 * scale), -int(14 * scale))]:
+            draw.text((cx + dx - int(10 * scale), cy + dy), txt, font=fonts["badge"], fill=(250, 204, 21) if txt == "N" else (175, 182, 198))
+        # Needle wobbles wildly at first, then locks sharply dead-north (-pi/2)!
+        damping = max(0.0, 1.0 - p * 1.35)
+        ang = -math.pi / 2.0 + math.sin(t_sec * 10.5) * 2.2 * damping
+        nx = cx + int(math.cos(ang) * cr * 0.72)
+        ny = cy + int(math.sin(ang) * cr * 0.72)
+        sx = cx - int(math.cos(ang) * cr * 0.55)
+        sy = cy - int(math.sin(ang) * cr * 0.55)
+        px = -math.sin(ang) * 22 * scale
+        py = math.cos(ang) * 22 * scale
+        draw.polygon([(nx, ny), (cx + px, cy + py), (cx - px, cy - py)], fill=(254, 44, 85))
+        draw.polygon([(sx, sy), (cx + px, cy + py), (cx - px, cy - py)], fill=(225, 230, 240))
+        draw.ellipse([cx - int(16 * scale), cy - int(16 * scale), cx + int(16 * scale), cy + int(16 * scale)], fill=(250, 204, 21))
+
+    elif vtype == "domino_effect":
+        draw.rectangle([0, floor_y, w, h], fill=(46, 44, 54))
+        n_dom = 6
+        start_x = int(w * 0.14)
+        spacing = int(w * 0.14)
+        for di in range(n_dom):
+            dx = start_x + di * spacing
+            dh = int((95 + di * 36) * scale)
+            dw = int((22 + di * 4) * scale)
+            trigger = di * 0.13
+            fall = max(0.0, min(1.0, (p - trigger) / 0.24))
+            tilt = fall * 1.08 if di < n_dom - 1 else fall * 0.85
+            # Pivot at bottom-right corner
+            c, s_a = math.cos(tilt), math.sin(tilt)
+            def rot(ox: float, oy: float) -> Tuple[float, float]:
+                return (dx + ox * c - oy * s_a, floor_y + ox * s_a + oy * c)
+            pts = [rot(-dw, -dh), rot(0, -dh), rot(0, 0), rot(-dw, 0)]
+            col = (250, 204, 21) if di == n_dom - 1 else ((37, 244, 238) if di == 0 else (232, 236, 245))
+            draw.polygon(pts, fill=col, outline=(20, 22, 30), width=3)
+
     else:
         # energy_gauge: Large animated battery + minimalist character
         draw.rectangle([0, floor_y, w, h], fill=(46, 44, 54))
@@ -804,6 +1022,25 @@ def render_motion_explainer_video(
         check=True,
         capture_output=True,
     )
+
+    # 2b. Mix crisp MoraleCachée-style micro-SFX (pop on scene reveals & stacked pills, ding on finale!)
+    from services.sfx import mix_sfx_events_into_wav
+
+    morale_sfx: List[Tuple[float, str, float]] = [(0.04, "pop", 0.34)]
+    for s_idx, entry in enumerate(scene_timeline):
+        st = float(entry["start"])
+        sd = float(entry["duration"])
+        vtype = str(entry["scene"].get("visual_type") or "")
+        if s_idx > 0:
+            morale_sfx.append((max(0.0, st - 0.05), "whoosh", 0.26))
+        if vtype == "stacked_pills":
+            for pi in range(3):
+                morale_sfx.append((round(st + sd * (pi * 0.22), 3), "pop", 0.32))
+        elif vtype == "broken_chain":
+            morale_sfx.append((round(st + sd * 0.52, 3), "boom", 0.36))
+        elif s_idx == len(scene_timeline) - 1:
+            morale_sfx.append((round(st + sd * 0.45, 3), "ding", 0.34))
+    full_voice = mix_sfx_events_into_wav(full_voice, morale_sfx, work_dir / "morale_voice_sfx.wav")
 
     # 3. Prepare subtle atmospheric background music
     bgm_file = prepare_background_music(

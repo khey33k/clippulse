@@ -188,6 +188,7 @@ OBJECTIFS :
 - Durée cible : ~{target_duration} secondes (environ {target_words} mots au total).
 - Découpe exactement en {scene_count} scènes dynamiques.
 - Scène 1 = HOOK CHOC de 3 secondes qui stoppe immédiatement le scroll (zéro intro molle type "Bonjour aujourd'hui").
+- `visual_bible` : une phrase courte EN ANGLAIS qui verrouille l'apparence cohérente du personnage principal et la direction artistique sur TOUTES les scènes (ex: "consistent protagonist: sharp-featured young strategist in dark charcoal trench coat, moody teal-and-amber cinematography").
 - Chaque scène contient :
   - `chapter_badge` : micro-badge court (2-3 mots max, ex: "LE SECRET", "LE TWIST", "LA PREUVE", "LA CHUTE")
   - `narration` : texte fluide, oral, percutant en français naturel (sans emojis ni astérisques dans narration car lu par synthèse vocale !)
@@ -201,6 +202,7 @@ Réponds UNIQUEMENT en JSON valide :
 {{
   "title": "Titre court viral de la vidéo",
   "hook_text": "TITRE CHOC HAUT DE VIDÉO (4-7 mots)",
+  "visual_bible": "Consistent protagonist & cinema aesthetic in English",
   "viral_score": 95,
   "score_breakdown": {{"hook": 97, "retention": 95, "emotion": 94, "pacing": 96}},
   "caption_text": "Légende TikTok engageante avec question pour commentaires",
@@ -838,12 +840,19 @@ def render_animated_story_video(
     if not scenes:
         raise RuntimeError("Aucune scène générée pour l'histoire.")
 
-    voice_files: List[Path] = []
-    video_clips: List[Path] = []
-    all_segments: List[TranscriptSegment] = []
-    timeline_offset = 0.0
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    from services.sfx import mix_sfx_events_into_wav
+    from services.transitions import stitch_clips_with_transitions
 
-    # Shared per-video state to guarantee 100% UNIQUE visuals across every scene (ZERO repetition!)
+    valid_scenes = [sc for sc in scenes if str(sc.get("narration") or "").strip()]
+    if not valid_scenes:
+        raise RuntimeError("Aucune narration valide générée.")
+
+    visual_bible = str(script.get("visual_bible") or "").strip()
+
+    # Shared thread-safe state to guarantee 100% UNIQUE visuals across every scene (ZERO repetition!)
+    state_lock = threading.Lock()
     ai_state: Dict[str, Any] = {}
     used_video_ids: set = set()
     used_photo_urls: set = set()
@@ -858,11 +867,20 @@ def render_animated_story_video(
     ]
     motions_cycle = ["zoom_in", "pan_right", "zoom_out", "pan_left"]
 
-    for idx, scene in enumerate(scenes):
-        narration = str(scene.get("narration") or "").strip()
-        if not narration:
-            continue
+    assigned_chars: List[str] = []
+    for idx, sc in enumerate(valid_scenes):
+        raw_char = str(sc.get("character_scene") or "").strip()
+        if raw_char not in default_cycle or raw_char in used_char_scenes:
+            remaining = [c for c in default_cycle if c not in used_char_scenes]
+            chosen_c = remaining[0] if remaining else default_cycle[idx % len(default_cycle)]
+        else:
+            chosen_c = raw_char
+        used_char_scenes.add(chosen_c)
+        assigned_chars.append(chosen_c)
 
+    def _build_single_scene(idx: int) -> Tuple[int, Path, float, List[TranscriptSegment], Path]:
+        scene = valid_scenes[idx]
+        narration = str(scene.get("narration") or "").strip()
         v_mp3 = work_dir / f"voice_{idx:02d}.mp3"
         _, seg_dur, seg_phrases = synthesize_french_voiceover(
             text=narration,
@@ -870,9 +888,108 @@ def render_animated_story_video(
             voice_key=voice_key,
             speed_multiplier=pacing_speed,
         )
-        # Small dramatic pause between scenes (0.12s)
-        scene_dur = round(seg_dur + 0.12, 3)
+        scene_dur = round(seg_dur + 0.14, 3)
 
+        seg_mp4 = work_dir / f"scene_{idx:02d}.mp4"
+        motion = str(scene.get("motion") or motions_cycle[idx % len(motions_cycle)])
+        raw_prompt = str(scene.get("visual_prompt") or narration)
+        visual_prompt = f"{raw_prompt}, {visual_bible}" if visual_bible else raw_prompt
+
+        broll_query = str(scene.get("broll_query") or "").strip()
+        if not broll_query:
+            words = [w for w in re.findall(r"[A-Za-z0-9]+", raw_prompt) if len(w) > 3]
+            broll_query = " ".join(words[:5]) or str(script.get("title") or "cinematic dark night")
+
+        if animation_style == "youtube_broll" and source_video and source_video.exists():
+            usable = max(10.0, source_duration - scene_dur - 2.0)
+            broll_start = (usable * (idx + 0.5)) / max(1, len(valid_scenes))
+            _cut_broll_segment(source_video, broll_start, scene_dur, seg_mp4, out_w, out_h)
+            return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
+
+        # 1. Bespoke consistent AI illustration via FLUX.1 (HF Router / Free FLUX Spaces / Pollinations)
+        art_path = try_fetch_ai_illustration(
+            visual_prompt=visual_prompt,
+            animation_style=animation_style,
+            scene_idx=idx,
+            out_img=work_dir / f"art_{idx:02d}.jpg",
+            state=ai_state,
+        )
+        if art_path is not None:
+            _animate_image_to_clip(
+                image_path=art_path,
+                duration_sec=scene_dur,
+                motion=motion,
+                out_mp4=seg_mp4,
+                out_w=out_w,
+                out_h=out_h,
+                chapter_badge=str(scene.get("chapter_badge") or ""),
+            )
+            return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
+
+        # 2. Unlimited 0 € real HD cinematic video B-roll matched to THIS exact scene (thread-safe dedup)
+        with state_lock:
+            snapshot_ids = set(used_video_ids)
+        broll_ok = _fetch_unique_scene_broll(
+            query=broll_query,
+            duration_sec=scene_dur,
+            out_mp4=seg_mp4,
+            out_w=out_w,
+            out_h=out_h,
+            work_dir=work_dir,
+            scene_idx=idx,
+            used_video_ids=snapshot_ids,
+        )
+        if broll_ok is not None:
+            with state_lock:
+                used_video_ids.update(snapshot_ids)
+            return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
+
+        # 3. Ultra-fast unique high-res photography (Openverse CC) + 30fps Ken Burns
+        with state_lock:
+            snapshot_urls = set(used_photo_urls)
+        photo_path = _fetch_unique_openverse_photo(
+            query=broll_query,
+            out_img=work_dir / f"photo_{idx:02d}.jpg",
+            used_photo_urls=snapshot_urls,
+        )
+        if photo_path is not None:
+            with state_lock:
+                used_photo_urls.update(snapshot_urls)
+            _animate_image_to_clip(
+                image_path=photo_path,
+                duration_sec=scene_dur,
+                motion=motion,
+                out_mp4=seg_mp4,
+                out_w=out_w,
+                out_h=out_h,
+                chapter_badge=str(scene.get("chapter_badge") or ""),
+            )
+            return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
+
+        # 4. Offline-only fallback: strictly non-repeating 30fps graphic-novel scene
+        render_animated_character_scene(
+            scene_type=assigned_chars[idx],
+            accent_hex=str(scene.get("accent_hex") or "#FE2C55"),
+            duration_sec=scene_dur,
+            out_mp4=seg_mp4,
+            out_w=out_w,
+            out_h=out_h,
+        )
+        return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
+
+    # Parallel scene generation (up to 3 workers -> ~2.5x-3x faster!)
+    max_workers = 1 if low_mem else min(3, len(valid_scenes))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        scene_results = list(pool.map(_build_single_scene, range(len(valid_scenes))))
+    scene_results.sort(key=lambda r: r[0])
+
+    voice_files: List[Path] = []
+    video_clips: List[Path] = []
+    clip_durations: List[float] = []
+    all_segments: List[TranscriptSegment] = []
+    timeline_offset = 0.0
+
+    for _idx, v_mp3, scene_dur, seg_phrases, seg_mp4 in scene_results:
         for ph in seg_phrases:
             all_segments.append(
                 TranscriptSegment(
@@ -882,112 +999,28 @@ def render_animated_story_video(
                 )
             )
         voice_files.append(v_mp3)
-
-        seg_mp4 = work_dir / f"scene_{idx:02d}.mp4"
-        motion = str(scene.get("motion") or motions_cycle[idx % len(motions_cycle)])
-        visual_prompt = str(scene.get("visual_prompt") or narration)
-        broll_query = str(scene.get("broll_query") or "").strip()
-        if not broll_query:
-            # Extract compact English keywords from visual_prompt if broll_query omitted
-            words = [w for w in re.findall(r"[A-Za-z0-9]+", visual_prompt) if len(w) > 3]
-            broll_query = " ".join(words[:5]) or str(script.get("title") or "cinematic dark night")
-
-        # Strict deduplication for offline 2D character fallback
-        raw_char = str(scene.get("character_scene") or "").strip()
-        if raw_char not in default_cycle or raw_char in used_char_scenes:
-            remaining = [c for c in default_cycle if c not in used_char_scenes]
-            char_scene = remaining[0] if remaining else default_cycle[idx % len(default_cycle)]
-        else:
-            char_scene = raw_char
-        used_char_scenes.add(char_scene)
-
-        if animation_style == "youtube_broll" and source_video and source_video.exists():
-            usable = max(10.0, source_duration - scene_dur - 2.0)
-            broll_start = (usable * (idx + 0.5)) / max(1, len(scenes))
-            _cut_broll_segment(source_video, broll_start, scene_dur, seg_mp4, out_w, out_h)
-        else:
-            # 1. Bespoke unique AI illustration via FLUX.1 (HF Router / Free FLUX Spaces / Pollinations)
-            art_path = try_fetch_ai_illustration(
-                visual_prompt=visual_prompt,
-                animation_style=animation_style,
-                scene_idx=idx,
-                out_img=work_dir / f"art_{idx:02d}.jpg",
-                state=ai_state,
-            )
-            if art_path is not None:
-                _animate_image_to_clip(
-                    image_path=art_path,
-                    duration_sec=scene_dur,
-                    motion=motion,
-                    out_mp4=seg_mp4,
-                    out_w=out_w,
-                    out_h=out_h,
-                    chapter_badge=str(scene.get("chapter_badge") or ""),
-                )
-            else:
-                # 2. Unlimited 0 € real HD cinematic video B-roll matched to THIS exact scene!
-                broll_ok = _fetch_unique_scene_broll(
-                    query=broll_query,
-                    duration_sec=scene_dur,
-                    out_mp4=seg_mp4,
-                    out_w=out_w,
-                    out_h=out_h,
-                    work_dir=work_dir,
-                    scene_idx=idx,
-                    used_video_ids=used_video_ids,
-                )
-                if broll_ok is None:
-                    # 3. Ultra-fast unique high-res photography (Openverse CC) + 30fps Ken Burns
-                    photo_path = _fetch_unique_openverse_photo(
-                        query=broll_query,
-                        out_img=work_dir / f"photo_{idx:02d}.jpg",
-                        used_photo_urls=used_photo_urls,
-                    )
-                    if photo_path is not None:
-                        _animate_image_to_clip(
-                            image_path=photo_path,
-                            duration_sec=scene_dur,
-                            motion=motion,
-                            out_mp4=seg_mp4,
-                            out_w=out_w,
-                            out_h=out_h,
-                            chapter_badge=str(scene.get("chapter_badge") or ""),
-                        )
-                    else:
-                        # 4. Offline-only fallback: strictly non-repeating 30fps graphic-novel scene
-                        render_animated_character_scene(
-                            scene_type=char_scene,
-                            accent_hex=str(scene.get("accent_hex") or "#FE2C55"),
-                            duration_sec=scene_dur,
-                            out_mp4=seg_mp4,
-                            out_w=out_w,
-                            out_h=out_h,
-                        )
-
         video_clips.append(seg_mp4)
+        clip_durations.append(scene_dur)
         timeline_offset += scene_dur
 
     total_duration = round(timeline_offset, 2)
 
-    # Concatenate animated video scenes
-    v_list = work_dir / "v_concat.txt"
-    v_list.write_text(
-        "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in video_clips) + "\n",
-        encoding="utf-8",
-    )
+    # Stitch animated scenes with real FFmpeg xfade cinema transitions (100% synced!)
     raw_video = work_dir / "stitched_video.mp4"
-    subprocess.run(
-        [ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", str(v_list), "-c", "copy", str(raw_video)],
-        check=True,
-        capture_output=True,
+    raw_video, transition_ts = stitch_clips_with_transitions(
+        clip_paths=video_clips,
+        clip_durations=clip_durations,
+        out_mp4=raw_video,
+        transition_dur=0.22,
+        style="dynamic",
     )
 
-    # Concatenate neural voiceover audio with subtle 0.12s breath padding between scenes
+    # Concatenate neural voiceover audio with subtle 0.14s breath padding between scenes
     a_inputs: List[str] = []
     a_filters: List[str] = []
     for i, vf in enumerate(voice_files):
         a_inputs.extend(["-i", str(vf)])
-        a_filters.append(f"[{i}:a]aresample=44100,aformat=channel_layouts=stereo,apad=pad_dur=0.12[a{i}]")
+        a_filters.append(f"[{i}:a]aresample=44100,aformat=channel_layouts=stereo,apad=pad_dur=0.14[a{i}]")
     concat_in = "".join(f"[a{i}]" for i in range(len(voice_files)))
     a_filters.append(f"{concat_in}concat=n={len(voice_files)}:v=0:a=1[vo_all]")
     full_voice = work_dir / "full_voice.wav"
@@ -1009,6 +1042,15 @@ def render_animated_story_video(
         check=True,
         capture_output=True,
     )
+
+    # Mix synced studio SFX (boom on hook + whoosh on every scene cut!)
+    if add_sfx_hook:
+        sfx_events: List[Tuple[float, str, float]] = [(0.02, "boom", 0.40)]
+        for t_i, t_cut in enumerate(transition_ts):
+            kind = "boom" if t_i == len(transition_ts) - 1 else "whoosh"
+            vol = 0.36 if kind == "boom" else 0.42
+            sfx_events.append((max(0.0, t_cut - 0.08), kind, vol))
+        full_voice = mix_sfx_events_into_wav(full_voice, sfx_events, work_dir / "full_voice_sfx.wav")
 
     # Prepare background music bed
     music_file = prepare_background_music(

@@ -117,7 +117,9 @@ RÈGLES STRICTES :
 2. Chaque séquence indique un `clip_timestamp` RÉEL (entre 2 et {max(10, int(video_duration - 8))} secondes) correspondant exactement au moment du clip que la voix off est en train d'expliquer !
 3. `narration` doit être en français oral fluide, passionnant, SANS emojis ni astérisques (lu par voix off neurale).
 4. `badge` = court badge affiché à l'écran (ex: "DÉTAIL #1", "SYMBOLE #2", "RÉFÉRENCE #3", "LA FIN CACHÉE").
-5. Termine par une chute qui provoque les commentaires ("Tu l'avais remarqué ? Dis-moi quel clip tu veux ensuite !").
+5. `focus_x` (0.22 à 0.78) et `focus_y` (0.28 à 0.68) = position approximative dans l'image du détail visuel à entourer avec une loupe/cercle animé lors de l'arrêt sur image.
+6. `callout_label` = 2-3 mots max en MAJUSCULES pointés par la flèche sur l'arrêt sur image (ex: "TOUR EIFFEL", "MIROIR CACHÉ", "REGARD CAMERA", "RÉFÉRENCE FILM").
+7. Termine par une chute qui provoque les commentaires ("Tu l'avais remarqué ? Dis-moi quel clip tu veux ensuite !").
 
 Réponds UNIQUEMENT en JSON valide :
 {{
@@ -133,7 +135,10 @@ Réponds UNIQUEMENT en JSON valide :
       "badge": "DÉTAIL #1",
       "clip_timestamp": 18.0,
       "narration": "Texte parlé fluide sans emoji.",
-      "effect": "slow_zoom"
+      "effect": "freeze_loupe",
+      "focus_x": 0.52,
+      "focus_y": 0.44,
+      "callout_label": "SYMBOLE CACHÉ"
     }}
   ]
 }}
@@ -245,6 +250,199 @@ def _create_detail_badge_png(badge_text: str, out_png: Path) -> Optional[Path]:
     return out_png
 
 
+def _render_freeze_loupe_segment(
+    base_clip: Path,
+    scene_dur: float,
+    focus_x: float,
+    focus_y: float,
+    callout_label: str,
+    out_mp4: Path,
+    work_dir: Path,
+    idx: int,
+    out_w: int,
+    out_h: int,
+) -> Tuple[Path, Optional[float]]:
+    """
+    Upgrades a breakdown scene with a viral TikTok Freeze-Frame + Zoom Loupe + Animated
+    Neon Target Ring + Pointing Arrow callout right on the hidden visual detail!
+    Returns (final_segment_mp4, relative_freeze_timestamp_for_shutter_sfx).
+    """
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    if scene_dur < 3.6:
+        return base_clip, None
+
+    try:
+        import math
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont  # type: ignore
+    except ImportError:
+        return base_clip, None
+
+    freeze_at = round(min(scene_dur * 0.38, max(1.1, scene_dur - 2.3)), 3)
+    freeze_dur = round(min(1.45, max(1.0, scene_dur * 0.28)), 3)
+    after_dur = round(max(0.4, scene_dur - freeze_at - freeze_dur), 3)
+
+    # Extract exact frame at freeze_at
+    frame_jpg = work_dir / f"bd_freeze_{idx:02d}.jpg"
+    subprocess.run(
+        [ffmpeg_bin, "-y", "-ss", f"{freeze_at:.3f}", "-i", str(base_clip), "-vframes", "1", "-q:v", "2", str(frame_jpg)],
+        capture_output=True,
+        check=False,
+    )
+    if not frame_jpg.exists():
+        return base_clip, None
+
+    part1 = work_dir / f"bd_p1_{idx:02d}.mp4"
+    part2 = work_dir / f"bd_p2_{idx:02d}.mp4"
+    part3 = work_dir / f"bd_p3_{idx:02d}.mp4"
+
+    # Part 1: live clip before freeze
+    subprocess.run(
+        [
+            ffmpeg_bin, "-y", "-i", str(base_clip), "-t", f"{freeze_at:.3f}",
+            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", str(part1),
+        ],
+        capture_output=True,
+        check=False,
+    )
+
+    # Part 2: 30fps animated Freeze-Frame Zoom Loupe + pulsing neon target circle + arrow + label
+    fps = 30
+    n_frames = max(15, int(round(freeze_dur * fps)))
+    scale = out_w / 1080.0
+    src_img = Image.open(frame_jpg).convert("RGBA").resize((out_w, out_h), Image.Resampling.BILINEAR)
+
+    fx = max(0.20, min(0.80, float(focus_x)))
+    fy = max(0.26, min(0.68, float(focus_y)))
+    cx = int(fx * out_w)
+    cy = int(fy * out_h)
+
+    fp = _find_bold_font_path()
+    lbl_font = ImageFont.truetype(fp, max(20, int(30 * scale))) if fp else ImageFont.load_default()
+    clean_lbl = re.sub(r"[^\w\s!?.,:'’\-À-ÖØ-öø-ÿŒœ#]", "", callout_label.upper()).strip()[:22] or "DÉTAIL CLÉ"
+
+    proc = subprocess.Popen(
+        [
+            ffmpeg_bin, "-y", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", f"{out_w}x{out_h}", "-r", str(fps), "-i", "-",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", str(part2),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    assert proc.stdin is not None
+    try:
+        for fi in range(n_frames):
+            u = fi / max(1, n_frames - 1)
+            ease = u * u * (3.0 - 2.0 * u)
+            # Smooth zoom in toward the detail (1.00 -> 1.14)
+            z = 1.0 + ease * 0.14
+            cw = int(out_w / z)
+            ch = int(out_h / z)
+            x0 = max(0, min(out_w - cw, int(cx - cw * 0.5)))
+            y0 = max(0, min(out_h - ch, int(cy - ch * 0.5)))
+            frame = src_img.crop((x0, y0, x0 + cw, y0 + ch)).resize((out_w, out_h), Image.Resampling.BILINEAR)
+
+            # Recompute target center in zoomed coordinates
+            tcx = int((cx - x0) * z)
+            tcy = int((cy - y0) * z)
+
+            # Darkened spotlight overlay focusing attention on the target circle
+            spot = Image.new("RGBA", (out_w, out_h), (0, 0, 0, int(118 * min(1.0, u * 3.2))))
+            sd = ImageDraw.Draw(spot)
+            ring_r = int((145 - 24 * ease + math.sin(u * 14.0) * 6.0) * scale)
+            sd.ellipse([tcx - ring_r, tcy - ring_r, tcx + ring_r, tcy + ring_r], fill=(0, 0, 0, 0))
+            spot = spot.filter(ImageFilter.GaussianBlur(radius=max(8, int(18 * scale))))
+            frame = Image.alpha_composite(frame, spot)
+
+            # Crisp neon animated reticle ring + crosshair ticks + pointing arrow + callout pill
+            ov = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+            od = ImageDraw.Draw(ov)
+            # Outer pink halo + inner cyan ring
+            od.ellipse(
+                [tcx - ring_r - int(8 * scale), tcy - ring_r - int(8 * scale), tcx + ring_r + int(8 * scale), tcy + ring_r + int(8 * scale)],
+                outline=(254, 44, 85, 195),
+                width=max(3, int(6 * scale)),
+            )
+            od.ellipse(
+                [tcx - ring_r, tcy - ring_r, tcx + ring_r, tcy + ring_r],
+                outline=(37, 244, 238, 255),
+                width=max(4, int(7 * scale)),
+            )
+            # 4 reticle ticks
+            tk = int(20 * scale)
+            for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                od.line(
+                    [(tcx + dx * (ring_r - tk), tcy + dy * (ring_r - tk)), (tcx + dx * (ring_r + tk), tcy + dy * (ring_r + tk))],
+                    fill=(255, 255, 255, 235),
+                    width=max(3, int(5 * scale)),
+                )
+
+            # Pointing arrow + crisp callout pill above or below circle
+            above = tcy > int(out_h * 0.42)
+            pill_y = (tcy - ring_r - int(115 * scale)) if above else (tcy + ring_r + int(65 * scale))
+            arr_start = (tcx, pill_y + int(48 * scale) if above else pill_y - int(8 * scale))
+            arr_end = (tcx, tcy - ring_r - int(12 * scale) if above else tcy + ring_r + int(12 * scale))
+            od.line([arr_start, arr_end], fill=(250, 204, 21, 255), width=max(4, int(7 * scale)))
+            ah = int(16 * scale)
+            sgn = 1 if above else -1
+            od.polygon(
+                [arr_end, (arr_end[0] - ah, arr_end[1] - sgn * ah), (arr_end[0] + ah, arr_end[1] - sgn * ah)],
+                fill=(250, 204, 21, 255),
+            )
+
+            bb = od.textbbox((0, 0), clean_lbl, font=lbl_font)
+            tw, th = bb[2] - bb[0], bb[3] - bb[1]
+            px0 = max(int(36 * scale), min(out_w - tw - int(76 * scale), tcx - tw // 2 - int(22 * scale)))
+            py0 = max(int(260 * scale), min(out_h - int(360 * scale), pill_y))
+            od.rounded_rectangle(
+                [px0, py0, px0 + tw + int(44 * scale), py0 + th + int(24 * scale)],
+                radius=int(16 * scale),
+                fill=(14, 14, 24, 238),
+                outline=(250, 204, 21, 255),
+                width=3,
+            )
+            od.text((px0 + int(22 * scale) - bb[0], py0 + int(12 * scale) - bb[1]), clean_lbl, font=lbl_font, fill=(250, 204, 21, 255))
+
+            # Subtle white camera flash on first 3 frames of freeze!
+            if fi < 3:
+                fl_a = int((1.0 - fi / 3.0) * 140)
+                ov = Image.alpha_composite(ov, Image.new("RGBA", (out_w, out_h), (255, 255, 255, fl_a)))
+
+            frame = Image.alpha_composite(frame, ov)
+            proc.stdin.write(frame.convert("RGB").tobytes())
+    finally:
+        proc.stdin.close()
+    proc.wait()
+
+    # Part 3: resume live clip after freeze
+    subprocess.run(
+        [
+            ffmpeg_bin, "-y", "-ss", f"{freeze_at:.3f}", "-i", str(base_clip), "-t", f"{after_dur:.3f}",
+            "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", str(part3),
+        ],
+        capture_output=True,
+        check=False,
+    )
+
+    if not (part1.exists() and part2.exists() and part3.exists()):
+        return base_clip, None
+
+    c_list = work_dir / f"bd_fconcat_{idx:02d}.txt"
+    c_list.write_text(
+        "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in (part1, part2, part3)) + "\n",
+        encoding="utf-8",
+    )
+    r_c = subprocess.run(
+        [ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", str(c_list), "-c", "copy", str(out_mp4)],
+        capture_output=True,
+        check=False,
+    )
+    if r_c.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 15000:
+        return out_mp4, freeze_at
+    return base_clip, None
+
+
 def render_music_breakdown_video(
     source_video: Path,
     video_duration: float,
@@ -262,12 +460,15 @@ def render_music_breakdown_video(
     work_dir: Path,
 ) -> Tuple[Path, Path, float]:
     """
-    Renders a TikTok-grade Music Video Breakdown MP4:
+    Renders a Pro TikTok Music Video Breakdown MP4:
     - Cuts the EXACT real scenes from the YouTube music video matching each explanation point
-    - Applies stylish slight slow-mo + zoom focus + detail badge (#1, #2, #3...)
-    - Adds studio French neural voiceover with millisecond karaoke captions
-    - Mixes either ducked original clip audio OR copyright-safe background music + @clip.rd
+    - Inserts viral Freeze-Frame Zoom Loupe + Neon Reticle Ring + Arrow + Shutter SFX on each secret!
+    - Smooth cinema xfade transitions + Whoosh SFX between acts
+    - Studio French neural voiceover with millisecond karaoke captions + @clip.rd
     """
+    from services.sfx import mix_sfx_events_into_wav
+    from services.transitions import stitch_clips_with_transitions
+
     ffmpeg_bin = resolve_ffmpeg_bin()
     low_mem = os.getenv("LOW_MEMORY_MODE") == "1"
     out_w, out_h = (720, 1280) if low_mem else (1080, 1920)
@@ -277,7 +478,9 @@ def render_music_breakdown_video(
 
     voice_files: List[Path] = []
     video_segments: List[Path] = []
+    scene_durations: List[float] = []
     badge_overlays: List[Tuple[Path, float, float]] = []
+    sfx_events: List[Tuple[float, str, float]] = [(0.02, "boom", 0.36)]
     all_segments: List[TranscriptSegment] = []
     timeline_offset = 0.0
 
@@ -305,15 +508,15 @@ def render_music_breakdown_video(
             )
         voice_files.append(v_mp3)
 
-        # Cut exact matching timestamp from the real music video with slight stylish 0.88x slow-motion zoom
         raw_ts = float(sc.get("clip_timestamp") or (idx * 25.0))
         safe_ts = max(0.0, min(max(0.0, video_duration - scene_dur - 1.0), raw_ts))
+        base_seg_mp4 = work_dir / f"bd_raw_{idx:02d}.mp4"
         seg_mp4 = work_dir / f"bd_clip_{idx:02d}.mp4"
 
         vf = (
             f"scale={int(out_w * 1.12)}:{int(out_h * 1.12)}:force_original_aspect_ratio=increase,"
             f"crop={out_w}:{out_h}:(iw-{out_w})/2:(ih-{out_h})/2,"
-            f"setpts=1.12*PTS,fps=30,fade=t=in:st=0:d=0.14,format=yuv420p"
+            f"setpts=1.12*PTS,fps=30,eq=contrast=1.06:saturation=1.10,format=yuv420p"
         )
         cmd_cut = [
             ffmpeg_bin,
@@ -332,13 +535,37 @@ def render_music_breakdown_video(
             "-preset",
             "ultrafast" if low_mem else "veryfast",
             "-crf",
-            "22",
-            str(seg_mp4),
+            "21",
+            str(base_seg_mp4),
         ]
         res = subprocess.run(cmd_cut, capture_output=True, text=True, check=False)
         if res.returncode != 0:
             raise RuntimeError(f"Erreur découpe scène clip musical : {res.stderr[-300:]}")
-        video_segments.append(seg_mp4)
+
+        # Apply viral Freeze-Frame Zoom Loupe + Neon Reticle Ring on detail reveals (scenes 1..N-1)
+        if idx >= 1 and not low_mem:
+            fx = float(sc.get("focus_x") or (0.48 + 0.08 * ((idx % 3) - 1)))
+            fy = float(sc.get("focus_y") or 0.44)
+            callout = str(sc.get("callout_label") or sc.get("badge") or f"DÉTAIL #{idx}")
+            final_seg, freeze_rel = _render_freeze_loupe_segment(
+                base_clip=base_seg_mp4,
+                scene_dur=scene_dur,
+                focus_x=fx,
+                focus_y=fy,
+                callout_label=callout,
+                out_mp4=seg_mp4,
+                work_dir=work_dir,
+                idx=idx,
+                out_w=out_w,
+                out_h=out_h,
+            )
+            if freeze_rel is not None:
+                sfx_events.append((round(timeline_offset + freeze_rel, 3), "shutter", 0.45))
+        else:
+            final_seg = base_seg_mp4
+
+        video_segments.append(final_seg)
+        scene_durations.append(scene_dur)
 
         badge_text = str(sc.get("badge") or f"DÉTAIL #{idx + 1}")
         badge_png = _create_detail_badge_png(badge_text, work_dir / f"badge_{idx:02d}.png")
@@ -349,18 +576,17 @@ def render_music_breakdown_video(
 
     total_duration = round(timeline_offset, 2)
 
-    # Stitch visual breakdown scenes
-    v_list = work_dir / "bd_vconcat.txt"
-    v_list.write_text(
-        "\n".join(f"file '{str(p.resolve()).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in video_segments) + "\n",
-        encoding="utf-8",
-    )
+    # Stitch visual breakdown scenes with cinema xfade transitions + synced Whoosh SFX
     stitched_v = work_dir / "bd_stitched.mp4"
-    subprocess.run(
-        [ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", str(v_list), "-c", "copy", str(stitched_v)],
-        check=True,
-        capture_output=True,
+    stitched_v, tr_ts = stitch_clips_with_transitions(
+        clip_paths=video_segments,
+        clip_durations=scene_durations,
+        out_mp4=stitched_v,
+        transition_dur=0.20,
+        style="breakdown",
     )
+    for tc in tr_ts:
+        sfx_events.append((max(0.0, round(tc - 0.07, 3)), "whoosh", 0.38))
 
     # Stitch voiceover audio
     a_inputs: List[str] = []
@@ -389,6 +615,7 @@ def render_music_breakdown_video(
         check=True,
         capture_output=True,
     )
+    full_voice = mix_sfx_events_into_wav(full_voice, sfx_events, work_dir / "bd_voice_sfx.wav")
 
     # Background audio: either original music video soundtrack (softly ducked!) OR royalty-free bed
     bgm_file: Optional[Path] = None
