@@ -111,6 +111,47 @@ export interface MoraleGenerationConfig {
   watermarkText: string;
 }
 
+export type RetentionBgPreset =
+  | "none"
+  | "gta_drive"
+  | "minecraft_parkour"
+  | "drift_night"
+  | "custom_file"
+  | "custom_url";
+
+export interface SubtitleLine {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface AbHookOption {
+  angle: string;
+  hookText: string;
+  score: number;
+  why: string;
+}
+
+export interface CustomMusicSlot {
+  preset: MusicPreset;
+  hasCustom: boolean;
+  filename: string | null;
+  sizeMb: number;
+}
+
+export interface SeriesJobConfig {
+  mode: "story_voiceover" | "motion_2d";
+  theme: string;
+  episodeCount: number;
+  targetDuration: number;
+  voiceKey: VoiceKey;
+  animationStyle: StoryAnimationStyle;
+  musicPreset: MusicPreset;
+  musicVolume: number;
+  watermarkText: string;
+  autoSchedule: boolean;
+}
+
 export interface ClipGenerationConfig {
   youtubeUrl: string;
   durationPreset: DurationPreset;
@@ -133,6 +174,8 @@ export interface ClipGenerationConfig {
   faceTracking: boolean;
   removeSilences: boolean;
   useWhisper: boolean;
+  retentionBg: RetentionBgPreset;
+  retentionBgUrl: string;
 }
 
 export interface StorageStats {
@@ -161,6 +204,9 @@ export interface EditClipPayload {
   startTime: number;
   endTime: number;
   rerenderVideo: boolean;
+  retentionBg?: RetentionBgPreset;
+  retentionBgUrl?: string;
+  customSubtitles?: SubtitleLine[];
 }
 
 export interface ScoreBreakdown {
@@ -275,5 +321,6 @@ export interface BackendHealth {
   aiProvider: string;
   musicEngine?: boolean;
   schedulerActive?: boolean;
+  youtubeCookiesBrowser?: string;
   version?: string;
 }

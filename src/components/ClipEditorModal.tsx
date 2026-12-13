@@ -1,24 +1,32 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AtSign,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Copy,
   Film,
+  Flame,
   Loader2,
   Music2,
   Sparkles,
+  Subtitles,
   Type,
   Wand2,
   X,
 } from "lucide-react";
 import { CAPTION_STYLES, MUSIC_TRACKS } from "@/data/demoData";
+import { fetchClipSubtitles, generateClipAbHooks } from "@/lib/api";
 import {
+  AbHookOption,
   CaptionStyle,
   ClipItem,
   EditClipPayload,
   FramingMode,
   MusicPreset,
   PacingSpeed,
+  SubtitleLine,
   TitleOverlayMode,
 } from "@/types/clip";
 
@@ -53,6 +61,35 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
   const [hashtagsRaw, setHashtagsRaw] = useState(clip.hashtags.join(" "));
   const [savingMode, setSavingMode] = useState<"none" | "meta" | "render">("none");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // V3.0: AI 3 Hooks A/B Tester + Inline Subtitle Corrector
+  const [abHooks, setAbHooks] = useState<AbHookOption[]>([]);
+  const [firstComment, setFirstComment] = useState<string>("");
+  const [loadingHooks, setLoadingHooks] = useState(false);
+  const [copiedComment, setCopiedComment] = useState(false);
+
+  const [subtitles, setSubtitles] = useState<SubtitleLine[]>([]);
+  const [subsDirty, setSubsDirty] = useState(false);
+  const [showSubsEditor, setShowSubsEditor] = useState(false);
+
+  useEffect(() => {
+    if (!clip.isDemo) {
+      fetchClipSubtitles(clip.id).then((list) => setSubtitles(list));
+    }
+  }, [clip.id, clip.isDemo]);
+
+  const handleGenerateHooks = async () => {
+    setLoadingHooks(true);
+    try {
+      const res = await generateClipAbHooks(clip.id);
+      setAbHooks(res.hooks);
+      setFirstComment(res.firstComment);
+    } catch {
+      setErrorMsg("Impossible de générer les 3 hooks A/B pour ce clip.");
+    } finally {
+      setLoadingHooks(false);
+    }
+  };
 
   const handleTitleChange = (val: string) => {
     // Keep title & on-video banner title synchronized while user types if they matched
@@ -93,6 +130,7 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
         startTime,
         endTime,
         rerenderVideo,
+        customSubtitles: subsDirty ? subtitles : undefined,
       });
       onClose();
     } catch (err) {
@@ -189,10 +227,27 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
           <div className="space-y-4 lg:col-span-7">
             {/* Title on Video */}
             <div className="space-y-2 rounded-2xl border border-white/10 bg-black/35 p-3.5">
-              <label className="flex items-center gap-1.5 text-xs font-bold text-white">
-                <Type className="h-3.5 w-3.5 text-pulse-pink" />
-                Titre affiché sur la vidéo
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-1.5 text-xs font-bold text-white">
+                  <Type className="h-3.5 w-3.5 text-pulse-pink" />
+                  Titre affiché sur la vidéo (Hook 3s)
+                </label>
+                {!clip.isDemo && (
+                  <button
+                    type="button"
+                    disabled={loadingHooks}
+                    onClick={handleGenerateHooks}
+                    className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-amber-400/10 px-2.5 py-1 text-[10px] font-bold text-amber-300 transition hover:bg-amber-400/20 disabled:opacity-50"
+                  >
+                    {loadingHooks ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Flame className="h-3 w-3" />
+                    )}
+                    3 Hooks A/B IA
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 value={hookText}
@@ -203,6 +258,52 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
                 placeholder="Ex : Lasalle vole un avion sur GTA VI"
                 className="w-full rounded-xl border border-white/15 bg-black/60 px-3.5 py-2.5 text-sm font-semibold text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
               />
+
+              {abHooks.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {abHooks.map((hk, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => {
+                        setHookText(hk.hookText);
+                        setTitle(hk.hookText);
+                      }}
+                      className="flex w-full items-start justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-left transition hover:border-pulse-cyan/50 hover:bg-pulse-cyan/10"
+                    >
+                      <div className="min-w-0">
+                        <span className="text-[9px] font-black uppercase tracking-wider text-pulse-cyan">
+                          {hk.angle}
+                        </span>
+                        <p className="text-xs font-bold text-white">{hk.hookText}</p>
+                        <p className="text-[10px] text-zinc-400">{hk.why}</p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-emerald-400/20 px-2 py-0.5 text-[10px] font-black text-emerald-300">
+                        {hk.score}/100
+                      </span>
+                    </button>
+                  ))}
+                  {firstComment && (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-pulse-pink/25 bg-pulse-pink/10 px-3 py-1.5 text-[11px] text-zinc-200">
+                      <span className="truncate">
+                        <strong className="text-pulse-pink">1er com :</strong> {firstComment}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(firstComment).catch(() => {});
+                          setCopiedComment(true);
+                          setTimeout(() => setCopiedComment(false), 1800);
+                        }}
+                        className="flex shrink-0 items-center gap-1 rounded-lg bg-black/50 px-2 py-1 text-[10px] font-bold text-white"
+                      >
+                        {copiedComment ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                        {copiedComment ? "Copié" : "Copier"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-3 gap-1.5 pt-1">
                 {[
@@ -345,6 +446,54 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
                 className="w-full rounded-xl border border-white/15 bg-black/60 px-3 py-2 text-xs text-pulse-cyan focus:border-pulse-cyan focus:outline-none"
               />
             </div>
+
+            {/* V3.0: Inline Subtitle Corrector */}
+            {subtitles.length > 0 && (
+              <div className="rounded-2xl border border-white/10 bg-black/35 p-3.5">
+                <button
+                  type="button"
+                  onClick={() => setShowSubsEditor((v) => !v)}
+                  className="flex w-full items-center justify-between text-xs font-bold text-white"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <Subtitles className="h-3.5 w-3.5 text-pulse-cyan" />
+                    Corriger les sous-titres ({subtitles.length} phrases)
+                    {subsDirty && (
+                      <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[9px] text-amber-300">
+                        Modifié
+                      </span>
+                    )}
+                  </span>
+                  {showSubsEditor ? (
+                    <ChevronUp className="h-4 w-4 text-zinc-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 text-zinc-400" />
+                  )}
+                </button>
+                {showSubsEditor && (
+                  <div className="mt-2.5 max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                    {subtitles.map((line, i) => (
+                      <div key={i} className="flex items-center gap-2">
+                        <span className="w-11 shrink-0 text-right text-[10px] font-bold tabular-nums text-zinc-500">
+                          {line.start.toFixed(1)}s
+                        </span>
+                        <input
+                          type="text"
+                          value={line.text}
+                          onChange={(e) => {
+                            const next = [...subtitles];
+                            next[i] = { ...next[i], text: e.target.value };
+                            setSubtitles(next);
+                            setSubsDirty(true);
+                          }}
+                          className="w-full rounded-lg border border-white/10 bg-black/60 px-2.5 py-1 text-xs text-white focus:border-pulse-cyan focus:outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             {errorMsg && (
               <p className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-300">

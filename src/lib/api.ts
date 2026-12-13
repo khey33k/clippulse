@@ -1,7 +1,9 @@
 import {
+  AbHookOption,
   BackendHealth,
   ClipGenerationConfig,
   ClipItem,
+  CustomMusicSlot,
   EditClipPayload,
   JobStatus,
   MoraleGenerationConfig,
@@ -10,9 +12,11 @@ import {
   PeakSlot,
   PublishConfig,
   ScheduledPost,
+  SeriesJobConfig,
   StorageStats,
   StoryGenerationConfig,
   StoryIdea,
+  SubtitleLine,
   ViralSuggestion,
 } from "@/types/clip";
 import { VIRAL_SUGGESTIONS } from "@/data/demoData";
@@ -72,6 +76,7 @@ export async function checkBackendHealth(
       aiProvider: data.ai_provider || "heuristic",
       musicEngine: Boolean(data.music_engine ?? true),
       schedulerActive: Boolean(data.scheduler_active ?? true),
+      youtubeCookiesBrowser: data.youtube_cookies_browser || "",
       version: data.version,
     };
   } catch {
@@ -368,6 +373,8 @@ export async function startClipJob(
       face_tracking: config.faceTracking,
       remove_silences: config.removeSilences,
       use_whisper: config.useWhisper,
+      retention_bg: config.retentionBg,
+      retention_bg_url: config.retentionBgUrl,
     }),
   });
 
@@ -403,6 +410,9 @@ export async function editServerClip(
       start_time: payload.startTime,
       end_time: payload.endTime,
       rerender_video: payload.rerenderVideo,
+      retention_bg: payload.retentionBg || "none",
+      retention_bg_url: payload.retentionBgUrl || "",
+      custom_subtitles: payload.customSubtitles,
     }),
   });
 
@@ -413,6 +423,199 @@ export async function editServerClip(
 
   const data = await res.json();
   return mapClipFromApi(data.clip);
+}
+
+export async function saveYoutubeCookiesBrowser(
+  browser: string
+): Promise<BackendHealth> {
+  const res = await fetch(buildApiUrl("/api/config/youtube-cookies"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ browser }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Erreur de configuration session YouTube");
+  }
+  const d = await res.json();
+  return {
+    status: "ok",
+    ffmpeg: Boolean(d.ffmpeg),
+    ytDlp: Boolean(d.yt_dlp),
+    aiProvider: d.ai_provider || "heuristic",
+    musicEngine: Boolean(d.music_engine ?? true),
+    schedulerActive: Boolean(d.scheduler_active ?? true),
+    youtubeCookiesBrowser: d.youtube_cookies_browser || "",
+    version: d.version,
+  };
+}
+
+export async function fetchClipSubtitles(clipId: string): Promise<SubtitleLine[]> {
+  try {
+    const res = await fetch(buildApiUrl(`/api/clips/${clipId}/subtitles`));
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.subtitles || []).map((s: Record<string, any>) => ({
+      start: Number(s.start ?? 0),
+      end: Number(s.end ?? 0.5),
+      text: String(s.text || ""),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function generateClipAbHooks(
+  clipId: string
+): Promise<{ hooks: AbHookOption[]; firstComment: string }> {
+  const res = await fetch(buildApiUrl(`/api/clips/${clipId}/hooks`), {
+    method: "POST",
+  });
+  if (!res.ok) {
+    throw new Error("Impossible de générer les hooks A/B");
+  }
+  const data = await res.json();
+  return {
+    hooks: (data.hooks || []).map((h: Record<string, any>) => ({
+      angle: String(h.angle || "Viral"),
+      hookText: String(h.hook_text || h.hookText || ""),
+      score: Number(h.score ?? 95),
+      why: String(h.why || ""),
+    })),
+    firstComment: String(data.first_comment || ""),
+  };
+}
+
+export function getClipCoverUrl(clipId: string): string {
+  return buildApiUrl(`/api/clips/${clipId}/cover`);
+}
+
+export function getClipQrUrl(clipId: string): string {
+  return buildApiUrl(`/api/clips/${clipId}/qr`);
+}
+
+export function getClipDownloadUrl(clipId: string): string {
+  return buildApiUrl(`/api/clips/${clipId}/download`);
+}
+
+export async function fetchCustomMusicSlots(): Promise<CustomMusicSlot[]> {
+  try {
+    const res = await fetch(buildApiUrl("/api/music/custom"));
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.tracks || []).map((t: Record<string, any>) => ({
+      preset: t.preset,
+      hasCustom: Boolean(t.has_custom),
+      filename: t.filename || null,
+      sizeMb: Number(t.size_mb ?? 0),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function uploadCustomMusicFile(
+  preset: string,
+  file: File
+): Promise<CustomMusicSlot[]> {
+  const fd = new FormData();
+  fd.append("preset", preset);
+  fd.append("file", file);
+  const res = await fetch(buildApiUrl("/api/music/upload"), {
+    method: "POST",
+    body: fd,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Erreur d'import audio");
+  }
+  const data = await res.json();
+  return (data.tracks || []).map((t: Record<string, any>) => ({
+    preset: t.preset,
+    hasCustom: Boolean(t.has_custom),
+    filename: t.filename || null,
+    sizeMb: Number(t.size_mb ?? 0),
+  }));
+}
+
+export async function deleteCustomMusicFile(
+  preset: string
+): Promise<CustomMusicSlot[]> {
+  const res = await fetch(buildApiUrl(`/api/music/custom/${preset}`), {
+    method: "DELETE",
+  });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return (data.tracks || []).map((t: Record<string, any>) => ({
+    preset: t.preset,
+    hasCustom: Boolean(t.has_custom),
+    filename: t.filename || null,
+    sizeMb: Number(t.size_mb ?? 0),
+  }));
+}
+
+export async function fetchRetentionStatus(): Promise<{
+  hasCustomFile: boolean;
+  customSizeMb: number;
+} | null> {
+  try {
+    const res = await fetch(buildApiUrl("/api/retention/status"));
+    if (!res.ok) return null;
+    const d = await res.json();
+    return {
+      hasCustomFile: Boolean(d.has_custom_file),
+      customSizeMb: Number(d.custom_size_mb ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadRetentionVideoFile(
+  file: File
+): Promise<{ hasCustomFile: boolean; customSizeMb: number }> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(buildApiUrl("/api/retention/upload"), {
+    method: "POST",
+    body: fd,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Erreur d'import vidéo gameplay");
+  }
+  const d = await res.json();
+  return {
+    hasCustomFile: Boolean(d.has_custom_file),
+    customSizeMb: Number(d.custom_size_mb ?? 0),
+  };
+}
+
+export async function startSeriesJob(
+  cfg: SeriesJobConfig
+): Promise<{ jobId: string }> {
+  const res = await fetch(buildApiUrl("/api/jobs/series"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      mode: cfg.mode,
+      theme: cfg.theme,
+      episode_count: cfg.episodeCount,
+      target_duration: cfg.targetDuration,
+      voice_key: cfg.voiceKey,
+      animation_style: cfg.animationStyle,
+      music_preset: cfg.musicPreset,
+      music_volume: cfg.musicVolume,
+      watermark_text: cfg.watermarkText,
+      auto_schedule: cfg.autoSchedule,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Erreur serveur (${res.status})`);
+  }
+  const d = await res.json();
+  return { jobId: d.job_id };
 }
 
 export async function getJobStatus(jobId: string): Promise<JobStatus> {

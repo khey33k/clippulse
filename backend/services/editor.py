@@ -603,6 +603,7 @@ def render_tiktok_clip(
     face_tracking: bool = True,
     remove_silences: bool = False,
     use_whisper: bool = False,
+    retention_bg_video: Optional[Path] = None,
 ) -> Tuple[Path, Path, float]:
     """
     Renders a 1080x1920 (9:16) H.264/AAC TikTok-ready MP4 clip with FFmpeg:
@@ -771,7 +772,21 @@ def render_tiktok_clip(
         except Exception:
             face_track = None
 
-    if framing_mode == "blur_cinema":
+    has_retention_bg = retention_bg_video is not None and retention_bg_video.exists()
+
+    if has_retention_bg:
+        # 50/50 Split-Screen Retention layout: Top = Face-tracked podcast/video, Bottom = Satisfying gameplay loop
+        top_crop = (
+            f"crop='min(iw,ih*{out_w}/{half_h})':ih:'{face_track.crop_x_expr}':0,scale={out_w}:{half_h}:flags=lanczos"
+            if (face_track and face_track.mode == "single_track")
+            else f"scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h}"
+        )
+        base_filter = (
+            f"[0:v]{top_crop}[rtop];"
+            f"[RET_IDX:v]scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h},fps=30[rbot];"
+            f"[rtop][rbot]vstack=inputs=2,drawbox=x=0:y={half_h - 2}:w={out_w}:h=4:color=0x25F4EE@0.85:t=fill[vbase]"
+        )
+    elif framing_mode == "blur_cinema":
         base_filter = (
             "[0:v]split=2[bg][fg];"
             f"[bg]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},boxblur=18:6[bgb];"
@@ -822,6 +837,10 @@ def render_tiktok_clip(
     ]
 
     next_input_idx = 1
+    if has_retention_bg and retention_bg_video is not None:
+        cmd.extend(["-stream_loop", "-1", "-t", f"{raw_duration + 1.0:.3f}", "-i", str(retention_bg_video)])
+        base_filter = base_filter.replace("RET_IDX", str(next_input_idx))
+        next_input_idx += 1
     music_input_idx: Optional[int] = None
     if music_file is not None and music_file.exists():
         cmd.extend(["-stream_loop", "-1", "-t", f"{final_duration:.3f}", "-i", str(music_file)])

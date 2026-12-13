@@ -11,8 +11,9 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -22,6 +23,7 @@ from models import (
     CreateJobRequest,
     CreateMoraleJobRequest,
     CreateMusicBreakdownRequest,
+    CreateSeriesJobRequest,
     CreateStoryJobRequest,
     EditClipRequest,
     JobResponse,
@@ -32,16 +34,22 @@ from models import (
     UpdateScheduleRequest,
 )
 from services.analyzer import detect_viral_scenes, get_active_ai_provider
-from services.editor import render_tiktok_clip
+from services.editor import render_tiktok_clip, resolve_ffmpeg_bin
 from services.motion_explainer import (
     generate_morale_ideas,
     generate_morale_script,
     render_motion_explainer_video,
 )
+from services.music import ASSETS_MUSIC_DIR
 from services.music_breakdown import (
     analyze_music_video_with_vision,
     extract_music_video_keyframes,
     render_music_breakdown_video,
+)
+from services.retention_bg import (
+    ASSETS_RETENTION_DIR,
+    get_custom_retention_path,
+    resolve_retention_bg_video,
 )
 from services.scheduler import AutoPublishScheduler
 from services.story_engine import (
@@ -50,8 +58,16 @@ from services.story_engine import (
     render_animated_story_video,
 )
 from services.trends import discover_viral_videos
+from services.viral_pack import (
+    detect_lan_ip,
+    generate_ab_hooks,
+    generate_clip_cover_jpg,
+    generate_qr_png_bytes,
+    generate_series_episodes,
+)
 from services.youtube import (
     download_video,
+    download_video_section,
     extract_video_id,
     fetch_transcript,
     fetch_video_metadata,
@@ -62,15 +78,27 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent
 STORAGE_DIR = BASE_DIR / "storage"
 CLIPS_DIR = STORAGE_DIR / "clips"
+CLIP_SOURCES_DIR = STORAGE_DIR / "clip_sources"
+COVERS_DIR = STORAGE_DIR / "covers"
 THUMBS_DIR = STORAGE_DIR / "thumbs"
 WORK_DIR = STORAGE_DIR / "work"
 CACHE_DIR = STORAGE_DIR / "cache"
 CLIPS_INDEX = STORAGE_DIR / "clips_index.json"
 
-for d in (STORAGE_DIR, CLIPS_DIR, THUMBS_DIR, WORK_DIR, CACHE_DIR):
+for d in (
+    STORAGE_DIR,
+    CLIPS_DIR,
+    CLIP_SOURCES_DIR,
+    COVERS_DIR,
+    THUMBS_DIR,
+    WORK_DIR,
+    CACHE_DIR,
+    ASSETS_MUSIC_DIR,
+    ASSETS_RETENTION_DIR,
+):
     d.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="ClipPulse Video Engine API", version="1.3.0")
+app = FastAPI(title="ClipPulse Video Engine API", version="3.0.0")
 
 allowed_origins = os.getenv("CORS_ORIGINS", "*").split(",")
 app.add_middleware(
@@ -231,6 +259,95 @@ def _ensure_cached_source(
     return source_video, segments, meta
 
 
+def _save_clip_source_assets(
+    clip_id: str,
+    src_video: Path,
+    slice_start: float,
+    slice_end: float,
+    segments: List[TranscriptSegment],
+    is_already_sliced: bool = False,
+) -> None:
+    """
+    Saves a compact raw source slice (storage/clip_sources/<clip_id>.mp4) + clip subtitles
+    (.json) so Re-monter / Éditer works 100% OFFLINE in 3 seconds even after wiping the
+    YouTube cache — never hitting YouTube bot-confirmation errors!
+    """
+    try:
+        CLIP_SOURCES_DIR.mkdir(parents=True, exist_ok=True)
+        out_slice = CLIP_SOURCES_DIR / f"{clip_id}.mp4"
+        out_subs = CLIP_SOURCES_DIR / f"{clip_id}.json"
+
+        # Save clip-local 0-based subtitles for instant inline subtitle editing
+        clip_segs: List[Dict] = []
+        for s in segments:
+            if s.end <= slice_start - 0.5 or s.start >= slice_end + 0.5:
+                continue
+            clip_segs.append(
+                {
+                    "start": round(max(0.0, s.start - slice_start), 3),
+                    "end": round(max(0.1, s.end - slice_start), 3),
+                    "text": s.text,
+                }
+            )
+        out_subs.write_text(json.dumps(clip_segs, ensure_ascii=False), encoding="utf-8")
+
+        if is_already_sliced and src_video.exists():
+            shutil.copy2(src_video, out_slice)
+        elif src_video.exists():
+            ffmpeg_bin = resolve_ffmpeg_bin()
+            pad_s = max(0.0, slice_start)
+            dur = max(4.0, slice_end - pad_s)
+            subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-ss",
+                    f"{pad_s:.3f}",
+                    "-t",
+                    f"{dur:.3f}",
+                    "-i",
+                    str(src_video),
+                    "-c",
+                    "copy",
+                    str(out_slice),
+                ],
+                capture_output=True,
+                check=False,
+            )
+    except Exception:
+        pass
+
+
+def _ensure_meta_and_transcript(
+    youtube_url: str, fallback_work_dir: Path
+) -> Tuple[str, Path, List[TranscriptSegment], Dict]:
+    vid = extract_video_id(youtube_url)
+    vcache = CACHE_DIR / vid
+    vcache.mkdir(parents=True, exist_ok=True)
+
+    meta_file = vcache / "meta.json"
+    transcript_file = vcache / "transcript.json"
+
+    if meta_file.exists():
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    else:
+        meta = fetch_video_metadata(youtube_url)
+        meta_file.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+
+    if transcript_file.exists():
+        raw_segs = json.loads(transcript_file.read_text(encoding="utf-8"))
+        segments = [TranscriptSegment(**s) for s in raw_segs]
+    else:
+        segments, _ = fetch_transcript(
+            youtube_url, fallback_work_dir, meta.get("duration", 0)
+        )
+        transcript_file.write_text(
+            json.dumps([s.model_dump() for s in segments], ensure_ascii=False),
+            encoding="utf-8",
+        )
+    return vid, vcache, segments, meta
+
+
 def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
     job_work_dir = WORK_DIR / job_id
     job_work_dir.mkdir(parents=True, exist_ok=True)
@@ -238,26 +355,28 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
     try:
         _update_job(
             job_id,
-            status="downloading",
+            status="transcribing",
             progress=12,
-            step_label="Téléchargement & mise en cache YouTube HD...",
+            step_label="Lecture rapide des métadonnées & transcription YouTube...",
         )
-        source_video, segments, meta = _ensure_cached_source(
+        vid, vcache, segments, meta = _ensure_meta_and_transcript(
             req.youtube_url, job_work_dir
         )
+        video_dur = float(meta.get("duration") or 0)
+
         _update_job(
             job_id,
             source_title=meta["title"],
             source_thumbnail=meta["thumbnail"],
             source_channel=meta["channel"],
             status="analyzing",
-            progress=52,
+            progress=32,
             step_label=f"Détection IA des {req.clip_count} meilleures scènes virales...",
         )
 
         scenes = detect_viral_scenes(
             segments=segments,
-            video_duration=meta["duration"],
+            video_duration=video_dur,
             min_duration=req.min_duration,
             max_duration=req.max_duration,
             clip_count=req.clip_count,
@@ -265,28 +384,125 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
             target_platform=req.target_platform,
         )
 
+        # Optional Split-Screen Retention gameplay background
+        retention_bg_path = None
+        if req.retention_bg != "none":
+            _update_job(
+                job_id,
+                status="downloading",
+                progress=42,
+                step_label="Préparation du fond Split-Screen Rétention...",
+            )
+            retention_bg_path = resolve_retention_bg_video(
+                preset=req.retention_bg,
+                custom_url=req.retention_bg_url,
+                work_dir=job_work_dir,
+            )
+
+        # Check if full video is ALREADY cleanly cached
+        cached_full = next(
+            (
+                p
+                for p in sorted(vcache.glob(f"{vid}.*"), key=lambda x: x.stat().st_size, reverse=True)
+                if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov") and _is_complete_av_file(p)
+            ),
+            None,
+        )
+
+        # SURGICAL FAST MODE for long podcasts (>10min): download ONLY the chosen ~45s slices (15 MB vs 500 MB!)
+        use_surgical = cached_full is None and video_dur > 600.0
+        full_source_video = cached_full
+
+        if not use_surgical and full_source_video is None:
+            _update_job(
+                job_id,
+                status="downloading",
+                progress=48,
+                step_label="Téléchargement YouTube HD...",
+            )
+            full_source_video, segments, meta = _ensure_cached_source(
+                req.youtube_url, job_work_dir
+            )
+
         rendered_clips: List[ClipModel] = []
         total_scenes = max(1, len(scenes))
         effective_title_mode = req.title_overlay_mode if req.add_hook_banner else "none"
 
         for idx, scene in enumerate(scenes):
-            pct = 60 + ((idx) / total_scenes) * 36
-            _update_job(
-                job_id,
-                status="rendering",
-                progress=round(pct, 1),
-                step_label=f"Montage 9:16 + {req.watermark_text} — Clip {idx + 1}/{total_scenes}...",
-            )
+            pct = 55 + (idx / total_scenes) * 40
             clip_id = f"clip-{uuid.uuid4().hex[:10]}"
             out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
             out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
             sb = scene.get("score_breakdown") or {}
+            sc_start = float(scene["start_time"])
+            sc_end = float(scene["end_time"])
+
+            src_for_render = full_source_video
+            r_start = sc_start
+            r_end = sc_end
+            r_segments = segments
+            used_surgical_slice = False
+
+            if use_surgical:
+                _update_job(
+                    job_id,
+                    status="downloading",
+                    progress=round(pct, 1),
+                    step_label=f"Découpe chirurgicale rapide (Clip {idx + 1}/{total_scenes})...",
+                )
+                slice_pad = 1.5
+                dl_s = max(0.0, sc_start - slice_pad)
+                dl_e = min(video_dur, sc_end + slice_pad) if video_dur > 0 else sc_end + slice_pad
+                slice_mp4 = job_work_dir / f"surgical_{idx:02d}.mp4"
+                try:
+                    download_video_section(req.youtube_url, dl_s, dl_e, slice_mp4, max_height=720)
+                    if _is_complete_av_file(slice_mp4):
+                        src_for_render = slice_mp4
+                        r_start = max(0.0, sc_start - dl_s)
+                        r_end = max(r_start + 4.0, sc_end - dl_s)
+                        r_segments = [
+                            TranscriptSegment(
+                                start=round(max(0.0, s.start - dl_s), 3),
+                                end=round(max(0.1, s.end - dl_s), 3),
+                                text=s.text,
+                            )
+                            for s in segments
+                            if s.end > dl_s - 0.5 and s.start < dl_e + 0.5
+                        ]
+                        used_surgical_slice = True
+                except Exception:
+                    # Graceful fallback to full video download if a stream refuses section cutting
+                    if full_source_video is None:
+                        full_source_video, segments, meta = _ensure_cached_source(
+                            req.youtube_url, job_work_dir
+                        )
+                    src_for_render = full_source_video
+                    use_surgical = False
+
+            assert src_for_render is not None
+
+            # Persist compact raw slice + subtitles for 100% offline instant re-editing!
+            _save_clip_source_assets(
+                clip_id=clip_id,
+                src_video=src_for_render,
+                slice_start=r_start,
+                slice_end=r_end,
+                segments=r_segments,
+                is_already_sliced=False,
+            )
+
+            _update_job(
+                job_id,
+                status="rendering",
+                progress=round(pct + 4, 1),
+                step_label=f"Montage 9:16 + {req.watermark_text} — Clip {idx + 1}/{total_scenes}...",
+            )
 
             _, _, final_dur = render_tiktok_clip(
-                source_video=source_video,
-                segments=segments,
-                start_time=scene["start_time"],
-                end_time=scene["end_time"],
+                source_video=src_for_render,
+                segments=r_segments,
+                start_time=r_start,
+                end_time=r_end,
                 output_mp4=out_mp4,
                 output_thumb=out_thumb,
                 caption_style=req.caption_style,
@@ -309,6 +525,7 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
                 face_tracking=req.face_tracking,
                 remove_silences=req.remove_silences,
                 use_whisper=req.use_whisper,
+                retention_bg_video=retention_bg_path,
             )
 
             thumb_url = (
@@ -324,8 +541,8 @@ def _run_pipeline(job_id: str, req: CreateJobRequest) -> None:
                     hook_text=scene["hook_text"],
                     viral_score=scene["viral_score"],
                     score_breakdown=ScoreBreakdown(**scene["score_breakdown"]),
-                    start_time=scene["start_time"],
-                    end_time=scene["end_time"],
+                    start_time=sc_start,
+                    end_time=sc_end,
                     duration=final_dur,
                     video_url=f"/media/clips/{clip_id}.mp4",
                     thumbnail_url=thumb_url,
@@ -775,6 +992,10 @@ class StorageCleanupRequest(BaseModel):
     target: str = "cache"  # "cache" | "old_clips"
 
 
+class YoutubeCookiesRequest(BaseModel):
+    browser: str = ""  # "" | "safari" | "chrome" | "brave" | "firefox"
+
+
 @app.get("/api/health")
 def health():
     return {
@@ -785,13 +1006,111 @@ def health():
         "has_gemini_key": bool(os.getenv("GEMINI_API_KEY")),
         "has_openai_key": bool(os.getenv("OPENAI_API_KEY")),
         "has_hf_token": bool(os.getenv("HF_TOKEN")),
+        "youtube_cookies_browser": os.getenv("YTDLP_COOKIES_BROWSER", ""),
         "music_engine": True,
         "sfx_engine": True,
         "face_tracking": True,
         "whisper_ready": True,
         "scheduler_active": True,
-        "version": "2.0.0",
+        "version": "3.0.0",
     }
+
+
+@app.post("/api/config/youtube-cookies")
+def save_youtube_cookies_browser(payload: YoutubeCookiesRequest):
+    b = payload.browser.strip().lower()
+    if b not in ("", "safari", "chrome", "brave", "firefox", "edge"):
+        raise HTTPException(status_code=400, detail="Navigateur non supporté.")
+    if b:
+        os.environ["YTDLP_COOKIES_BROWSER"] = b
+    else:
+        os.environ.pop("YTDLP_COOKIES_BROWSER", None)
+    _write_env_key("YTDLP_COOKIES_BROWSER", b)
+    return health()
+
+
+@app.get("/api/network/info")
+def get_network_info():
+    ip = detect_lan_ip()
+    return {
+        "lan_ip": ip,
+        "api_lan_url": f"http://{ip}:8000",
+        "app_lan_url": f"http://{ip}:8080",
+    }
+
+
+@app.get("/api/music/custom")
+def list_custom_music():
+    ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+    presets = ["phonk_drive", "suspense_story", "luxury_trap", "hype_electro", "lofi_podcast"]
+    items = []
+    for p in presets:
+        found = None
+        for ext in ("mp3", "wav", "m4a"):
+            cand = ASSETS_MUSIC_DIR / f"{p}.{ext}"
+            if cand.exists():
+                found = cand
+                break
+        items.append(
+            {
+                "preset": p,
+                "has_custom": found is not None,
+                "filename": found.name if found else None,
+                "size_mb": round(found.stat().st_size / (1024 ** 2), 2) if found else 0.0,
+            }
+        )
+    return {"tracks": items}
+
+
+@app.post("/api/music/upload")
+async def upload_custom_music(
+    preset: str = Form(...),
+    file: UploadFile = File(...),
+):
+    allowed_presets = ("phonk_drive", "suspense_story", "luxury_trap", "hype_electro", "lofi_podcast")
+    if preset not in allowed_presets:
+        raise HTTPException(status_code=400, detail="Preset musique invalide.")
+    ext = Path(file.filename or "track.mp3").suffix.lower().lstrip(".")
+    if ext not in ("mp3", "wav", "m4a"):
+        raise HTTPException(status_code=400, detail="Format accepté : MP3, WAV ou M4A.")
+    data = await file.read()
+    if len(data) < 2000 or len(data) > 30 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Fichier audio invalide (max 30 Mo).")
+    ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+    for old_ext in ("mp3", "wav", "m4a"):
+        (ASSETS_MUSIC_DIR / f"{preset}.{old_ext}").unlink(missing_ok=True)
+    dest = ASSETS_MUSIC_DIR / f"{preset}.{ext}"
+    dest.write_bytes(data)
+    return list_custom_music()
+
+
+@app.delete("/api/music/custom/{preset}")
+def delete_custom_music(preset: str):
+    for ext in ("mp3", "wav", "m4a"):
+        (ASSETS_MUSIC_DIR / f"{preset}.{ext}").unlink(missing_ok=True)
+    return list_custom_music()
+
+
+@app.get("/api/retention/status")
+def get_retention_status():
+    custom = get_custom_retention_path()
+    return {
+        "has_custom_file": custom.exists() and custom.stat().st_size > 20000,
+        "custom_size_mb": round(custom.stat().st_size / (1024 ** 2), 1) if custom.exists() else 0.0,
+    }
+
+
+@app.post("/api/retention/upload")
+async def upload_retention_video(file: UploadFile = File(...)):
+    ext = Path(file.filename or "gameplay.mp4").suffix.lower()
+    if ext not in (".mp4", ".mov", ".mkv", ".webm"):
+        raise HTTPException(status_code=400, detail="Format accepté : MP4, MOV, MKV ou WEBM.")
+    data = await file.read()
+    if len(data) < 10000 or len(data) > 150 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Vidéo invalide (max 150 Mo).")
+    dest = get_custom_retention_path()
+    dest.write_bytes(data)
+    return get_retention_status()
 
 
 @app.get("/api/storage/stats")
@@ -799,7 +1118,12 @@ def get_storage_stats():
     usage = shutil.disk_usage(STORAGE_DIR)
     cache_bytes = _dir_size_bytes(CACHE_DIR)
     work_bytes = _dir_size_bytes(WORK_DIR)
-    clips_bytes = _dir_size_bytes(CLIPS_DIR) + _dir_size_bytes(THUMBS_DIR)
+    clips_bytes = (
+        _dir_size_bytes(CLIPS_DIR)
+        + _dir_size_bytes(THUMBS_DIR)
+        + _dir_size_bytes(CLIP_SOURCES_DIR)
+        + _dir_size_bytes(COVERS_DIR)
+    )
     clip_count = len([p for p in CLIPS_DIR.glob("*.mp4") if p.is_file()]) if CLIPS_DIR.exists() else 0
     return {
         "disk_free_gb": round(usage.free / (1024 ** 3), 2),
@@ -814,9 +1138,13 @@ def get_storage_stats():
 
 @app.post("/api/storage/cleanup")
 def cleanup_storage(payload: StorageCleanupRequest):
-    before_bytes = _dir_size_bytes(CACHE_DIR) + _dir_size_bytes(WORK_DIR) + _dir_size_bytes(CLIPS_DIR)
+    before_bytes = (
+        _dir_size_bytes(CACHE_DIR)
+        + _dir_size_bytes(WORK_DIR)
+        + _dir_size_bytes(CLIPS_DIR)
+        + _dir_size_bytes(CLIP_SOURCES_DIR)
+    )
 
-    # Always clean temp work + YouTube source cache
     if CACHE_DIR.exists():
         for child in CACHE_DIR.iterdir():
             if child.is_dir():
@@ -832,8 +1160,7 @@ def cleanup_storage(payload: StorageCleanupRequest):
 
     removed_clips = 0
     if payload.target == "old_clips":
-        # Keep the 5 most recent clips, delete older MP4s & thumbs + update index
-        existing = _load_clips()
+        existing = _load_saved_clips()
         keep_ids = {c.id for c in existing[:5]}
         if CLIPS_DIR.exists():
             for mp4 in CLIPS_DIR.glob("*.mp4"):
@@ -844,9 +1171,18 @@ def cleanup_storage(payload: StorageCleanupRequest):
             for jpg in THUMBS_DIR.glob("*.jpg"):
                 if jpg.stem not in keep_ids:
                     jpg.unlink(missing_ok=True)
-        _save_clips(existing[:5])
+        if CLIP_SOURCES_DIR.exists():
+            for f in CLIP_SOURCES_DIR.iterdir():
+                if f.stem not in keep_ids:
+                    f.unlink(missing_ok=True)
+        _save_clips_index(existing[:5])
 
-    after_bytes = _dir_size_bytes(CACHE_DIR) + _dir_size_bytes(WORK_DIR) + _dir_size_bytes(CLIPS_DIR)
+    after_bytes = (
+        _dir_size_bytes(CACHE_DIR)
+        + _dir_size_bytes(WORK_DIR)
+        + _dir_size_bytes(CLIPS_DIR)
+        + _dir_size_bytes(CLIP_SOURCES_DIR)
+    )
     freed_mb = max(0.0, round((before_bytes - after_bytes) / (1024 ** 2), 1))
     stats = get_storage_stats()
     return {
@@ -989,9 +1325,258 @@ def get_job(job_id: str):
     return JOBS[job_id]
 
 
+def _run_series_pipeline(job_id: str, req: CreateSeriesJobRequest) -> None:
+    """Batch-generates N cohesive TikTok episodes (Story or Morale 2D) & optionally auto-schedules 1/day!"""
+    job_work_dir = WORK_DIR / job_id
+    job_work_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        _update_job(
+            job_id,
+            status="analyzing",
+            progress=10,
+            step_label=f"Planification IA de la série ({req.episode_count} épisodes)...",
+            source_title=f"Série : {req.theme[:55]}",
+        )
+        episodes = generate_series_episodes(
+            theme=req.theme,
+            mode=req.mode,
+            episode_count=req.episode_count,
+        )
+        created_clips: List[ClipModel] = []
+        total_ep = max(1, len(episodes))
+
+        for i, ep in enumerate(episodes):
+            ep_topic = str(ep.get("topic") or f"PARTIE {i + 1}/{total_ep} : {req.theme}")
+            ep_work = job_work_dir / f"ep_{i + 1:02d}"
+            ep_work.mkdir(parents=True, exist_ok=True)
+            pct = 15 + (i / total_ep) * 78
+            _update_job(
+                job_id,
+                status="rendering",
+                progress=round(pct, 1),
+                step_label=f"Production Épisode {i + 1}/{total_ep} : {ep_topic[:44]}...",
+            )
+
+            if req.mode == "motion_2d":
+                script = generate_morale_script(topic=ep_topic, target_duration=req.target_duration)
+                clip_id = f"morale-{uuid.uuid4().hex[:9]}"
+                out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+                out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+                _, _, final_dur = render_motion_explainer_video(
+                    script=script,
+                    voice_key=req.voice_key,
+                    music_preset=req.music_preset,
+                    music_volume=req.music_volume,
+                    music_auto_duck=True,
+                    pacing_speed=1.0,
+                    watermark_text=req.watermark_text,
+                    output_mp4=out_mp4,
+                    output_thumb=out_thumb,
+                    work_dir=ep_work,
+                )
+                montage_mode = "motion_2d"
+            else:
+                script = generate_story_script(
+                    topic=ep_topic,
+                    target_duration=req.target_duration,
+                    animation_style=req.animation_style,
+                )
+                clip_id = f"story-{uuid.uuid4().hex[:10]}"
+                out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+                out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+                _, _, final_dur = render_animated_story_video(
+                    script=script,
+                    voice_key=req.voice_key,
+                    animation_style=req.animation_style,
+                    caption_style="hormozi",
+                    music_preset=req.music_preset,
+                    music_volume=req.music_volume,
+                    music_auto_duck=True,
+                    add_sfx_hook=True,
+                    pacing_speed=1.05,
+                    title_overlay_mode="hook_3s",
+                    watermark_text=req.watermark_text,
+                    output_mp4=out_mp4,
+                    output_thumb=out_thumb,
+                    work_dir=ep_work,
+                )
+                montage_mode = "story_voiceover"
+
+            sb = script.get("score_breakdown") or {}
+            excerpt = " ".join(str(sc.get("narration") or "") for sc in (script.get("scenes") or [])[:2])[:160]
+            created_clips.append(
+                ClipModel(
+                    id=clip_id,
+                    title=ep_topic[:78],
+                    hook_text=str(ep.get("hook") or script.get("hook_text") or ep_topic[:45]),
+                    viral_score=int(script.get("viral_score") or 95),
+                    score_breakdown=ScoreBreakdown(
+                        hook=int(sb.get("hook", 96)),
+                        retention=int(sb.get("retention", 95)),
+                        emotion=int(sb.get("emotion", 94)),
+                        pacing=int(sb.get("pacing", 95)),
+                    ),
+                    start_time=0.0,
+                    end_time=final_dur,
+                    duration=final_dur,
+                    video_url=f"/media/clips/{clip_id}.mp4",
+                    thumbnail_url=f"/media/thumbs/{clip_id}.jpg",
+                    source_title=f"Série : {req.theme[:55]}",
+                    source_url="",
+                    caption_text=str(script.get("caption_text") or f"{ep_topic} — Abonne-toi pour la suite !"),
+                    hashtags=list(script.get("hashtags") or ["#pourtoi", "#fyp", "#serie", "#cliprd"]),
+                    reason=str(script.get("reason") or "Format série multi-épisodes conçu pour maximiser les abonnements."),
+                    transcript_excerpt=excerpt,
+                    caption_style="hormozi",
+                    framing_mode="auto_9_16",
+                    music_preset=req.music_preset,
+                    watermark_text=req.watermark_text,
+                    title_overlay_mode="hook_3s" if montage_mode == "story_voiceover" else "none",
+                    montage_mode=montage_mode,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                )
+            )
+
+        _append_clips(created_clips)
+        if req.auto_schedule and created_clips:
+            SCHEDULER.auto_queue_clips([c.id for c in created_clips])
+
+        _update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            step_label=(
+                f"Série de {len(created_clips)} épisodes prête & planifiée (1/jour) !"
+                if req.auto_schedule
+                else f"Série de {len(created_clips)} épisodes prête !"
+            ),
+            clips=created_clips,
+        )
+    except Exception as exc:
+        _update_job(
+            job_id,
+            status="failed",
+            progress=100,
+            step_label="Échec de la génération de série",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(job_work_dir, ignore_errors=True)
+
+
+@app.post("/api/jobs/series")
+def create_series_job(req: CreateSeriesJobRequest):
+    if shutil.which("ffmpeg") is None:
+        raise HTTPException(status_code=503, detail="ffmpeg non installé.")
+    if not req.theme.strip():
+        raise HTTPException(status_code=400, detail="Indique le thème de ta série.")
+    job_id = uuid.uuid4().hex[:12]
+    JOBS[job_id] = JobResponse(
+        job_id=job_id,
+        status="queued",
+        progress=5,
+        step_label=f"Lancement de la série ({req.episode_count} épisodes)...",
+        clips=[],
+    )
+    threading.Thread(target=_run_series_pipeline, args=(job_id, req), daemon=True).start()
+    return {"job_id": job_id}
+
+
 @app.get("/api/clips")
 def list_clips():
     return {"clips": [c.model_dump() for c in _load_saved_clips()]}
+
+
+@app.get("/api/clips/{clip_id}/subtitles")
+def get_clip_subtitles(clip_id: str):
+    """Returns clip-local 0-based subtitle lines for instant inline editing."""
+    sub_file = CLIP_SOURCES_DIR / f"{clip_id}.json"
+    if sub_file.exists():
+        try:
+            return {"subtitles": json.loads(sub_file.read_text(encoding="utf-8"))}
+        except Exception:
+            pass
+    # Fallback: try source transcript sliced to clip start/end
+    clips = _load_saved_clips()
+    clip = next((c for c in clips if c.id == clip_id), None)
+    if clip and clip.source_url:
+        try:
+            vid = extract_video_id(clip.source_url)
+            tf = CACHE_DIR / vid / "transcript.json"
+            if tf.exists():
+                raw = json.loads(tf.read_text(encoding="utf-8"))
+                sliced = [
+                    {
+                        "start": round(max(0.0, float(s["start"]) - clip.start_time), 3),
+                        "end": round(max(0.1, float(s["end"]) - clip.start_time), 3),
+                        "text": s["text"],
+                    }
+                    for s in raw
+                    if float(s["end"]) > clip.start_time - 0.3 and float(s["start"]) < clip.end_time + 0.3
+                ]
+                return {"subtitles": sliced}
+        except Exception:
+            pass
+    return {"subtitles": []}
+
+
+@app.post("/api/clips/{clip_id}/hooks")
+def create_clip_ab_hooks(clip_id: str):
+    clips = _load_saved_clips()
+    clip = next((c for c in clips if c.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+    return generate_ab_hooks(
+        title=clip.title,
+        transcript_excerpt=clip.transcript_excerpt,
+        current_hook=clip.hook_text,
+    )
+
+
+@app.get("/api/clips/{clip_id}/cover")
+def get_clip_cover(clip_id: str):
+    clips = _load_saved_clips()
+    clip = next((c for c in clips if c.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+    thumb_path = THUMBS_DIR / f"{clip_id}.jpg"
+    cover_path = COVERS_DIR / f"{clip_id}_cover.jpg"
+    generate_clip_cover_jpg(
+        thumb_path=thumb_path if thumb_path.exists() else None,
+        title=clip.title,
+        hook_text=clip.hook_text,
+        watermark_text=clip.watermark_text,
+        out_jpg=cover_path,
+    )
+    return FileResponse(
+        path=str(cover_path),
+        media_type="image/jpeg",
+        filename=f"cover-{clip_id}.jpg",
+    )
+
+
+@app.get("/api/clips/{clip_id}/download")
+def download_clip_file(clip_id: str):
+    mp4_path = CLIPS_DIR / f"{clip_id}.mp4"
+    if not mp4_path.exists():
+        raise HTTPException(status_code=404, detail="Fichier MP4 introuvable")
+    return FileResponse(
+        path=str(mp4_path),
+        media_type="video/mp4",
+        filename=f"clippulse-{clip_id}.mp4",
+    )
+
+
+@app.get("/api/clips/{clip_id}/qr")
+def get_clip_qr(clip_id: str):
+    mp4_path = CLIPS_DIR / f"{clip_id}.mp4"
+    if not mp4_path.exists():
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+    lan_ip = detect_lan_ip()
+    dl_url = f"http://{lan_ip}:8000/api/clips/{clip_id}/download"
+    png_bytes = generate_qr_png_bytes(dl_url)
+    return Response(content=png_bytes, media_type="image/png")
 
 
 @app.post("/api/clips/{clip_id}/edit")
@@ -1018,16 +1603,85 @@ def edit_clip(clip_id: str, req: EditClipRequest):
         edit_work_dir = WORK_DIR / f"edit-{uuid.uuid4().hex[:8]}"
         edit_work_dir.mkdir(parents=True, exist_ok=True)
         try:
-            source_video, segments, _meta = _ensure_cached_source(
-                clip.source_url, edit_work_dir
-            )
             out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
             out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+            saved_slice = CLIP_SOURCES_DIR / f"{clip_id}.mp4"
+            saved_subs = CLIP_SOURCES_DIR / f"{clip_id}.json"
+
+            # Save user-corrected subtitles if provided!
+            if req.custom_subtitles is not None:
+                saved_subs.write_text(
+                    json.dumps([s.model_dump() for s in req.custom_subtitles], ensure_ascii=False),
+                    encoding="utf-8",
+                )
+
+            retention_bg_path = (
+                resolve_retention_bg_video(req.retention_bg, req.retention_bg_url, edit_work_dir)
+                if req.retention_bg != "none"
+                else None
+            )
+
+            trim_unchanged = (
+                abs(new_start - clip.start_time) < 0.25 and abs(new_end - clip.end_time) < 0.25
+            )
+
+            source_video: Path
+            segments: List[TranscriptSegment]
+            render_start: float
+            render_end: float
+
+            # Priority 1: Local saved raw clip slice -> 100% OFFLINE instant re-render (ZERO YouTube calls!)
+            if saved_slice.exists() and _is_complete_av_file(saved_slice) and trim_unchanged:
+                source_video = saved_slice
+                render_start = 0.0
+                render_end = max(4.0, clip.end_time - clip.start_time)
+                if req.custom_subtitles is not None:
+                    segments = req.custom_subtitles
+                elif saved_subs.exists():
+                    segments = [TranscriptSegment(**s) for s in json.loads(saved_subs.read_text(encoding="utf-8"))]
+                else:
+                    segments = []
+            else:
+                # Priority 2: Local YouTube cache (offline!) or re-download if needed
+                used_fallback_rendered = False
+                try:
+                    if not clip.source_url:
+                        raise RuntimeError("NO_SOURCE_URL")
+                    source_video, segments, _meta = _ensure_cached_source(
+                        clip.source_url, edit_work_dir
+                    )
+                    render_start = new_start
+                    render_end = new_end
+                    if req.custom_subtitles is not None:
+                        segments = [
+                            TranscriptSegment(
+                                start=round(new_start + s.start, 3),
+                                end=round(new_start + s.end, 3),
+                                text=s.text,
+                            )
+                            for s in req.custom_subtitles
+                        ]
+                except Exception:
+                    # Priority 3: Graceful offline re-render from existing rendered MP4 (never fail with YouTube bot error!)
+                    if not out_mp4.exists():
+                        raise
+                    local_copy = edit_work_dir / "existing_clip.mp4"
+                    shutil.copy2(out_mp4, local_copy)
+                    source_video = local_copy
+                    render_start = 0.0
+                    render_end = max(4.0, clip.duration)
+                    segments = req.custom_subtitles if req.custom_subtitles is not None else []
+                    used_fallback_rendered = True
+
+                if used_fallback_rendered and req.custom_subtitles is None:
+                    # Existing MP4 already has burned captions unless user supplied custom overrides
+                    pass
+
             _, _, new_duration = render_tiktok_clip(
                 source_video=source_video,
                 segments=segments,
-                start_time=new_start,
-                end_time=new_end,
+                start_time=render_start,
+                end_time=render_end,
                 output_mp4=out_mp4,
                 output_thumb=out_thumb,
                 caption_style=req.caption_style,
@@ -1047,6 +1701,7 @@ def edit_clip(clip_id: str, req: EditClipRequest):
                 clip_title=req.title,
                 emotion_score=clip.score_breakdown.emotion,
                 pacing_score=clip.score_breakdown.pacing,
+                retention_bg_video=retention_bg_path,
             )
             bust = int(time.time())
             video_url = f"/media/clips/{clip_id}.mp4?v={bust}"

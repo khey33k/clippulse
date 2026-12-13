@@ -30,10 +30,36 @@ def _ytdlp_js_args() -> List[str]:
     return []
 
 
+def _ytdlp_cookie_args() -> List[str]:
+    """
+    Official opt-in yt-dlp authentication using the user's own local browser session
+    (configured in Moteur & App -> Session YouTube, stored in backend/.env).
+    """
+    browser = os.getenv("YTDLP_COOKIES_BROWSER", "").strip().lower()
+    if browser in ("safari", "chrome", "brave", "firefox", "edge"):
+        return ["--cookies-from-browser", browser]
+    cookies_txt = Path(__file__).resolve().parent.parent / "storage" / "youtube_cookies.txt"
+    if cookies_txt.exists() and cookies_txt.stat().st_size > 100:
+        return ["--cookies", str(cookies_txt)]
+    return []
+
+
+def _friendly_ytdlp_error(stderr: str, prefix: str) -> str:
+    low = stderr.lower()
+    if "sign in to confirm" in low or "not a bot" in low:
+        return (
+            f"{prefix} : YouTube demande une confirmation de compte sur cette vidéo. "
+            "Va dans « Moteur & App → Session YouTube » et sélectionne ton navigateur connecté (Chrome/Safari) "
+            "pour utiliser ta propre session YouTube."
+        )
+    return f"{prefix} : {stderr.strip()[:280]}"
+
+
 def fetch_video_metadata(youtube_url: str) -> Dict:
     cmd = [
         "yt-dlp",
         *_ytdlp_js_args(),
+        *_ytdlp_cookie_args(),
         "--dump-single-json",
         "--no-playlist",
         "--no-warnings",
@@ -42,7 +68,7 @@ def fetch_video_metadata(youtube_url: str) -> Dict:
     result = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise RuntimeError(
-            f"Impossible de lire la vidéo YouTube : {result.stderr.strip()[:250]}"
+            _friendly_ytdlp_error(result.stderr, "Impossible de lire la vidéo YouTube")
         )
     data = json.loads(result.stdout)
     return {
@@ -53,6 +79,57 @@ def fetch_video_metadata(youtube_url: str) -> Dict:
         "thumbnail": data.get("thumbnail")
         or f"https://img.youtube.com/vi/{extract_video_id(youtube_url)}/hqdefault.jpg",
     }
+
+
+def download_video_section(
+    youtube_url: str,
+    start_sec: float,
+    end_sec: float,
+    out_mp4: Path,
+    max_height: int = 720,
+) -> Path:
+    """
+    Surgical fast download for long podcasts (e.g. 2h LEGEND interview):
+    Downloads ONLY [start_sec, end_sec] (~5-12 MB in ~5-8s) instead of a 500 MB full video!
+    """
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    if out_mp4.exists():
+        out_mp4.unlink()
+
+    s0 = max(0.0, float(start_sec))
+    e0 = max(s0 + 5.0, float(end_sec))
+    fmt = lambda sec: f"{int(sec // 3600):02d}:{int((sec % 3600) // 60):02d}:{sec % 60:05.2f}"
+    ffmpeg_loc = "/opt/homebrew/bin/ffmpeg" if Path("/opt/homebrew/bin/ffmpeg").exists() else "ffmpeg"
+
+    cmd = [
+        "yt-dlp",
+        *_ytdlp_js_args(),
+        *_ytdlp_cookie_args(),
+        "--ffmpeg-location",
+        ffmpeg_loc,
+        "--download-sections",
+        f"*{fmt(s0)}-{fmt(e0)}",
+        "--force-keyframes-at-cuts",
+        "-f",
+        (
+            f"bestvideo[height<={max_height}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"best[height<={max_height}][ext=mp4]/b"
+        ),
+        "--merge-output-format",
+        "mp4",
+        "--no-playlist",
+        "--no-warnings",
+        "-o",
+        str(out_mp4),
+        youtube_url,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+    if res.returncode != 0 or not out_mp4.exists() or out_mp4.stat().st_size < 25000:
+        raise RuntimeError(
+            _friendly_ytdlp_error(res.stderr, "Échec de la découpe chirurgicale YouTube")
+        )
+    return out_mp4
 
 
 def download_video(
@@ -66,13 +143,13 @@ def download_video(
             stale.unlink(missing_ok=True)
 
     out_template = str(output_dir / "%(id)s.%(ext)s")
-    # Smart resolution cap: 720p for long podcasts (>20min) or low-mem mode (4x faster & saves gigabytes!)
     max_h = 720 if (os.getenv("LOW_MEMORY_MODE") == "1" or duration_hint > 1200) else 1080
     ffmpeg_loc = "/opt/homebrew/bin/ffmpeg" if Path("/opt/homebrew/bin/ffmpeg").exists() else "ffmpeg"
 
     cmd = [
         "yt-dlp",
         *_ytdlp_js_args(),
+        *_ytdlp_cookie_args(),
         "--ffmpeg-location",
         ffmpeg_loc,
         "-f",
@@ -92,12 +169,11 @@ def download_video(
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
-        # Clean up any leftover video-only fragments so they never poison cache
         for stale in list(output_dir.glob(f"{video_id}.*")):
             if re.search(r"\.f\d+\.", stale.name) or ".part" in stale.name:
                 stale.unlink(missing_ok=True)
         raise RuntimeError(
-            f"Échec du téléchargement YouTube : {res.stderr.strip()[:300]}"
+            _friendly_ytdlp_error(res.stderr, "Échec du téléchargement YouTube")
         )
 
     mp4_path = output_dir / f"{video_id}.mp4"

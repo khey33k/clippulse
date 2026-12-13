@@ -11,20 +11,29 @@ import {
   Music2,
   RefreshCw,
   Server,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Trash2,
+  Upload,
+  Video,
   WifiOff,
 } from "lucide-react";
 import {
   checkBackendHealth,
   cleanupStorage,
+  deleteCustomMusicFile,
+  fetchCustomMusicSlots,
+  fetchRetentionStatus,
   fetchStorageStats,
   getApiBaseUrl,
   saveAiApiKey,
+  saveYoutubeCookiesBrowser,
   setApiBaseUrl,
+  uploadCustomMusicFile,
+  uploadRetentionVideoFile,
 } from "@/lib/api";
-import { BackendHealth, StorageStats } from "@/types/clip";
+import { BackendHealth, CustomMusicSlot, StorageStats } from "@/types/clip";
 
 interface SettingsViewProps {
   health: BackendHealth;
@@ -48,16 +57,80 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
   const [cleaning, setCleaning] = useState(false);
   const [cleanMsg, setCleanMsg] = useState<string | null>(null);
 
+  // V3.0: YouTube official browser cookies, custom MP3 tracks, custom retention gameplay MP4
+  const [ytBrowser, setYtBrowser] = useState(health.youtubeCookiesBrowser || "");
+  const [ytBrowserMsg, setYtBrowserMsg] = useState<string | null>(null);
+  const [customTracks, setCustomTracks] = useState<CustomMusicSlot[]>([]);
+  const [musicUploadMsg, setMusicUploadMsg] = useState<string | null>(null);
+  const [retentionInfo, setRetentionInfo] = useState<{
+    hasCustomFile: boolean;
+    customSizeMb: number;
+  } | null>(null);
+  const [retentionMsg, setRetentionMsg] = useState<string | null>(null);
+
   const loadStorage = async () => {
-    const st = await fetchStorageStats();
+    const [st, tr, ret] = await Promise.all([
+      fetchStorageStats(),
+      fetchCustomMusicSlots(),
+      fetchRetentionStatus(),
+    ]);
     if (st) setStorageStats(st);
+    setCustomTracks(tr);
+    if (ret) setRetentionInfo(ret);
   };
 
   useEffect(() => {
+    setYtBrowser(health.youtubeCookiesBrowser || "");
     if (health.status === "ok") {
       loadStorage();
     }
-  }, [health.status]);
+  }, [health.status, health.youtubeCookiesBrowser]);
+
+  const handleSelectYtBrowser = async (b: string) => {
+    setYtBrowser(b);
+    setYtBrowserMsg(null);
+    try {
+      const next = await saveYoutubeCookiesBrowser(b);
+      onHealthUpdated(next);
+      setYtBrowserMsg(
+        b
+          ? `✓ Session YouTube configurée via ${b.toUpperCase()} !`
+          : "✓ Session navigateur désactivée (mode anonyme)."
+      );
+    } catch (e) {
+      setYtBrowserMsg(e instanceof Error ? e.message : "Erreur de sauvegarde");
+    }
+  };
+
+  const handleUploadMusic = async (preset: string, file?: File) => {
+    if (!file) return;
+    setMusicUploadMsg(null);
+    try {
+      const tracks = await uploadCustomMusicFile(preset, file);
+      setCustomTracks(tracks);
+      setMusicUploadMsg(`✓ Musique « ${file.name} » importée sur ${preset} !`);
+    } catch (e) {
+      setMusicUploadMsg(e instanceof Error ? e.message : "Erreur d'import audio");
+    }
+  };
+
+  const handleDeleteMusic = async (preset: string) => {
+    const tracks = await deleteCustomMusicFile(preset);
+    setCustomTracks(tracks);
+    setMusicUploadMsg(`Son personnalisé retiré (${preset} revient au beat intégré).`);
+  };
+
+  const handleUploadRetention = async (file?: File) => {
+    if (!file) return;
+    setRetentionMsg("Import en cours...");
+    try {
+      const st = await uploadRetentionVideoFile(file);
+      setRetentionInfo(st);
+      setRetentionMsg(`✓ Vidéo gameplay « ${file.name} » enregistrée (${st.customSizeMb} Mo) !`);
+    } catch (e) {
+      setRetentionMsg(e instanceof Error ? e.message : "Erreur d'import vidéo");
+    }
+  };
 
   const handleCleanup = async (target: "cache" | "old_clips") => {
     setCleaning(true);
@@ -315,6 +388,160 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
             </p>
           )}
         </section>
+      )}
+
+      {/* V3.0: Official YouTube Session + Custom MP3 Music Upload + Custom Gameplay Video */}
+      {health.status === "ok" && (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {/* Official YouTube Browser Auth (fixes YouTube "Sign in to confirm you're not a bot") */}
+          <section className="studio-card space-y-3 rounded-3xl p-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-white">
+                  Session YouTube (anti-blocage bot)
+                </h3>
+                <p className="text-[11px] text-zinc-400">
+                  Si YouTube affiche &laquo; Sign in to confirm you&apos;re not a bot &raquo;,
+                  sélectionne le navigateur où tu es connecté à YouTube.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-5 gap-1.5">
+              {[
+                { id: "", label: "Aucun" },
+                { id: "safari", label: "Safari" },
+                { id: "chrome", label: "Chrome" },
+                { id: "brave", label: "Brave" },
+                { id: "firefox", label: "Firefox" },
+              ].map((b) => (
+                <button
+                  key={b.id || "none"}
+                  type="button"
+                  onClick={() => handleSelectYtBrowser(b.id)}
+                  className={`rounded-xl py-2 text-xs font-bold transition ${
+                    ytBrowser === b.id
+                      ? "bg-pulse-cyan text-black shadow"
+                      : "border border-white/10 bg-black/40 text-zinc-300 hover:text-white"
+                  }`}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+            {ytBrowserMsg && (
+              <p className="text-xs font-semibold text-emerald-300">{ytBrowserMsg}</p>
+            )}
+
+            {/* Custom Gameplay Video Upload for Split-Screen Retention */}
+            <div className="mt-4 border-t border-white/[0.08] pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Video className="h-4 w-4 text-pulse-pink" />
+                  <div>
+                    <p className="text-xs font-bold text-white">
+                      Vidéo Gameplay Perso (Split-Screen Rétention)
+                    </p>
+                    <p className="text-[10px] text-zinc-400">
+                      {retentionInfo?.hasCustomFile
+                        ? `✓ Vidéo enregistrée (${retentionInfo.customSizeMb} Mo)`
+                        : "Importe un MP4 GTA / Drift / Parkour utilisé en boucle en bas"}
+                    </p>
+                  </div>
+                </div>
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-pulse-pink/35 bg-pulse-pink/15 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-pulse-pink/25">
+                  <Upload className="h-3.5 w-3.5" />
+                  Importer MP4
+                  <input
+                    type="file"
+                    accept="video/mp4,video/quicktime,video/webm"
+                    className="hidden"
+                    onChange={(e) => handleUploadRetention(e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+              {retentionMsg && (
+                <p className="mt-2 text-[11px] font-semibold text-pulse-cyan">
+                  {retentionMsg}
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* Custom MP3 Music Uploader */}
+          <section className="studio-card space-y-3 rounded-3xl p-5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-pulse-violet/20 text-pulse-cyan">
+                <Music2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-white">
+                  Tes propres Musiques MP3 / WAV
+                </h3>
+                <p className="text-[11px] text-zinc-400">
+                  Remplace n&apos;importe quel preset audio par ton propre son TikTok ou instru (mixé en Auto-Ducking)
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {(customTracks.length > 0
+                ? customTracks
+                : [
+                    { preset: "phonk_drive", hasCustom: false, filename: null, sizeMb: 0 },
+                    { preset: "suspense_story", hasCustom: false, filename: null, sizeMb: 0 },
+                    { preset: "luxury_trap", hasCustom: false, filename: null, sizeMb: 0 },
+                    { preset: "hype_electro", hasCustom: false, filename: null, sizeMb: 0 },
+                    { preset: "lofi_podcast", hasCustom: false, filename: null, sizeMb: 0 },
+                  ]
+              ).map((slot) => (
+                <div
+                  key={slot.preset}
+                  className="flex items-center justify-between gap-2 rounded-2xl border border-white/[0.08] bg-black/40 px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white">{slot.preset}</p>
+                    <p className="truncate text-[10px] text-zinc-400">
+                      {slot.hasCustom
+                        ? `✓ Perso : ${slot.filename} (${slot.sizeMb} Mo)`
+                        : "Beat studio intégré ClipPulse"}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {slot.hasCustom && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMusic(slot.preset)}
+                        className="rounded-lg bg-white/5 p-1.5 text-zinc-400 hover:text-red-400"
+                        title="Revenir au beat intégré"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <label className="flex cursor-pointer items-center gap-1 rounded-xl border border-pulse-cyan/35 bg-pulse-cyan/10 px-2.5 py-1 text-[11px] font-bold text-pulse-cyan hover:bg-pulse-cyan/20">
+                      <Upload className="h-3 w-3" />
+                      MP3
+                      <input
+                        type="file"
+                        accept="audio/mpeg,audio/wav,audio/mp4,.mp3,.wav,.m4a"
+                        className="hidden"
+                        onChange={(e) =>
+                          handleUploadMusic(slot.preset, e.target.files?.[0])
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {musicUploadMsg && (
+              <p className="text-xs font-semibold text-emerald-300">{musicUploadMsg}</p>
+            )}
+          </section>
+        </div>
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">

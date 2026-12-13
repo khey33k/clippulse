@@ -43,6 +43,8 @@ import {
   MusicBreakdownConfig,
   MusicPreset,
   PacingSpeed,
+  RetentionBgPreset,
+  SeriesJobConfig,
   StoryGenerationConfig,
   TargetPlatform,
 } from "@/types/clip";
@@ -59,6 +61,7 @@ interface CreateViewProps {
   moraleConfig: MoraleGenerationConfig;
   onChangeMoraleConfig: (next: MoraleGenerationConfig) => void;
   onGenerate: () => void;
+  onStartSeries: (cfg: SeriesJobConfig) => void;
   activeJob: JobStatus | null;
   isGenerating: boolean;
   isBackendOnline: boolean;
@@ -99,6 +102,7 @@ export function CreateView({
   moraleConfig,
   onChangeMoraleConfig,
   onGenerate,
+  onStartSeries,
   activeJob,
   isGenerating,
   isBackendOnline,
@@ -106,6 +110,10 @@ export function CreateView({
 }: CreateViewProps) {
   const [playingTrack, setPlayingTrack] = useState<MusicPreset | null>(null);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
+  const [seriesOpen, setSeriesOpen] = useState(false);
+  const [seriesTheme, setSeriesTheme] = useState("");
+  const [seriesCount, setSeriesCount] = useState(3);
+  const [seriesAutoSchedule, setSeriesAutoSchedule] = useState(true);
 
   const youtubeId = useMemo(
     () => extractYoutubeId(config.youtubeUrl),
@@ -421,6 +429,114 @@ export function CreateView({
               config={storyConfig}
               onChange={onChangeStoryConfig}
             />
+          )}
+
+          {/* V3.0: Batch Series Mode (3-7 Episodes -> Auto-Schedule 1/day) for Story & Morale 2D */}
+          {(montageMode === "story_voiceover" || montageMode === "motion_2d") && (
+            <section className="studio-card rounded-3xl border border-pulse-violet/30 bg-gradient-to-br from-pulse-violet/10 via-black/40 to-pulse-cyan/10 p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-pulse-violet/25 text-pulse-cyan">
+                    <Sparkles className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black text-white">
+                      Mode Série Auto (Batch 3–7 Jours)
+                    </h3>
+                    <p className="text-[11px] text-zinc-400">
+                      Crée toute une semaine d&apos;épisodes numérotés &amp; planifie-les 1/jour aux heures de pic
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSeriesOpen((v) => !v)}
+                  className="shrink-0 rounded-xl border border-pulse-cyan/40 bg-pulse-cyan/15 px-3 py-1.5 text-xs font-bold text-pulse-cyan hover:bg-pulse-cyan/25"
+                >
+                  {seriesOpen ? "Fermer" : "Créer une série"}
+                </button>
+              </div>
+
+              {seriesOpen && (
+                <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
+                  <input
+                    type="text"
+                    value={seriesTheme}
+                    onChange={(e) => setSeriesTheme(e.target.value)}
+                    placeholder={
+                      montageMode === "motion_2d"
+                        ? "Ex : 5 lois psychologiques cachées qui contrôlent tes choix"
+                        : "Ex : Les 5 braquages les plus impossibles de l'histoire"
+                    }
+                    className="w-full rounded-2xl border border-white/15 bg-black/55 px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-1.5">
+                      {[3, 5, 7].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setSeriesCount(n)}
+                          className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                            seriesCount === n
+                              ? "bg-pulse-pink text-white shadow"
+                              : "border border-white/10 bg-black/40 text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          {n} épisodes
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-zinc-200">
+                      <input
+                        type="checkbox"
+                        checked={seriesAutoSchedule}
+                        onChange={(e) => setSeriesAutoSchedule(e.target.checked)}
+                        className="h-4 w-4 accent-pulse-cyan"
+                      />
+                      Planifier auto 1/jour (Pics TikTok FR)
+                    </label>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isGenerating || !seriesTheme.trim() || !isBackendOnline}
+                    onClick={() =>
+                      onStartSeries({
+                        mode: montageMode === "motion_2d" ? "motion_2d" : "story_voiceover",
+                        theme: seriesTheme.trim(),
+                        episodeCount: seriesCount,
+                        targetDuration:
+                          montageMode === "motion_2d"
+                            ? moraleConfig.targetDuration
+                            : storyConfig.targetDuration,
+                        voiceKey:
+                          montageMode === "motion_2d"
+                            ? moraleConfig.voiceKey
+                            : storyConfig.voiceKey,
+                        animationStyle: storyConfig.animationStyle,
+                        musicPreset:
+                          montageMode === "motion_2d"
+                            ? moraleConfig.musicPreset
+                            : storyConfig.musicPreset,
+                        musicVolume: 0.2,
+                        watermarkText:
+                          montageMode === "motion_2d"
+                            ? moraleConfig.watermarkText
+                            : storyConfig.watermarkText,
+                        autoSchedule: seriesAutoSchedule,
+                      })
+                    }
+                    className="btn-tiktok flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-xs font-black text-white shadow-neonPink disabled:opacity-40"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    Lancer la série ({seriesCount} vidéos d&apos;un coup)
+                  </button>
+                </div>
+              )}
+            </section>
           )}
 
           {montageMode === "music_breakdown" && (
@@ -1084,6 +1200,63 @@ export function CreateView({
                   </button>
                 );
               })}
+            </div>
+
+            {/* V3.0: Split-Screen Retention Background (Satisfying Gameplay / Drift bottom half) */}
+            <div className="mt-4 rounded-2xl border border-white/[0.08] bg-black/35 p-3.5">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-bold text-white">
+                  <Film className="h-3.5 w-3.5 text-pulse-pink" />
+                  Split-Screen Rétention (vidéo satisfaisante en bas)
+                </span>
+                <span className="rounded-full bg-pulse-pink/15 px-2 py-0.5 text-[9px] font-bold text-pulse-pink">
+                  Boost Watch-Time
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                {(
+                  [
+                    { id: "none", label: "Désactivé" },
+                    { id: "gta_drive", label: "GTA Ramp" },
+                    { id: "minecraft_parkour", label: "Parkour" },
+                    { id: "drift_night", label: "Drift Nuit" },
+                    { id: "custom_file", label: "Mon MP4" },
+                    { id: "custom_url", label: "Lien YT" },
+                  ] as Array<{ id: RetentionBgPreset; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeConfig({ ...config, retentionBg: opt.id })
+                    }
+                    className={`rounded-xl py-2 text-[11px] font-bold transition ${
+                      config.retentionBg === opt.id
+                        ? "bg-pulse-cyan text-black shadow"
+                        : "bg-white/[0.06] text-zinc-400 hover:text-white"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {config.retentionBg === "custom_url" && (
+                <input
+                  type="url"
+                  value={config.retentionBgUrl}
+                  onChange={(e) =>
+                    onChangeConfig({ ...config, retentionBgUrl: e.target.value })
+                  }
+                  placeholder="Colle un lien YouTube de gameplay (GTA, Subway, Drift...)"
+                  className="mt-2.5 w-full rounded-xl border border-white/15 bg-black/60 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
+                />
+              )}
+              {config.retentionBg === "custom_file" && (
+                <p className="mt-2 text-[10px] text-zinc-400">
+                  Importe ton MP4 gameplay une seule fois dans{" "}
+                  <strong className="text-white">Moteur &amp; App → Vidéo Gameplay Perso</strong>.
+                </p>
+              )}
             </div>
           </section>
           </>

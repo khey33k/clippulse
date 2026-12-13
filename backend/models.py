@@ -22,6 +22,20 @@ VoiceKey = Literal["henri", "remy", "denise", "vivienne"]
 StoryAnimationStyle = Literal["animated_character", "ai_cinematic", "comic_dark", "youtube_broll"]
 BreakdownAngle = Literal["all_secrets", "hidden_symbols", "cinema_refs", "story_theory"]
 BreakdownAudioMode = Literal["original_clip_audio", "royalty_free_bed"]
+RetentionBgPreset = Literal[
+    "none",
+    "gta_drive",
+    "minecraft_parkour",
+    "drift_night",
+    "custom_file",
+    "custom_url",
+]
+
+
+class TranscriptSegment(BaseModel):
+    start: float
+    end: float
+    text: str
 
 
 class CreateJobRequest(BaseModel):
@@ -45,6 +59,21 @@ class CreateJobRequest(BaseModel):
     face_tracking: bool = True
     remove_silences: bool = True
     use_whisper: bool = False
+    retention_bg: RetentionBgPreset = "none"
+    retention_bg_url: str = ""
+
+
+class CreateSeriesJobRequest(BaseModel):
+    mode: Literal["story_voiceover", "motion_2d"] = "story_voiceover"
+    theme: str
+    episode_count: int = Field(default=3, ge=2, le=7)
+    target_duration: int = Field(default=45, ge=20, le=90)
+    voice_key: VoiceKey = "henri"
+    animation_style: StoryAnimationStyle = "ai_cinematic"
+    music_preset: MusicPreset = "suspense_story"
+    music_volume: float = Field(default=0.20, ge=0.05, le=0.5)
+    watermark_text: str = "@clip.rd"
+    auto_schedule: bool = True
 
 
 class CreateStoryJobRequest(BaseModel):
@@ -106,6 +135,9 @@ class EditClipRequest(BaseModel):
     start_time: Optional[float] = None
     end_time: Optional[float] = None
     rerender_video: bool = True
+    retention_bg: RetentionBgPreset = "none"
+    retention_bg_url: str = ""
+    custom_subtitles: Optional[List[TranscriptSegment]] = None
 
 
 class ScoreBreakdown(BaseModel):
@@ -159,12 +191,6 @@ class JobResponse(BaseModel):
     source_channel: Optional[str] = None
     clips: List[ClipModel] = []
     error: Optional[str] = None
-
-
-class TranscriptSegment(BaseModel):
-    start: float
-    end: float
-    text: str
 
 
 class ViralSuggestionModel(BaseModel):

@@ -21,6 +21,7 @@ import {
   startClipJob,
   startMoraleJob,
   startMusicBreakdownJob,
+  startSeriesJob,
   startStoryJob,
 } from "@/lib/api";
 import {
@@ -34,6 +35,7 @@ import {
   MontageMode,
   MoraleGenerationConfig,
   MusicBreakdownConfig,
+  SeriesJobConfig,
   StoryGenerationConfig,
 } from "@/types/clip";
 
@@ -61,6 +63,8 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
   faceTracking: true,
   removeSilences: true,
   useWhisper: false,
+  retentionBg: "none",
+  retentionBgUrl: "",
 };
 
 const DEFAULT_STORY_CONFIG: StoryGenerationConfig = {
@@ -277,6 +281,61 @@ export default function App() {
     }
   };
 
+  const handleStartSeries = async (seriesCfg: SeriesJobConfig) => {
+    if (isGenerating || health.status !== "ok") {
+      showToast("Connecte le serveur local pour lancer une série multi-épisodes.");
+      return;
+    }
+    setIsGenerating(true);
+    setActiveJob({
+      jobId: "starting-series",
+      status: "queued",
+      progress: 5,
+      stepLabel: `Planification de ta série (${seriesCfg.episodeCount} épisodes)...`,
+      clips: [],
+    });
+    try {
+      const { jobId } = await startSeriesJob(seriesCfg);
+      const poll = async () => {
+        const status = await getJobStatus(jobId);
+        setActiveJob(status);
+        if (status.status === "completed") {
+          setClips((prev) => [...status.clips, ...prev]);
+          setIsGenerating(false);
+          setActiveJob(null);
+          if (seriesCfg.autoSchedule) {
+            fetchScheduleState().then(
+              (st) =>
+                st &&
+                setScheduledCount(
+                  st.items.filter((i) => i.status === "scheduled").length
+                )
+            );
+          }
+          setActiveTab(seriesCfg.autoSchedule ? "schedule" : "clips");
+          showToast(
+            seriesCfg.autoSchedule
+              ? `Série de ${status.clips.length} épisodes prête & planifiée (1/jour) !`
+              : `Série de ${status.clips.length} épisodes générée !`
+          );
+          return;
+        }
+        if (status.status === "failed") {
+          setIsGenerating(false);
+          setActiveJob(null);
+          showToast(status.error || "Échec de la génération de série.");
+          return;
+        }
+        setTimeout(poll, 2200);
+      };
+      setTimeout(poll, 1200);
+    } catch (err) {
+      setIsGenerating(false);
+      setActiveJob(null);
+      showToast(err instanceof Error ? err.message : "Erreur série");
+    }
+  };
+
   const handleDeleteClip = (id: string) => {
     const target = clips.find((c) => c.id === id);
     setClips((prev) => prev.filter((c) => c.id !== id));
@@ -461,6 +520,7 @@ export default function App() {
               moraleConfig={moraleConfig}
               onChangeMoraleConfig={setMoraleConfig}
               onGenerate={handleGenerate}
+              onStartSeries={handleStartSeries}
               activeJob={activeJob}
               isGenerating={isGenerating}
               isBackendOnline={health.status === "ok"}
