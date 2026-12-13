@@ -23,6 +23,7 @@ import {
   checkBackendHealth,
   cleanupStorage,
   deleteCustomMusicFile,
+  deleteYoutubeCookiesFile,
   fetchCustomMusicSlots,
   fetchRetentionStatus,
   fetchStorageStats,
@@ -32,6 +33,7 @@ import {
   setApiBaseUrl,
   uploadCustomMusicFile,
   uploadRetentionVideoFile,
+  uploadYoutubeCookiesFile,
 } from "@/lib/api";
 import { BackendHealth, CustomMusicSlot, StorageStats } from "@/types/clip";
 
@@ -100,6 +102,25 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
     } catch (e) {
       setYtBrowserMsg(e instanceof Error ? e.message : "Erreur de sauvegarde");
     }
+  };
+
+  const handleUploadCookiesTxt = async (file?: File) => {
+    if (!file) return;
+    setYtBrowserMsg(null);
+    try {
+      const next = await uploadYoutubeCookiesFile(file);
+      onHealthUpdated(next);
+      setYtBrowser("");
+      setYtBrowserMsg("✓ Fichier cookies.txt YouTube activé (valable sur toutes les vidéos) !");
+    } catch (e) {
+      setYtBrowserMsg(e instanceof Error ? e.message : "Erreur d'import cookies.txt");
+    }
+  };
+
+  const handleDeleteCookiesTxt = async () => {
+    const next = await deleteYoutubeCookiesFile();
+    onHealthUpdated(next);
+    setYtBrowserMsg("Fichier cookies.txt supprimé.");
   };
 
   const handleUploadMusic = async (preset: string, file?: File) => {
@@ -435,6 +456,42 @@ export function SettingsView({ health, onHealthUpdated }: SettingsViewProps) {
             {ytBrowserMsg && (
               <p className="text-xs font-semibold text-emerald-300">{ytBrowserMsg}</p>
             )}
+
+            {/* 1-Click cookies.txt import (works with ANY browser on Mac!) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold text-white">
+                  {health.hasYoutubeCookiesFile
+                    ? "✓ Fichier cookies.txt actif"
+                    : "Méthode universelle : Importer cookies.txt"}
+                </p>
+                <p className="text-[10px] text-zinc-400">
+                  Exporte ton fichier via l&apos;extension « Get cookies.txt LOCALLY » depuis ton onglet YouTube connecté
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {health.hasYoutubeCookiesFile && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteCookiesTxt}
+                    className="rounded-lg bg-white/10 p-1.5 text-zinc-300 hover:text-red-400"
+                    title="Supprimer cookies.txt"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-1.5 text-[11px] font-extrabold text-black hover:bg-emerald-400">
+                  <Upload className="h-3.5 w-3.5" />
+                  cookies.txt
+                  <input
+                    type="file"
+                    accept=".txt,text/plain"
+                    className="hidden"
+                    onChange={(e) => handleUploadCookiesTxt(e.target.files?.[0])}
+                  />
+                </label>
+              </div>
+            </div>
 
             {/* Custom Gameplay Video Upload for Split-Screen Retention */}
             <div className="mt-4 border-t border-white/[0.08] pt-4">

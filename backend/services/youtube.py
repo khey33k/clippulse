@@ -32,25 +32,35 @@ def _ytdlp_js_args() -> List[str]:
 
 def _ytdlp_cookie_args() -> List[str]:
     """
-    Official opt-in yt-dlp authentication using the user's own local browser session
-    (configured in Moteur & App -> Session YouTube, stored in backend/.env).
+    Official opt-in yt-dlp authentication:
+    1. User-uploaded cookies.txt (works with ANY browser & zero macOS permission issues!)
+    2. Or user-selected local browser session (Safari/Chrome/Brave/Firefox)
     """
-    browser = os.getenv("YTDLP_COOKIES_BROWSER", "").strip().lower()
-    if browser in ("safari", "chrome", "brave", "firefox", "edge"):
-        return ["--cookies-from-browser", browser]
     cookies_txt = Path(__file__).resolve().parent.parent / "storage" / "youtube_cookies.txt"
     if cookies_txt.exists() and cookies_txt.stat().st_size > 100:
         return ["--cookies", str(cookies_txt)]
+    browser = os.getenv("YTDLP_COOKIES_BROWSER", "").strip().lower()
+    if browser in ("safari", "chrome", "brave", "firefox", "edge", "chromium"):
+        return ["--cookies-from-browser", browser]
     return []
 
 
 def _friendly_ytdlp_error(stderr: str, prefix: str) -> str:
     low = stderr.lower()
+    if "could not find" in low and "cookies database" in low:
+        return (
+            f"{prefix} : ce navigateur n'est pas installé sur ton Mac. "
+            "Va dans « Moteur & App → Session YouTube » et choisis « Safari » ou clique sur « Importer cookies.txt »."
+        )
+    if "operation not permitted" in low and "safari" in low:
+        return (
+            f"{prefix} : macOS protège les cookies Safari. "
+            "Dans « Moteur & App → Session YouTube », clique sur « Importer cookies.txt » (méthode la plus simple, 0 blocage)."
+        )
     if "sign in to confirm" in low or "not a bot" in low:
         return (
             f"{prefix} : YouTube demande une confirmation de compte sur cette vidéo. "
-            "Va dans « Moteur & App → Session YouTube » et sélectionne ton navigateur connecté (Chrome/Safari) "
-            "pour utiliser ta propre session YouTube."
+            "Va dans « Moteur & App → Session YouTube » pour importer ton fichier cookies.txt ou choisir ton navigateur connecté."
         )
     return f"{prefix} : {stderr.strip()[:280]}"
 

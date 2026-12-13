@@ -1007,6 +1007,7 @@ def health():
         "has_openai_key": bool(os.getenv("OPENAI_API_KEY")),
         "has_hf_token": bool(os.getenv("HF_TOKEN")),
         "youtube_cookies_browser": os.getenv("YTDLP_COOKIES_BROWSER", ""),
+        "has_youtube_cookies_file": (STORAGE_DIR / "youtube_cookies.txt").exists(),
         "music_engine": True,
         "sfx_engine": True,
         "face_tracking": True,
@@ -1019,13 +1020,31 @@ def health():
 @app.post("/api/config/youtube-cookies")
 def save_youtube_cookies_browser(payload: YoutubeCookiesRequest):
     b = payload.browser.strip().lower()
-    if b not in ("", "safari", "chrome", "brave", "firefox", "edge"):
+    if b not in ("", "safari", "chrome", "brave", "firefox", "edge", "chromium"):
         raise HTTPException(status_code=400, detail="Navigateur non supporté.")
     if b:
         os.environ["YTDLP_COOKIES_BROWSER"] = b
     else:
         os.environ.pop("YTDLP_COOKIES_BROWSER", None)
     _write_env_key("YTDLP_COOKIES_BROWSER", b)
+    return health()
+
+
+@app.post("/api/config/youtube-cookies-file")
+async def upload_youtube_cookies_file(file: UploadFile = File(...)):
+    data = await file.read()
+    if len(data) < 50 or len(data) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Fichier cookies.txt invalide.")
+    dest = STORAGE_DIR / "youtube_cookies.txt"
+    dest.write_bytes(data)
+    os.environ.pop("YTDLP_COOKIES_BROWSER", None)
+    _write_env_key("YTDLP_COOKIES_BROWSER", "")
+    return health()
+
+
+@app.delete("/api/config/youtube-cookies-file")
+def delete_youtube_cookies_file():
+    (STORAGE_DIR / "youtube_cookies.txt").unlink(missing_ok=True)
     return health()
 
 

@@ -322,5 +322,6 @@ export interface BackendHealth {
   musicEngine?: boolean;
   schedulerActive?: boolean;
   youtubeCookiesBrowser?: string;
+  hasYoutubeCookiesFile?: boolean;
   version?: string;
 }

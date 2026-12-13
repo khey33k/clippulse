@@ -77,6 +77,7 @@ export async function checkBackendHealth(
       musicEngine: Boolean(data.music_engine ?? true),
       schedulerActive: Boolean(data.scheduler_active ?? true),
       youtubeCookiesBrowser: data.youtube_cookies_browser || "",
+      hasYoutubeCookiesFile: Boolean(data.has_youtube_cookies_file),
       version: data.version,
     };
   } catch {
@@ -446,6 +447,52 @@ export async function saveYoutubeCookiesBrowser(
     musicEngine: Boolean(d.music_engine ?? true),
     schedulerActive: Boolean(d.scheduler_active ?? true),
     youtubeCookiesBrowser: d.youtube_cookies_browser || "",
+    hasYoutubeCookiesFile: Boolean(d.has_youtube_cookies_file),
+    version: d.version,
+  };
+}
+
+export async function uploadYoutubeCookiesFile(
+  file: File
+): Promise<BackendHealth> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(buildApiUrl("/api/config/youtube-cookies-file"), {
+    method: "POST",
+    body: fd,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "Erreur d'import cookies.txt");
+  }
+  const d = await res.json();
+  return {
+    status: "ok",
+    ffmpeg: Boolean(d.ffmpeg),
+    ytDlp: Boolean(d.yt_dlp),
+    aiProvider: d.ai_provider || "heuristic",
+    musicEngine: Boolean(d.music_engine ?? true),
+    schedulerActive: Boolean(d.scheduler_active ?? true),
+    youtubeCookiesBrowser: d.youtube_cookies_browser || "",
+    hasYoutubeCookiesFile: Boolean(d.has_youtube_cookies_file),
+    version: d.version,
+  };
+}
+
+export async function deleteYoutubeCookiesFile(): Promise<BackendHealth> {
+  const res = await fetch(buildApiUrl("/api/config/youtube-cookies-file"), {
+    method: "DELETE",
+  });
+  const d = await res.json();
+  return {
+    status: "ok",
+    ffmpeg: Boolean(d.ffmpeg),
+    ytDlp: Boolean(d.yt_dlp),
+    aiProvider: d.ai_provider || "heuristic",
+    musicEngine: Boolean(d.music_engine ?? true),
+    schedulerActive: Boolean(d.scheduler_active ?? true),
+    youtubeCookiesBrowser: d.youtube_cookies_browser || "",
+    hasYoutubeCookiesFile: Boolean(d.has_youtube_cookies_file),
     version: d.version,
   };
 }
