@@ -375,3 +375,75 @@ def fetch_transcript(
         )
         t += step
     return fallback, "timeline-fallback"
+
+
+def download_youtube_audio(
+    youtube_url: str, output_wav: Path, max_seconds: int = 150
+) -> Path:
+    """
+    Fast audio-only YouTube extractor (for TikTok Edit/Core custom soundtracks/instrumentals).
+    Safely validates the canonical YouTube URL, downloads bestaudio, and outputs 44.1kHz stereo WAV.
+    """
+    output_wav.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = output_wav.parent / f"yt_aud_{output_wav.stem}"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg_loc = "/opt/homebrew/bin/ffmpeg" if Path("/opt/homebrew/bin/ffmpeg").exists() else "ffmpeg"
+
+    try:
+        cmd = [
+            "yt-dlp",
+            *_ytdlp_js_args(),
+            *_ytdlp_cookie_args(),
+            "--ffmpeg-location",
+            ffmpeg_loc,
+            "-f",
+            "bestaudio[ext=m4a]/bestaudio/best",
+            "--no-playlist",
+            "--no-warnings",
+            "-o",
+            str(tmp_dir / "track.%(ext)s"),
+            "--",
+            canonical_youtube_url(youtube_url),
+        ]
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+        if res.returncode != 0:
+            raise RuntimeError(
+                _friendly_ytdlp_error(res.stderr, "Impossible de récupérer l'audio YouTube")
+            )
+        candidates = sorted(
+            [p for p in tmp_dir.iterdir() if p.is_file() and p.stat().st_size > 4000 and ".part" not in p.name],
+            key=lambda p: p.stat().st_size,
+            reverse=True,
+        )
+        if not candidates:
+            raise RuntimeError("Piste audio YouTube introuvable.")
+
+        conv = subprocess.run(
+            [
+                ffmpeg_loc,
+                "-y",
+                "-t",
+                str(max(30, int(max_seconds))),
+                "-i",
+                str(candidates[0]),
+                "-vn",
+                "-ac",
+                "2",
+                "-ar",
+                "44100",
+                "-f",
+                "wav",
+                str(output_wav),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        if conv.returncode != 0 or not output_wav.exists() or output_wav.stat().st_size < 16000:
+            raise RuntimeError("Conversion WAV de la piste audio YouTube échouée.")
+        return output_wav
+    finally:
+        import shutil as _shutil
+
+        _shutil.rmtree(tmp_dir, ignore_errors=True)

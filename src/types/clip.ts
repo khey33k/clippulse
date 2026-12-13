@@ -54,6 +54,7 @@ export type CoreMusicStyle =
   | "suspense_story"
   | "lofi_podcast"
   | "custom_core"
+  | "youtube_sound"
   | "none";
 
 export interface EditCoreConfig {
@@ -64,11 +65,14 @@ export interface EditCoreConfig {
   clipCount: number;
   colorGrade: CoreColorGrade;
   musicStyle: CoreMusicStyle;
+  musicYoutubeUrl: string;
   audioMix: CoreAudioMix;
   musicVolume: number;
   captionStyle: CaptionStyle;
   faceTracking: boolean;
   beatFlash: boolean;
+  velocityEffects: boolean;
+  cinemaBars: boolean;
   watermarkText: string;
 }
 

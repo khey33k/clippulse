@@ -45,33 +45,37 @@ const CORE_TEMPLATES: Array<{
   {
     id: "maes_core",
     label: "🥀 Core / Nostalgie (Maes Core)",
-    badge: "35mm + Slowed Reverb",
+    badge: "35mm Halation + Slow-Mo + Scope",
     patch: {
       vibe: "nostalgie_core",
       colorGrade: "nostalgie_35mm",
       musicStyle: "slowed_reverb",
-      audioMix: "core_blend",
-      musicVolume: 0.4,
-      targetDuration: 32,
-      clipCount: 9,
+      audioMix: "edit_drop",
+      musicVolume: 0.48,
+      targetDuration: 28,
+      clipCount: 11,
       captionStyle: "minimal",
-      beatFlash: false,
+      beatFlash: true,
+      velocityEffects: true,
+      cinemaBars: true,
     },
   },
   {
     id: "hard_edit",
     label: "⚡ Hard Edit / Beat Drop",
-    badge: "Intro → Flash + Cuts BPM",
+    badge: "Velocity + Shake + RGB + 14 cuts",
     patch: {
       vibe: "hard_edit",
       colorGrade: "dark_cinema",
       musicStyle: "phonk_drive",
       audioMix: "edit_drop",
-      musicVolume: 0.56,
-      targetDuration: 26,
-      clipCount: 11,
+      musicVolume: 0.62,
+      targetDuration: 24,
+      clipCount: 14,
       captionStyle: "none",
       beatFlash: true,
+      velocityEffects: true,
+      cinemaBars: false,
     },
   },
   {
@@ -84,26 +88,30 @@ const CORE_TEMPLATES: Array<{
       musicStyle: "lofi_podcast",
       audioMix: "core_blend",
       musicVolume: 0.24,
-      targetDuration: 36,
-      clipCount: 9,
+      targetDuration: 32,
+      clipCount: 11,
       captionStyle: "hormozi",
       beatFlash: false,
+      velocityEffects: false,
+      cinemaBars: false,
     },
   },
   {
     id: "dark_street",
     label: "🔥 Street / Rap Cinéma",
-    badge: "Sombre + Cloud Trap",
+    badge: "Dark LUT + Velocity + 2.35:1",
     patch: {
       vibe: "dark_street",
       colorGrade: "dark_cinema",
       musicStyle: "luxury_trap",
       audioMix: "edit_drop",
-      musicVolume: 0.5,
-      targetDuration: 30,
-      clipCount: 8,
+      musicVolume: 0.56,
+      targetDuration: 26,
+      clipCount: 12,
       captionStyle: "minimal",
       beatFlash: true,
+      velocityEffects: true,
+      cinemaBars: true,
     },
   },
 ];
@@ -153,12 +161,12 @@ const MUSIC_OPTIONS: Array<{
   label: string;
   sub: string;
 }> = [
-  { id: "slowed_reverb", label: "Slowed + Reverb Core", sub: "78 BPM • Nostalgique" },
-  { id: "phonk_drive", label: "Phonk Beat-Drop", sub: "134 BPM • Hard Edit" },
-  { id: "luxury_trap", label: "Cloud Trap / PNL", sub: "122 BPM • Street" },
-  { id: "suspense_story", label: "Piano Sombre", sub: "92 BPM • Émotion" },
+  { id: "slowed_reverb", label: "Slowed + Reverb Core", sub: "78 BPM • Drop calé" },
+  { id: "phonk_drive", label: "Phonk Beat-Drop", sub: "132 BPM • 808 + Drop" },
+  { id: "luxury_trap", label: "Cloud Trap / PNL", sub: "122 BPM • Dark Rap" },
+  { id: "youtube_sound", label: "Lien YouTube (Son)", sub: "Colle 1 instru / son TikTok" },
   { id: "lofi_podcast", label: "Lo-Fi Chill", sub: "84 BPM • Funny Core" },
-  { id: "custom_core", label: "Mon Son MP3 TikTok", sub: "BPM Auto-Détecté" },
+  { id: "custom_core", label: "Mon Fichier MP3", sub: "BPM & Drop auto" },
 ];
 
 const AUDIO_MIX_OPTIONS: Array<{
@@ -497,7 +505,7 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
               <span className="text-xs font-black text-pulse-pink">{config.clipCount} plans</span>
             </div>
             <div className="grid grid-cols-4 gap-1.5">
-              {[6, 9, 11, 14].map((c) => (
+              {[8, 11, 14, 18].map((c) => (
                 <button
                   key={c}
                   type="button"
@@ -560,6 +568,56 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
             );
           })}
         </div>
+
+        {/* Direct YouTube Soundtrack / Instrumental URL Input */}
+        {config.musicStyle === "youtube_sound" && (
+          <div className="mt-3 rounded-2xl border border-pulse-pink/35 bg-pulse-pink/[0.05] p-3">
+            <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-white">
+              <Youtube className="h-3.5 w-3.5 text-red-500" />
+              Lien YouTube du son / instru TikTok (Slowed+Reverb, Phonk, PNL...)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={config.musicYoutubeUrl}
+                onChange={(e) =>
+                  onChange({ ...config, musicYoutubeUrl: e.target.value })
+                }
+                placeholder="https://youtube.com/watch?v=... (ex: PNL slowed reverb, Interstellar slowed)"
+                className="w-full rounded-xl border border-white/15 bg-black/55 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-pink focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const txt = await navigator.clipboard.readText();
+                    if (txt) onChange({ ...config, musicYoutubeUrl: txt.trim() });
+                  } catch {
+                    // ignore clipboard permission
+                  }
+                }}
+                className="flex shrink-0 items-center gap-1 rounded-xl bg-white/10 px-3 py-2 text-[11px] font-bold text-white hover:bg-white/15"
+              >
+                <ClipboardPaste className="h-3 w-3" />
+                Coller
+              </button>
+            </div>
+            {extractYoutubeId(config.musicYoutubeUrl) ? (
+              <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-emerald-400">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Son YouTube prêt — ClipPulse va détecter son BPM &amp; son Beat Drop réel !
+              </p>
+            ) : config.musicYoutubeUrl.trim() ? (
+              <p className="mt-1.5 text-[11px] font-semibold text-red-400">
+                Colle un lien YouTube valide pour la musique.
+              </p>
+            ) : (
+              <p className="mt-1.5 text-[10px] text-zinc-400">
+                Astuce : un vrai son TikTok slowed+reverb ou phonk multiplie par 3 le rendu pro de ton Edit !
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Inline Custom TikTok MP3 Uploader */}
         <div className="mt-3 rounded-2xl border border-pulse-cyan/25 bg-pulse-cyan/[0.04] p-3">
@@ -700,31 +758,35 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
         </div>
 
         {/* Toggles + Watermark */}
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
           <button
             type="button"
-            onClick={() => onChange({ ...config, faceTracking: !config.faceTracking })}
+            onClick={() =>
+              onChange({ ...config, velocityEffects: !config.velocityEffects })
+            }
             className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
-              config.faceTracking
-                ? "border-pulse-pink/50 bg-pulse-pink/10"
+              config.velocityEffects
+                ? "border-pulse-pink/55 bg-pulse-pink/10"
                 : "border-white/10 bg-white/[0.03]"
             }`}
           >
             <div>
               <p className="flex items-center gap-1 text-xs font-bold text-white">
-                <Film className="h-3.5 w-3.5 text-pulse-pink" />
-                Suivi Visage IA
+                <Zap className="h-3.5 w-3.5 text-pulse-pink" />
+                Velocity + Shake + RGB
               </p>
-              <p className="text-[10px] text-zinc-400">Cadre sur chaque cut</p>
+              <p className="text-[10px] text-zinc-400">
+                Slow-mo + impact caméra
+              </p>
             </div>
             <span
-              className={`h-5 w-9 rounded-full p-0.5 transition ${
-                config.faceTracking ? "bg-pulse-pink" : "bg-zinc-700"
+              className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
+                config.velocityEffects ? "bg-pulse-pink" : "bg-zinc-700"
               }`}
             >
               <span
                 className={`block h-4 w-4 rounded-full bg-white transition ${
-                  config.faceTracking ? "translate-x-4" : "translate-x-0"
+                  config.velocityEffects ? "translate-x-4" : "translate-x-0"
                 }`}
               />
             </span>
@@ -744,10 +806,12 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
                 <Flame className="h-3.5 w-3.5 text-pulse-cyan" />
                 Flash Beat-Drop
               </p>
-              <p className="text-[10px] text-zinc-400">Impact blanc + Velocity</p>
+              <p className="text-[10px] text-zinc-400">
+                Dip noir → Flash blanc
+              </p>
             </div>
             <span
-              className={`h-5 w-9 rounded-full p-0.5 transition ${
+              className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
                 config.beatFlash ? "bg-pulse-cyan" : "bg-zinc-700"
               }`}
             >
@@ -759,7 +823,69 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
             </span>
           </button>
 
-          <div className="rounded-2xl border border-white/10 bg-black/40 p-2.5">
+          <button
+            type="button"
+            onClick={() =>
+              onChange({ ...config, cinemaBars: !config.cinemaBars })
+            }
+            className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
+              config.cinemaBars
+                ? "border-amber-400/50 bg-amber-500/10"
+                : "border-white/10 bg-white/[0.03]"
+            }`}
+          >
+            <div>
+              <p className="flex items-center gap-1 text-xs font-bold text-white">
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                Bandes Cinéma 2.35:1
+              </p>
+              <p className="text-[10px] text-zinc-400">
+                Cadre film Netflix / Rap
+              </p>
+            </div>
+            <span
+              className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
+                config.cinemaBars ? "bg-amber-400" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 rounded-full bg-white transition ${
+                  config.cinemaBars ? "translate-x-4" : "translate-x-0"
+                }`}
+              />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChange({ ...config, faceTracking: !config.faceTracking })}
+            className={`flex items-center justify-between rounded-2xl border p-3 text-left transition ${
+              config.faceTracking
+                ? "border-pulse-pink/50 bg-pulse-pink/10"
+                : "border-white/10 bg-white/[0.03]"
+            }`}
+          >
+            <div>
+              <p className="flex items-center gap-1 text-xs font-bold text-white">
+                <Film className="h-3.5 w-3.5 text-pulse-pink" />
+                Suivi Visage IA
+              </p>
+              <p className="text-[10px] text-zinc-400">Cadre sur chaque cut</p>
+            </div>
+            <span
+              className={`h-5 w-9 shrink-0 rounded-full p-0.5 transition ${
+                config.faceTracking ? "bg-pulse-pink" : "bg-zinc-700"
+              }`}
+            >
+              <span
+                className={`block h-4 w-4 rounded-full bg-white transition ${
+                  config.faceTracking ? "translate-x-4" : "translate-x-0"
+                }`}
+              />
+            </span>
+          </button>
+
+          <div className="rounded-2xl border border-white/10 bg-black/40 p-2.5 sm:col-span-2">
             <label className="mb-1 flex items-center gap-1 text-[10px] font-bold text-zinc-400">
               <AtSign className="h-3 w-3 text-pulse-cyan" />
               Watermark bas milieu

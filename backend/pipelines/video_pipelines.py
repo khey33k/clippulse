@@ -474,15 +474,17 @@ def run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
             step_label=f"Sélection IA équilibrée de {req.clip_count} plans sur {len(sources)} vidéo(s)...",
         )
 
-        # Pre-download short videos (<= 7 min) BEFORE moment picking so visual face scorer runs on ALL sources
+        # Pre-download videos up to 18 min (7 min in low-mem mode) BEFORE moment picking
+        # so our Multi-Frame Face + Motion + Audio-Peak + Anti-Credits Hero Scanner inspects EVERY episode!
+        pre_dl_limit = 420.0 if os.getenv("LOW_MEMORY_MODE") == "1" else 1080.0
         for s_idx, src in enumerate(sources):
             src_dur = float(src["meta"].get("duration") or 0.0)
-            if src["cached_video"] is None and 0 < src_dur <= 420.0:
+            if src["cached_video"] is None and 0 < src_dur <= pre_dl_limit:
                 update_job(
                     job_id,
                     status="downloading",
-                    progress=round(33 + (s_idx / max(1, len(sources))) * 10, 1),
-                    step_label=f"Téléchargement rapide vidéo {s_idx + 1}/{len(sources)}...",
+                    progress=round(33 + (s_idx / max(1, len(sources))) * 14, 1),
+                    step_label=f"Téléchargement vidéo {s_idx + 1}/{len(sources)} pour analyse visuelle IA...",
                 )
                 full_v, full_segs, _ = ensure_cached_source(
                     src["url"], job_work_dir, protected_vids=protected_vids
@@ -527,7 +529,7 @@ def run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
                         "segments": src["segments"],
                     }
                 )
-            elif src_dur > 420.0:
+            elif src_dur > pre_dl_limit:
                 slice_pad = 1.2
                 dl_s = max(0.0, st - slice_pad)
                 dl_e = min(src_dur, en + 2.2)
@@ -619,6 +621,9 @@ def run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
             output_mp4=out_mp4,
             output_thumb=out_thumb,
             work_dir=job_work_dir,
+            music_youtube_url=req.music_youtube_url,
+            velocity_effects=req.velocity_effects,
+            cinema_bars=req.cinema_bars,
         )
 
         mapped_music: str = (

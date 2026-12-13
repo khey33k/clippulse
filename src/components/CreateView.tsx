@@ -135,8 +135,14 @@ export function CreateView({
       editCoreConfig.youtubeUrls.some((u) => Boolean(extractYoutubeId(u))) &&
       editCoreConfig.youtubeUrls.every(
         (u) => !u.trim() || Boolean(extractYoutubeId(u))
-      ),
-    [editCoreConfig.youtubeUrls]
+      ) &&
+      (editCoreConfig.musicStyle !== "youtube_sound" ||
+        Boolean(extractYoutubeId(editCoreConfig.musicYoutubeUrl))),
+    [
+      editCoreConfig.youtubeUrls,
+      editCoreConfig.musicStyle,
+      editCoreConfig.musicYoutubeUrl,
+    ]
   );
 
   const editCorePrimaryUrl = useMemo(

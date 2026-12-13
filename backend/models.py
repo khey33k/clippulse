@@ -47,6 +47,7 @@ CoreMusicStyle = Literal[
     "suspense_story",
     "lofi_podcast",
     "custom_core",
+    "youtube_sound",
     "none",
 ]
 VoiceKey = Literal["henri", "remy", "denise", "vivienne"]
@@ -179,21 +180,29 @@ class CreateEditCoreRequest(BaseModel):
     youtube_urls: List[str] = Field(default_factory=list, min_length=1, max_length=4)
     vibe: CoreVibe = "nostalgie_core"
     core_title: str = ""
-    target_duration: int = Field(default=32, ge=15, le=75)
-    clip_count: int = Field(default=9, ge=5, le=16)
+    target_duration: int = Field(default=30, ge=15, le=75)
+    clip_count: int = Field(default=12, ge=5, le=24)
     color_grade: CoreColorGrade = "auto"
     music_style: CoreMusicStyle = "slowed_reverb"
+    music_youtube_url: str = ""
     audio_mix: CoreAudioMix = "core_blend"
-    music_volume: float = Field(default=0.38, ge=0.08, le=0.85)
+    music_volume: float = Field(default=0.42, ge=0.08, le=0.85)
     caption_style: CaptionStyle = "minimal"
     face_tracking: bool = True
     beat_flash: bool = True
+    velocity_effects: bool = True
+    cinema_bars: bool = False
     watermark_text: str = "@clip.rd"
 
     @field_validator("youtube_urls")
     @classmethod
     def _validate_youtube_urls(cls, value: List[str]) -> List[str]:
         return [_check_youtube(u, required=True) for u in value if u and u.strip()]
+
+    @field_validator("music_youtube_url")
+    @classmethod
+    def _validate_music_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=False)
 
 
 class EditClipRequest(BaseModel):

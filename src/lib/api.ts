@@ -341,11 +341,15 @@ export async function startEditCoreJob(
       clip_count: config.clipCount,
       color_grade: config.colorGrade,
       music_style: config.musicStyle,
+      music_youtube_url:
+        config.musicStyle === "youtube_sound" ? config.musicYoutubeUrl.trim() : "",
       audio_mix: config.audioMix,
       music_volume: config.musicVolume,
       caption_style: config.captionStyle,
       face_tracking: config.faceTracking,
       beat_flash: config.beatFlash,
+      velocity_effects: config.velocityEffects,
+      cinema_bars: config.cinemaBars,
       watermark_text: config.watermarkText,
     }),
   });
