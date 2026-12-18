@@ -145,18 +145,18 @@ const SPIRAL_STYLES: Array<{
 }> = [
   {
     id: "zigzag_vortex",
-    label: "Spirale Zigzag",
-    desc: "Maillage diamants exact (@lecomparo)",
+    label: "Anneaux Zigzag",
+    desc: "Anneaux concentriques @lecomparo",
+  },
+  {
+    id: "pulse_rings",
+    label: "Anneaux Classiques",
+    desc: "Vrais cercles néon nets (1 ouverture)",
   },
   {
     id: "double_helix",
     label: "Double Hélice",
-    desc: "Torsion rapide ultra-hypnotique",
-  },
-  {
-    id: "pulse_rings",
-    label: "Anneaux Pulsants",
-    desc: "Ouverture unique + grosses ondes",
+    desc: "Anneaux circulaires rotation croisée",
   },
 ];
 

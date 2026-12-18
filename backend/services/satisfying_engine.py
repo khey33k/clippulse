@@ -456,6 +456,107 @@ def _draw_zigzag_circle_rgb(
     cv2.polylines(frame, [pts], isClosed=True, color=col, thickness=thickness, lineType=cv2.LINE_AA)
 
 
+def _draw_open_ring_arc_rgb(
+    frame: np.ndarray,
+    cx: int,
+    cy: int,
+    radius: float,
+    start_rad: float,
+    end_rad: float,
+    color_rgb: Tuple[int, int, int],
+    thickness: int,
+    zigzag_amp: float = 0.0,
+    zigzag_freq: int = 72,
+    zigzag_phase: float = 0.0,
+    glow_halo: bool = False,
+    draw_caps: bool = False,
+) -> None:
+    """
+    Draws a REAL, razor-sharp anti-aliased individual concentric C-shaped neon ring arc
+    (from `start_rad` to `end_rad`, leaving the open gap genuinely black & crisp!).
+    - When `zigzag_amp <= 0.1`: ultra-clean circular OpenCV neon ring (`cv2.ellipse`)
+    - When `zigzag_amp > 0.1`: crisp discrete zigzag neon ring (`cv2.polylines`) with clear
+      separation from neighbor rings (ZERO carpet/moiré blurring!).
+    """
+    span = end_rad - start_rad
+    if radius < 8.0 or span <= 0.04:
+        return
+    r_int = int(round(radius))
+    if zigzag_amp <= 0.12:
+        deg0 = math.degrees(start_rad)
+        deg1 = math.degrees(end_rad)
+        if glow_halo:
+            halo_col = (
+                int(color_rgb[0] * 0.34),
+                int(color_rgb[1] * 0.34),
+                int(color_rgb[2] * 0.34),
+            )
+            cv2.ellipse(
+                frame,
+                (cx, cy),
+                (r_int, r_int),
+                0.0,
+                deg0,
+                deg1,
+                halo_col,
+                max(thickness + 4, int(thickness * 2.4)),
+                cv2.LINE_AA,
+            )
+        cv2.ellipse(
+            frame,
+            (cx, cy),
+            (r_int, r_int),
+            0.0,
+            deg0,
+            deg1,
+            color_rgb,
+            thickness,
+            cv2.LINE_AA,
+        )
+    else:
+        n_pts = max(48, int(span * max(36.0, zigzag_freq * 0.72)))
+        angles = np.linspace(start_rad, end_rad, n_pts, dtype=np.float32)
+        tri = (2.0 / np.pi) * np.arcsin(np.sin(zigzag_freq * angles + zigzag_phase))
+        rs = radius + zigzag_amp * tri
+        xs = np.round(cx + rs * np.cos(angles)).astype(np.int32)
+        ys = np.round(cy + rs * np.sin(angles)).astype(np.int32)
+        pts = np.stack([xs, ys], axis=1).reshape((-1, 1, 2))
+        if glow_halo:
+            halo_col = (
+                int(color_rgb[0] * 0.36),
+                int(color_rgb[1] * 0.36),
+                int(color_rgb[2] * 0.36),
+            )
+            cv2.polylines(
+                frame,
+                [pts],
+                isClosed=False,
+                color=halo_col,
+                thickness=max(thickness + 3, int(thickness * 2.2)),
+                lineType=cv2.LINE_AA,
+            )
+        cv2.polylines(
+            frame,
+            [pts],
+            isClosed=False,
+            color=color_rgb,
+            thickness=thickness,
+            lineType=cv2.LINE_AA,
+        )
+
+    if draw_caps:
+        cap_r = max(2, int(round(thickness * 0.72)))
+        cap_col = (
+            min(255, int(color_rgb[0] * 0.65 + 95)),
+            min(255, int(color_rgb[1] * 0.65 + 95)),
+            min(255, int(color_rgb[2] * 0.65 + 95)),
+        )
+        for ang in (start_rad, end_rad):
+            px = int(round(cx + radius * math.cos(ang)))
+            py = int(round(cy + radius * math.sin(ang)))
+            cv2.circle(frame, (px, py), cap_r, cap_col, -1, cv2.LINE_AA)
+
+
 def _prepare_satisfying_audio(
     music_style: str,
     music_youtube_url: str,
@@ -784,32 +885,53 @@ def render_satisfying_ring_video(
         bgm_path, total_dur, fps, bgm_offset, work_dir
     )
 
-    # 2. Precompute Polar Coordinate Lookup Grids ONCE (~0.06s!)
-    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-    dx = xx - float(cx)
-    dy = yy - float(cy)
-    R_grid = np.sqrt(dx * dx + dy * dy)
-    Theta_grid = np.mod(np.arctan2(dy, dx), 2.0 * np.pi).astype(np.float32)
-
-    # Precomputed high-frequency triangular zigzag wave (exact woven diamond mesh from @lecomparo!)
-    zig_freq = 78 if spiral_style != "pulse_rings" else 48
-    tri_wave_grid = ((2.0 / np.pi) * np.arcsin(np.sin(zig_freq * Theta_grid))).astype(np.float32)
-
-    # Ring geometry & color lookup table (LUT)
+    # 2. Individual Concentric Ring Geometry & Color Palette LUT (REAL discrete rings, ZERO carpet moiré!)
     total_rings = max(100, min(2500, int(ring_count)))
     r_arena = float(W) * 0.215
-    ring_step = 4.6 * scale
-    zig_amp_base = (2.65 if spiral_style != "pulse_rings" else 1.45) * scale
+    max_screen_r = math.hypot(float(W) * 0.52, float(H) * 0.52)
+
+    if spiral_style == "pulse_rings":
+        # Classic ultra-clean circular neon rings with generous dark spacing & thick bright arcs!
+        ring_step = 13.5 * scale
+        zig_amp_base = 0.0
+        zig_freq = 0
+        ring_base_thick = max(2, int(round(3.1 * scale)))
+        n_arms = 1
+        base_gap_arc = 1.25
+        twist_base = 0.065
+        base_omega = 1.45
+    elif spiral_style == "double_helix":
+        # Crisp circular neon rings spinning alternately clockwise / counter-clockwise!
+        ring_step = 10.5 * scale
+        zig_amp_base = 0.0
+        zig_freq = 0
+        ring_base_thick = max(2, int(round(2.5 * scale)))
+        n_arms = 2
+        base_gap_arc = 1.05
+        twist_base = 0.055
+        base_omega = 1.38
+    else:
+        # @lecomparo crisp individual concentric zigzag rings — amp < 22% of ring_step so EVERY ring is distinct!
+        ring_step = 8.4 * scale
+        zig_amp_base = 1.75 * scale
+        zig_freq = 72
+        ring_base_thick = max(1, int(round(1.65 * scale)))
+        n_arms = 2
+        base_gap_arc = 1.08
+        twist_base = 0.048
+        base_omega = 1.32
+
+    arm_span = (2.0 * np.pi) / float(n_arms)
+    max_visible_rings = int((max_screen_r - r_arena) / max(3.0, ring_step)) + 4
 
     palette = SATISFYING_PALETTES.get(palette_name, SATISFYING_PALETTES["lecomparo"])
-    # Color bands of ~85 rings each so the entire vortex transforms color dramatically!
-    band_size = max(35, min(110, total_rings // max(6, min(16, total_rings // 75))))
+    # Color bands of ~35-70 rings so you visibly see concentric rings changing color layers!
+    band_size = max(22, min(65, total_rings // max(8, min(20, total_rings // 45))))
     ring_colors = np.zeros((total_rings + 4, 3), dtype=np.uint8)
     for ri in range(total_rings + 4):
         c_idx = (ri // band_size) % len(palette)
-        # Subtle radial highlight variation across each color band
         band_pos = (ri % band_size) / float(band_size)
-        shade = 0.80 + 0.20 * math.sin(band_pos * math.pi)
+        shade = 0.82 + 0.18 * math.sin(band_pos * math.pi)
         base_c = palette[c_idx]
         ring_colors[ri] = (
             int(min(255, base_c[0] * shade)),
@@ -828,19 +950,28 @@ def render_satisfying_ring_video(
     gy, gx = np.mgrid[-glow_r : glow_r + 1, -glow_r : glow_r + 1].astype(np.float32)
     gd = np.sqrt(gx * gx + gy * gy) / float(glow_r)
     ball_glow_rgb = np.zeros((2 * glow_r + 1, 2 * glow_r + 1, 3), dtype=np.float32)
-    # Warm golden halo + blazing hot white center!
     outer_g = np.exp(-gd * gd * 5.2)
     core_g = np.exp(-gd * gd * 38.0)
     ball_glow_rgb[:, :, 0] = np.clip(outer_g * 255.0 + core_g * 255.0, 0, 255)
     ball_glow_rgb[:, :, 1] = np.clip(outer_g * 165.0 + core_g * 255.0, 0, 255)
     ball_glow_rgb[:, :, 2] = np.clip(outer_g * 55.0 + core_g * 255.0, 0, 255)
 
-    # 3. 100% Honest Audio-Reactive Physics + Multi-Band Audio Clarity Gate!
-    # - Ball collides with the EXACT rotating spiral gap drawn on screen (ZERO invisible walls, ZERO ghosting!)
-    # - Solid wall bounce -> elastic kick boosted by BASS & VOICE + punches saturated bass & muffled voice DSP!
-    # - Real black hole -> ball physically shoots outside cur_r_arena shredding rings + audio SNAPS 100% CRYSTAL CLEAR!
-    # - Pre-finale suspense (last ~30 rings) -> narrows gap briefly so ball bounces underwater/reverb -> explodes CLEAR at 0!
+    # 3. 100% Honest Individual-Ring Physics + Multi-Band Audio Clarity Gate!
     rng = np.random.default_rng(2026)
+    # Subtle per-ring angular jitter for zigzag_vortex -> creates the organic stepped opening edge of @lecomparo!
+    ring_jitter = (
+        rng.uniform(-0.075, 0.075, size=total_rings + 4).astype(np.float32)
+        if spiral_style == "zigzag_vortex"
+        else np.zeros(total_rings + 4, dtype=np.float32)
+    )
+
+    def _ring_base_angle(ri: int, rot_a: float, tw: float) -> float:
+        idx_c = max(0, min(total_rings + 2, ri))
+        if spiral_style == "double_helix":
+            direction = 1.0 if (idx_c % 2 == 0) else -1.0
+            return (direction * rot_a + idx_c * tw) % (2.0 * np.pi)
+        return (rot_a + idx_c * tw + float(ring_jitter[idx_c])) % (2.0 * np.pi)
+
     ball_r = 10.5 * scale
     bx, by = float(cx) + 18.0 * scale, float(cy) - 48.0 * scale
     vx, vy = 340.0 * scale, -190.0 * scale
@@ -851,24 +982,19 @@ def render_satisfying_ring_video(
     broken_smooth = 0.0
     broken_frac = 0.0
     rot_angle = 0.0
+    hit_flash = 0.0  # flashes innermost ring bright white on solid bounce!
     clarity_env = np.zeros(n_frames, dtype=np.float32)
     bounce_env = np.zeros(n_frames, dtype=np.float32)
     suspense_env = np.zeros(n_frames, dtype=np.float32)
 
-    # Sparks during action: [x, y, vx, vy, life, max_life, r, g, b]
+    # Sparks & Shattering Ring Arc Shards:
+    # shatter_arcs: [radius, radial_vel, start_rad, end_rad, ang_vel, life, max_life, r, g, b]
     sparks: List[List[float]] = []
-    # Finale confetti squiggles & expanding shockwaves
+    shatter_arcs: List[List[float]] = []
     confetti: List[List[float]] = []
     shockwaves: List[List[float]] = []  # [radius, speed, r, g, b, alpha]
     tick_events: List[Tuple[float, float, int]] = []
     tick_counter = 0
-
-    # Spiral geometry parameters
-    n_arms = 2 if spiral_style in ("zigzag_vortex", "double_helix") else 1
-    arm_span = (2.0 * np.pi) / float(n_arms)
-    base_gap_arc = 1.02 if n_arms == 2 else 1.38  # generous real openings so ball visibly flies through!
-    base_omega = 1.32  # rad/s base rotation (modulated smoothly by vocal + bass energy!)
-    twist_base = 0.024 if spiral_style == "zigzag_vortex" else (0.038 if spiral_style == "double_helix" else 0.008)
 
     # Counter render cache (only re-render Pillow text when integer value changes!)
     cached_cnt_val = -1
@@ -940,9 +1066,6 @@ def render_satisfying_ring_video(
     dt = 1.0 / float(fps)
     finale_triggered = False
 
-    # Pre-build mask for pixels outside the inner arena
-    arena_mask_base = R_grid >= (r_arena - 14.0 * scale)
-
     try:
         for fi in range(n_frames):
             t = fi * dt
@@ -950,30 +1073,29 @@ def render_satisfying_ring_video(
             vocal = float(vocal_env[fi])
             high = float(high_env[fi])
             is_beat = float(bass_beats[fi]) > 0.5
+            hit_flash = max(0.0, hit_flash - dt * 6.5)
             frame = np.zeros((H, W, 3), dtype=np.uint8)
 
             if not finale_triggered and fi < action_frames and broken_rings < total_rings:
-                # --- ACTIVE AUDIO-REACTIVE RING-BREAKER PHASE ---
+                # --- ACTIVE AUDIO-REACTIVE INDIVIDUAL RING-BREAKER PHASE ---
                 sub_dt = dt / 4.0
                 prog = fi / float(max(1, action_frames - 1))
-                # Pre-finale suspense window (prog 0.87..0.955): gap narrows -> ball bounces trapped
-                # on last ~28 rings with underwater echoing voice, then smashes 1 -> 0 on the drop!
                 in_pre_finale_suspense = 0.87 <= prog < 0.955
                 suspense_env[fi] = 1.0 if in_pre_finale_suspense else 0.0
 
                 # Inner arena, zigzag ribs, rotation & gap ALL react directly to BASS + VOICE!
                 cur_r_arena = r_arena + (bass * 8.5 + vocal * 2.5) * scale
-                cur_zig_amp = zig_amp_base * (0.82 + 0.48 * bass + 0.36 * vocal)
-                cur_twist = twist_base * (1.0 + 0.16 * math.sin(t * 0.65) + 0.14 * vocal)
+                cur_zig_amp = zig_amp_base * (0.85 + 0.35 * bass + 0.28 * vocal)
+                cur_twist = twist_base * (1.0 + 0.14 * math.sin(t * 0.65) + 0.10 * vocal)
                 omega_mul = (0.76 + 0.36 * vocal + 0.24 * bass) * (0.62 if in_pre_finale_suspense else 1.0)
                 rot_angle = (rot_angle + dt * base_omega * omega_mul) % (2.0 * np.pi)
 
                 if in_pre_finale_suspense:
-                    cur_gap_arc = 0.34 if n_arms == 2 else 0.46
+                    cur_gap_arc = 0.36 if n_arms == 2 else 0.48
                 elif prog >= 0.955:
                     cur_gap_arc = 1.65 if n_arms == 2 else 2.20
                 else:
-                    cur_gap_arc = min(arm_span * 0.62, base_gap_arc * (0.88 + 0.24 * vocal))
+                    cur_gap_arc = min(arm_span * 0.58, base_gap_arc * (0.90 + 0.20 * vocal))
 
                 # Smooth target pacing curve so 0 always hits right at action_dur!
                 last_hold = min(44, max(16, total_rings // 26))
@@ -993,7 +1115,8 @@ def render_satisfying_ring_video(
                     vy -= (55.0 + 45.0 * bass) * scale
 
                 frame_in_hole = False
-                max_hole_reach = cur_r_arena + 54.0 * scale
+                max_hole_reach = cur_r_arena + 56.0 * scale
+                prev_broken_frame = broken_rings
 
                 for _ in range(4):
                     vy += gravity * sub_dt
@@ -1006,15 +1129,14 @@ def render_satisfying_ring_video(
                     if dist >= cur_r_arena - ball_r and dist > 1e-4:
                         nx, ny = rx / dist, ry / dist
                         hit_theta = math.atan2(ry, rx) % (2.0 * np.pi)
-                        # Exact SAME spiral gap math used by the pixel renderer below!
-                        ball_ring_off = max(0.0, (dist - cur_r_arena) / ring_step)
-                        wall_rot = (rot_angle + (broken_smooth + ball_ring_off) * cur_twist) % (2.0 * np.pi)
+                        # Exact SAME per-ring opening math used to draw each individual ring below!
+                        ball_ring_id = broken_rings + max(0, int((dist - cur_r_arena) / max(1.0, ring_step)))
+                        wall_rot = _ring_base_angle(ball_ring_id, rot_angle, cur_twist)
                         rel_a = (hit_theta - wall_rot) % arm_span
                         physically_in_gap = rel_a < cur_gap_arc
 
                         if physically_in_gap:
-                            # BALL IS PHYSICALLY INSIDE AN OPEN BLACK HOLE!
-                            # Audio snaps 100% CRYSTAL CLEAR & ball flies out shredding rings!
+                            # BALL IS PHYSICALLY PASSING THROUGH THIS RING'S OPEN GAP!
                             frame_in_hole = True
                             rem_t = max(0.35, action_dur - t)
                             deficit = max(0.0, target_broken - broken_frac)
@@ -1022,7 +1144,6 @@ def render_satisfying_ring_video(
                                 float(total_rings) / max(4.0, action_dur * 0.55),
                                 deficit * 2.4 + (total_rings - broken_frac) / max(0.8, rem_t * 0.65),
                             )
-                            # Shred faster on vocal peaks & bass drops!
                             audio_boost = 0.72 + 0.55 * vocal + 0.45 * bass
                             shred_step = base_shred_rate * audio_boost * sub_dt
                             max_cap = float(total_rings - 6) if prog < 0.955 else float(total_rings)
@@ -1044,7 +1165,6 @@ def render_satisfying_ring_video(
                                             float(active_col[0]), float(active_col[1]), float(active_col[2]),
                                         ])
 
-                            # Soft outer rebound if ball dives deep into the spiral channel
                             if dist >= max_hole_reach:
                                 bx = cx + nx * max_hole_reach
                                 by = cy + ny * max_hole_reach
@@ -1056,10 +1176,9 @@ def render_satisfying_ring_video(
                                     vx += -ny * tang
                                     vy += nx * tang
                         else:
-                            # REAL SOLID COLORED RING WALL IMPACT!
-                            # Reflect back inside cleanly & punch bass + voice saturation DSP!
+                            # REAL SOLID RING ARC IMPACT! Flash the hit ring & punch bass/voice DSP!
+                            hit_flash = 1.0
                             if dist > cur_r_arena + 4.0 * scale:
-                                # Curved rotating arm swept into ball while outside -> deflect inward cleanly!
                                 bx = cx + nx * max(cur_r_arena - ball_r, dist - 10.0 * scale)
                                 by = cy + ny * max(cur_r_arena - ball_r, dist - 10.0 * scale)
                                 vn = vx * nx + vy * ny
@@ -1070,7 +1189,6 @@ def render_satisfying_ring_video(
                                 by = cy + ny * (cur_r_arena - ball_r)
                                 vn = vx * nx + vy * ny
                                 if vn > 0.0:
-                                    # Audio-reactive bounce restitution (stronger kick on bass & vocal hits!)
                                     bounce_mul = 1.98 + 0.14 * bass + 0.10 * vocal
                                     vx -= bounce_mul * vn * nx
                                     vy -= bounce_mul * vn * ny
@@ -1088,12 +1206,10 @@ def render_satisfying_ring_video(
                                 vx *= max_spd / spd
                                 vy *= max_spd / spd
 
-                            # Record solid bounce impact so DSP punches saturated bass & muffled voice!
                             bounce_env[fi] = max(bounce_env[fi], 0.55 + 0.45 * max(bass, vocal))
 
-                            # Chip 1-2 rings on strong solid wall hit (keeps momentum alive!)
                             if broken_frac < target_broken and broken_rings < total_rings - 2:
-                                chip = max(1.0, min(3.0, (target_broken - broken_frac) * 0.12))
+                                chip = max(1.0, min(2.0, (target_broken - broken_frac) * 0.10))
                                 broken_frac = min(float(total_rings - 2), broken_frac + chip)
                                 broken_rings = int(broken_frac)
 
@@ -1113,6 +1229,26 @@ def render_satisfying_ring_video(
                                     float(active_col[2] * 0.65 + 45),
                                 ])
 
+                # Spawn real shattering glowing ring-arc shards whenever rings break!
+                if broken_rings > prev_broken_frame and len(shatter_arcs) < 28:
+                    sh_col = ring_colors[min(total_rings - 1, prev_broken_frame)]
+                    base_a = _ring_base_angle(prev_broken_frame, rot_angle, cur_twist)
+                    for seg_i in range(3):
+                        s_a = base_a + cur_gap_arc + seg_i * ((arm_span - cur_gap_arc) / 3.0)
+                        e_a = s_a + (arm_span - cur_gap_arc) * 0.26
+                        shatter_arcs.append([
+                            cur_r_arena,
+                            float(rng.uniform(170.0, 360.0)) * scale,
+                            s_a,
+                            e_a,
+                            float(rng.uniform(-2.6, 2.6)),
+                            0.0,
+                            float(rng.uniform(0.24, 0.42)),
+                            float(sh_col[0]),
+                            float(sh_col[1]),
+                            float(sh_col[2]),
+                        ])
+
                 # Final 0.8s guaranteed smash through last rings (8 -> 1 -> 0) into the Finale Drop!
                 if prog >= 0.955:
                     frame_in_hole = True
@@ -1124,58 +1260,101 @@ def render_satisfying_ring_video(
                     broken_frac = float(total_rings)
                     frame_in_hole = True
 
-                # Record exact per-frame audio clarity gate (1.0 = CLEAR in real hole, 0.0 = SATURATED BASS + MUFFLED VOICE!)
                 clarity_env[fi] = 1.0 if frame_in_hole else 0.0
-
-                # Smooth continuous inward collapse of the rings!
-                broken_smooth += (float(broken_rings) - broken_smooth) * 0.26
+                broken_smooth += (float(broken_rings) - broken_smooth) * 0.28
                 remaining = max(0, total_rings - broken_rings)
 
-                # --- VECTORIZED NUMPY WOVEN ZIGZAG SPIRAL RING RENDER (AUDIO-REACTIVE!) ---
-                u_raw = (R_grid - cur_r_arena) / ring_step + broken_smooth
-                idx_approx = np.floor(u_raw).astype(np.int32)
-                parity = np.where((idx_approx & 1) == 0, 1.0, -1.0).astype(np.float32)
-                u_wave = u_raw + (cur_zig_amp / ring_step) * parity * tri_wave_grid
-                ring_id = np.floor(u_wave).astype(np.int32)
-                dist_line = np.abs((u_wave - ring_id) - 0.5)
+                # --- REAL DISCRETE CONCENTRIC RING RENDERER (OUTER -> INNER FOR CLEAN GLOW LAYERING!) ---
+                vis_end = min(total_rings, broken_rings + max_visible_rings)
+                for ri in range(vis_end - 1, broken_rings - 1, -1):
+                    depth = float(ri) - broken_smooth
+                    if depth < -0.4:
+                        continue
+                    rad = cur_r_arena + max(0.0, depth) * ring_step
+                    if rad > max_screen_r:
+                        continue
 
-                # Line sharpness (crisp neon wire)
-                wire_alpha = np.clip(1.0 - dist_line / 0.26, 0.0, 1.0)
+                    is_inner_active = ri == broken_rings
+                    is_near_inner = depth < 4.5
+                    base_c = ring_colors[ri]
 
-                # Valid ring bounds: [broken_rings .. total_rings - 1]
-                valid = (
-                    arena_mask_base
-                    & (R_grid >= cur_r_arena - cur_zig_amp)
-                    & (ring_id >= broken_rings)
-                    & (ring_id < total_rings)
-                    & (wire_alpha > 0.04)
-                )
+                    # Subtle radial depth dimming + audio-reactive neon glow!
+                    fade_r = max(0.32, 1.0 - (depth / float(max(12, max_visible_rings))) * 0.62)
+                    audio_glow = 0.90 + 0.22 * bass + 0.22 * vocal + (0.14 if frame_in_hole else 0.0)
 
-                # EXACT same rotating spiral gap cutout(s) as collision physics!
-                rel_theta = np.mod(Theta_grid - (rot_angle + ring_id * cur_twist), arm_span)
-                not_in_gap = rel_theta >= cur_gap_arc
-                draw_mask = valid & not_in_gap
+                    if is_inner_active:
+                        # Blazing white-tinted active inner ring (flashes bright white on solid bounce!)
+                        mix_w = 0.55 + 0.45 * hit_flash
+                        col_rgb = (
+                            min(255, int(base_c[0] * (1.0 - mix_w) + 255 * mix_w)),
+                            min(255, int(base_c[1] * (1.0 - mix_w) + 255 * mix_w)),
+                            min(255, int(base_c[2] * (1.0 - mix_w) + 255 * mix_w)),
+                        )
+                        thk = ring_base_thick + max(1, int(round(1.2 * scale)))
+                    else:
+                        mul = fade_r * audio_glow
+                        col_rgb = (
+                            min(255, int(base_c[0] * mul)),
+                            min(255, int(base_c[1] * mul)),
+                            min(255, int(base_c[2] * mul)),
+                        )
+                        thk = ring_base_thick
 
-                if np.any(draw_mask):
-                    rids = ring_id[draw_mask]
-                    cols = ring_colors[rids].astype(np.float32)
-                    # Audio-reactive neon flare: bass pumps inner glow, voice illuminates active spiral!
-                    inner_boost = (
-                        0.92
-                        + 0.42 * np.exp(-np.maximum(0.0, (rids - broken_rings)) / 6.0)
-                        + bass * 0.24
-                        + vocal * 0.22
-                        + (0.16 if frame_in_hole else 0.0)
+                    r_base_ang = _ring_base_angle(ri, rot_angle, cur_twist)
+                    # Alternating zigzag phase on consecutive rings while keeping crisp dark spacing!
+                    z_phase = (math.pi if (ri & 1) else 0.0) + (rot_angle * 0.5)
+                    z_amp = cur_zig_amp if zig_freq > 0 else 0.0
+
+                    for arm_i in range(n_arms):
+                        a_start = r_base_ang + arm_i * arm_span + cur_gap_arc
+                        a_end = r_base_ang + (arm_i + 1) * arm_span
+                        _draw_open_ring_arc_rgb(
+                            frame=frame,
+                            cx=cx,
+                            cy=cy,
+                            radius=rad,
+                            start_rad=a_start,
+                            end_rad=a_end,
+                            color_rgb=col_rgb,
+                            thickness=thk,
+                            zigzag_amp=z_amp,
+                            zigzag_freq=zig_freq,
+                            zigzag_phase=z_phase,
+                            glow_halo=is_inner_active or (spiral_style != "zigzag_vortex" and is_near_inner),
+                            draw_caps=is_inner_active or (spiral_style != "zigzag_vortex" and depth < 6.0),
+                        )
+
+                # Update & draw flying shattered ring-arc shards!
+                alive_shards: List[List[float]] = []
+                for sh in shatter_arcs:
+                    sh[5] += dt
+                    if sh[5] >= sh[6]:
+                        continue
+                    sh[0] += sh[1] * dt
+                    sh[1] *= 0.92
+                    sh[2] += sh[4] * dt
+                    sh[3] += sh[4] * dt
+                    sa = max(0.0, 1.0 - sh[5] / sh[6])
+                    s_col = (
+                        min(255, int(sh[7] * sa * 1.15)),
+                        min(255, int(sh[8] * sa * 1.15)),
+                        min(255, int(sh[9] * sa * 1.15)),
                     )
-                    w_a = (wire_alpha[draw_mask] * inner_boost)[:, None]
-                    frame[draw_mask] = np.clip(cols * w_a, 0, 255).astype(np.uint8)
-
-                # Crisp glowing inner arena contour ONLY on solid walls (wide open where holes are!)
-                inner_rel = np.mod(Theta_grid - (rot_angle + broken_smooth * cur_twist), arm_span)
-                rim_mask = (np.abs(R_grid - cur_r_arena) <= (1.6 * scale)) & (inner_rel >= cur_gap_arc)
-                if np.any(rim_mask):
-                    rim_bright = min(255, int(195 + 45 * vocal + 35 * bass))
-                    frame[rim_mask] = (rim_bright, rim_bright, min(255, rim_bright + 10))
+                    _draw_open_ring_arc_rgb(
+                        frame=frame,
+                        cx=cx,
+                        cy=cy,
+                        radius=sh[0],
+                        start_rad=sh[2],
+                        end_rad=sh[3],
+                        color_rgb=s_col,
+                        thickness=max(1, ring_base_thick),
+                        zigzag_amp=0.0,
+                        glow_halo=False,
+                        draw_caps=False,
+                    )
+                    alive_shards.append(sh)
+                shatter_arcs = alive_shards
 
                 # Active inner ring color for central counter glow
                 inner_col = tuple(int(c) for c in ring_colors[min(total_rings - 1, broken_rings)])
