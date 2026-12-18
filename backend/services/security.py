@@ -11,8 +11,11 @@ Objectifs :
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import socket
+import tempfile
+from pathlib import Path
 from typing import Optional
 from urllib.parse import parse_qs, urlparse
 
@@ -118,6 +121,25 @@ def validate_public_http_url(
             if not _is_public_ip(info[4][0]):
                 raise ValueError("Cette adresse (réseau privé/local) n'est pas autorisée.")
     return u
+
+
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Replace a file only after its complete contents have been written successfully."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+    finally:
+        try:
+            os.unlink(temp_name)
+        except FileNotFoundError:
+            pass
 
 
 async def read_upload_limited(file, max_bytes: int, chunk_size: int = 1024 * 1024) -> bytes:

@@ -8,7 +8,7 @@ from core.state import ALLOWED_MUSIC_PRESETS
 from services.core_editor import CUSTOM_CORE_STEM, get_custom_core_audio_path
 from services.music import ASSETS_MUSIC_DIR
 from services.retention_bg import get_custom_retention_path
-from services.security import read_upload_limited
+from services.security import atomic_write_bytes, read_upload_limited
 
 router = APIRouter(tags=["assets"])
 
@@ -52,10 +52,11 @@ async def upload_custom_music(
     if len(data) < 2000:
         raise HTTPException(status_code=400, detail="Fichier audio invalide (max 30 Mo).")
     ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
-    for old_ext in ("mp3", "wav", "m4a"):
-        (ASSETS_MUSIC_DIR / f"{preset}.{old_ext}").unlink(missing_ok=True)
     dest = ASSETS_MUSIC_DIR / f"{preset}.{ext}"
-    dest.write_bytes(data)
+    atomic_write_bytes(dest, data)
+    for old_ext in ("mp3", "wav", "m4a"):
+        if old_ext != ext:
+            (ASSETS_MUSIC_DIR / f"{preset}.{old_ext}").unlink(missing_ok=True)
     return list_custom_music()
 
 
@@ -93,7 +94,7 @@ async def upload_retention_video(file: UploadFile = File(...)):
     if len(data) < 10000:
         raise HTTPException(status_code=400, detail="Vidéo invalide (max 150 Mo).")
     dest = get_custom_retention_path()
-    dest.write_bytes(data)
+    atomic_write_bytes(dest, data)
     return get_retention_status()
 
 
@@ -125,10 +126,11 @@ async def upload_core_audio(file: UploadFile = File(...)):
             status_code=400, detail="Fichier audio invalide (max 35 Mo)."
         )
     ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
-    for old_ext in ("mp3", "wav", "m4a"):
-        (ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}.{old_ext}").unlink(missing_ok=True)
     dest = ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}{ext}"
-    dest.write_bytes(data)
+    atomic_write_bytes(dest, data)
+    for old_ext in ("mp3", "wav", "m4a"):
+        if f".{old_ext}" != ext:
+            (ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}.{old_ext}").unlink(missing_ok=True)
     return get_core_audio_status()
 
 
