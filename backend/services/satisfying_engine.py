@@ -64,42 +64,50 @@ SATISFYING_PALETTES: Dict[str, List[Tuple[int, int, int]]] = {
 }
 
 
-def _extract_audio_bass_envelope(
+def _extract_audio_multiband(
     audio_path: Optional[Path],
     total_dur: float,
     fps: int,
     start_offset: float,
     work_dir: Path,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Extracts a smooth per-frame [0..1] bass energy envelope and onset-beat triggers
-    from the soundtrack so rings, glow, and finale shockwaves physically dance to the music!
+    Extracts 4 synchronized per-frame [0..1.2] multi-band audio envelopes via windowed FFT
+    so the ball, spiral rings, audio gate, sparks, and finale visually & physically play
+    directly on the song's BASS, VOCALS (VOICE), HIGHS, and BEAT DROPS:
+      - bass_env  (25–175 Hz)   : 808s, kicks, arena pump, bounce kicks
+      - vocal_env (300–3200 Hz) : singer's voice & lead melody, glow/shred energy, wave modulation
+      - high_env  (3200–9500 Hz): hi-hats, claps, vocal air, spark intensity & outer finale ring
+      - beats     (0 or 1)      : punchy kick/drop onset frames
     """
     n_frames = max(1, int(round(total_dur * fps)))
-    default_env = (0.35 + 0.35 * np.abs(np.sin(np.linspace(0, total_dur * 3.8, n_frames)))).astype(np.float32)
+    t_ax = np.linspace(0.0, total_dur, n_frames, dtype=np.float32)
+    default_bass = (0.35 + 0.35 * np.abs(np.sin(t_ax * 3.8))).astype(np.float32)
+    default_vocal = (0.30 + 0.35 * np.abs(np.sin(t_ax * 2.3 + 0.7))).astype(np.float32)
+    default_high = (0.25 + 0.30 * np.abs(np.sin(t_ax * 6.2 + 1.4))).astype(np.float32)
     default_beats = np.zeros(n_frames, dtype=np.float32)
     default_beats[:: max(1, int(fps * 0.52))] = 1.0
 
     if audio_path is None or not audio_path.exists():
-        return default_env, default_beats
+        return default_bass, default_vocal, default_high, default_beats
 
     ffmpeg_bin = resolve_ffmpeg_bin()
     env_wav = work_dir / "sat_env.wav"
     try:
-        cmd = [ffmpeg_bin, "-y"]
+        cmd = [ffmpeg_bin, "-y", "-stream_loop", "-1"]
         if start_offset > 0.05:
             cmd.extend(["-ss", f"{start_offset:.2f}"])
         cmd.extend(
             [
-                "-t",
-                f"{total_dur + 0.5:.2f}",
                 "-i",
                 str(audio_path),
+                "-t",
+                f"{total_dur + 0.5:.2f}",
                 "-vn",
                 "-ac",
                 "1",
                 "-ar",
-                "8000",
+                "22050",
                 "-f",
                 "wav",
                 str(env_wav),
@@ -107,52 +115,87 @@ def _extract_audio_bass_envelope(
         )
         res = subprocess.run(cmd, capture_output=True, check=False, timeout=25)
         if res.returncode != 0 or not env_wav.exists():
-            return default_env, default_beats
+            return default_bass, default_vocal, default_high, default_beats
 
         with wave.open(str(env_wav), "rb") as wf:
             sr = wf.getframerate()
             raw = wf.readframes(wf.getnframes())
         samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
         if len(samples) < sr:
-            return default_env, default_beats
+            return default_bass, default_vocal, default_high, default_beats
 
-        # Low-pass approx (~240 Hz) to isolate punchy bass/kick
-        lp_win = max(3, int(sr / 260.0))
-        low = np.convolve(samples, np.ones(lp_win, dtype=np.float32) / float(lp_win), mode="same")
+        # Windowed STFT aligned to every video frame (2048-sample Hann window -> ~10.7 Hz resolution!)
+        win_len = 2048
+        hann = np.hanning(win_len).astype(np.float32)
+        freqs = np.fft.rfftfreq(win_len, d=1.0 / float(sr))
+        m_bass = (freqs >= 25.0) & (freqs < 175.0)
+        m_vocal = (freqs >= 300.0) & (freqs < 3200.0)
+        m_high = (freqs >= 3200.0) & (freqs < 9500.0)
 
         spf = sr / float(fps)
-        env = np.zeros(n_frames, dtype=np.float32)
+        b_raw = np.zeros(n_frames, dtype=np.float32)
+        v_raw = np.zeros(n_frames, dtype=np.float32)
+        h_raw = np.zeros(n_frames, dtype=np.float32)
+        n_s = len(samples)
+
         for fi in range(n_frames):
-            i0 = int(fi * spf)
-            i1 = min(len(low), int((fi + 1) * spf) + 1)
-            if i0 >= len(low):
+            center = int((fi + 0.5) * spf)
+            i0 = center - win_len // 2
+            i1 = i0 + win_len
+            if i0 >= n_s:
                 break
-            seg = low[i0:i1]
-            env[fi] = float(np.sqrt(np.mean(seg * seg) + 1e-8))
+            buf = np.zeros(win_len, dtype=np.float32)
+            s_a = max(0, i0)
+            s_b = min(n_s, i1)
+            if s_b > s_a:
+                buf[s_a - i0 : s_b - i0] = samples[s_a:s_b]
+            mag2 = np.abs(np.fft.rfft(buf * hann)) ** 2
+            b_raw[fi] = float(np.sqrt(np.mean(mag2[m_bass]) + 1e-10))
+            v_raw[fi] = float(np.sqrt(np.mean(mag2[m_vocal]) + 1e-10))
+            h_raw[fi] = float(np.sqrt(np.mean(mag2[m_high]) + 1e-10))
 
-        p95 = float(np.percentile(env, 95)) + 1e-6
-        env_norm = np.clip(env / p95, 0.0, 1.2)
-        # Smooth attack/decay for juicy visual breathing
-        smooth = np.copy(env_norm)
-        for fi in range(1, n_frames):
-            if smooth[fi] < smooth[fi - 1]:
-                smooth[fi] = smooth[fi - 1] * 0.80 + smooth[fi] * 0.20
+        def _norm_smooth(arr: np.ndarray, decay: float) -> np.ndarray:
+            p95 = float(np.percentile(arr, 95)) + 1e-6
+            normed = np.clip(arr / p95, 0.0, 1.25).astype(np.float32)
+            sm = np.copy(normed)
+            for idx in range(1, len(sm)):
+                if sm[idx] < sm[idx - 1]:
+                    sm[idx] = sm[idx - 1] * decay + sm[idx] * (1.0 - decay)
+                else:
+                    sm[idx] = sm[idx - 1] * 0.25 + sm[idx] * 0.75
+            return sm
 
-        # Detect strong local bass hit frames for finale shockwaves
-        flux = np.maximum(0.0, np.diff(env_norm, prepend=env_norm[0]))
-        thr = float(np.mean(flux) + 0.9 * np.std(flux))
+        bass_env = _norm_smooth(b_raw, decay=0.78)
+        vocal_env = _norm_smooth(v_raw, decay=0.72)
+        high_env = _norm_smooth(h_raw, decay=0.65)
+
+        # Detect strong local bass/kick + vocal transient beat hits
+        combo_flux = np.maximum(0.0, np.diff(b_raw / (float(np.percentile(b_raw, 95)) + 1e-6), prepend=0.0))
+        thr = float(np.mean(combo_flux) + 0.85 * np.std(combo_flux))
         beats = np.zeros(n_frames, dtype=np.float32)
         last_b = -999
-        min_gap = max(6, int(fps * 0.38))
+        min_gap = max(5, int(fps * 0.30))
         for fi in range(1, n_frames - 1):
-            if fi - last_b >= min_gap and flux[fi] >= thr and flux[fi] >= flux[fi - 1]:
+            if fi - last_b >= min_gap and combo_flux[fi] >= thr and combo_flux[fi] >= combo_flux[fi - 1]:
                 beats[fi] = 1.0
                 last_b = fi
-        return smooth.astype(np.float32), beats
+
+        return bass_env, vocal_env, high_env, beats
     except Exception:
-        return default_env, default_beats
+        return default_bass, default_vocal, default_high, default_beats
     finally:
         env_wav.unlink(missing_ok=True)
+
+
+def _extract_audio_bass_envelope(
+    audio_path: Optional[Path],
+    total_dur: float,
+    fps: int,
+    start_offset: float,
+    work_dir: Path,
+) -> Tuple[np.ndarray, np.ndarray]:
+    b, _, _, beats = _extract_audio_multiband(audio_path, total_dur, fps, start_offset, work_dir)
+    return b, beats
 
 
 def _synthesize_bounce_ticks_wav(
@@ -490,25 +533,34 @@ def _build_gated_satisfying_audio(
     fps: int,
     out_wav: Path,
     work_dir: Path,
+    bounce_env: Optional[np.ndarray] = None,
+    suspense_env: Optional[np.ndarray] = None,
 ) -> Path:
     """
-    Core viral audio effect (@lecomparo 'Devine le son' mechanic!):
-    - When `clarity_env == 0` (ball trapped bouncing on solid rings): audio is heavily
-      muffled/underwater (2-stage 420Hz lowpass) + warm saturated overdrive (`tanh`) + lower gain!
-    - When `clarity_env == 1` (ball escapes through a hole OR reaches 0 finale): audio
-      snaps WIDE OPEN into 100% crystal-clear, full-volume, full-spectrum HD music!
+    True Multi-Band Audio Gate Engine (@lecomparo 'Devine le son' — plays dynamically on
+    BASS, VOICE, REVERB, SATURATION & BOUNCE IMPACTS!):
+    - Splits the mastered song into 3 phase-aligned 44.1 kHz stereo stems:
+        1. `clean_st`     : Full-spectrum HD crystal-clear voice + tight bass + highs
+        2. `bass_sat_st`  : Boosted saturated sub/kick bass (25–220 Hz, warm analog overdrive)
+        3. `vocal_muf_st` : Submerged/muffled cave-reverb voice (210–1150 Hz + airy echo)
+    - Trapped on solid rings (`clarity == 0`): heavy saturated bass thumping + distant
+      muffled/reverbed voice, with EVERY solid bounce punching a dynamic bass & vocal flare!
+    - Inside an open hole (`clarity == 1`): snaps WIDE OPEN (25 ms) into 100% crystal-clear
+      dry HD voice + clean bass + sparkling hi-hats!
+    - Pre-finale suspense (`suspense == 1`, last ~30 rings): ducks bass into ethereal
+      underwater echoing voice right before smashing 0 into full HD drop!
     """
     ffmpeg_bin = resolve_ffmpeg_bin()
     clean_wav = work_dir / "sat_clean.wav"
-    trapped_wav = work_dir / "sat_trapped.wav"
+    bass_wav = work_dir / "sat_bass.wav"
+    vocal_wav = work_dir / "sat_vocal_muf.wav"
 
     in_args: List[str] = ["-stream_loop", "-1"]
     if bgm_offset > 0.05:
         in_args.extend(["-ss", f"{bgm_offset:.2f}"])
     in_args.extend(["-i", str(bgm_path)])
 
-    # 1. Crystal-clear mastered version (IMPORTANT: aresample=44100 MUST come AFTER loudnorm,
-    #    because FFmpeg's loudnorm internally upsamples to 192 kHz!)
+    # 1. Crystal-clear mastered stereo stem (aresample=44100 AFTER loudnorm!)
     r_clean = subprocess.run(
         [
             ffmpeg_bin,
@@ -536,15 +588,15 @@ def _build_gated_satisfying_audio(
     if r_clean.returncode != 0 or not clean_wav.exists():
         return bgm_path
 
-    # 2. Heavily muffled + low-pass trapped version (kills vocal/treble clarity until ball hits a hole!)
-    r_trap = subprocess.run(
+    # 2. Heavy punchy bass stem (for warm saturated 808/kick thump while bouncing on solid walls!)
+    r_bass = subprocess.run(
         [
             ffmpeg_bin,
             "-y",
             "-i",
             str(clean_wav),
             "-af",
-            "highpass=f=60,lowpass=f=390,lowpass=f=450,aresample=44100,aformat=channel_layouts=stereo",
+            "highpass=f=32,lowpass=f=220,lowpass=f=240,aresample=44100,aformat=channel_layouts=stereo",
             "-ar",
             "44100",
             "-ac",
@@ -553,13 +605,37 @@ def _build_gated_satisfying_audio(
             "pcm_s16le",
             "-f",
             "wav",
-            str(trapped_wav),
+            str(bass_wav),
         ],
         capture_output=True,
         check=False,
         timeout=30,
     )
-    if r_trap.returncode != 0 or not trapped_wav.exists():
+
+    # 3. Submerged / muffled cave-reverb voice stem (keeps voice dimly recognizable & atmospheric!)
+    r_vocal = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-y",
+            "-i",
+            str(clean_wav),
+            "-af",
+            "highpass=f=200,lowpass=f=1120,lowpass=f=1220,aecho=0.82:0.76:46|92:0.32|0.20,aresample=44100,aformat=channel_layouts=stereo",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            "-f",
+            "wav",
+            str(vocal_wav),
+        ],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if r_bass.returncode != 0 or not bass_wav.exists() or r_vocal.returncode != 0 or not vocal_wav.exists():
         return clean_wav
 
     try:
@@ -567,51 +643,78 @@ def _build_gated_satisfying_audio(
             n_ch = wf.getnchannels()
             sr = wf.getframerate()
             raw_c = wf.readframes(wf.getnframes())
-        with wave.open(str(trapped_wav), "rb") as wf:
-            raw_t = wf.readframes(wf.getnframes())
+        with wave.open(str(bass_wav), "rb") as wf:
+            raw_b = wf.readframes(wf.getnframes())
+        with wave.open(str(vocal_wav), "rb") as wf:
+            raw_v = wf.readframes(wf.getnframes())
 
         c_arr = np.frombuffer(raw_c, dtype="<i2").astype(np.float32) / 32768.0
-        t_arr = np.frombuffer(raw_t, dtype="<i2").astype(np.float32) / 32768.0
-        n_samp = min(len(c_arr), len(t_arr)) // max(1, n_ch)
+        b_arr = np.frombuffer(raw_b, dtype="<i2").astype(np.float32) / 32768.0
+        v_arr = np.frombuffer(raw_v, dtype="<i2").astype(np.float32) / 32768.0
+        n_samp = min(len(c_arr), len(b_arr), len(v_arr)) // max(1, n_ch)
         if n_samp < sr:
             return clean_wav
 
         c_st = c_arr[: n_samp * n_ch].reshape(n_samp, n_ch)
-        t_st = t_arr[: n_samp * n_ch].reshape(n_samp, n_ch)
+        b_st = b_arr[: n_samp * n_ch].reshape(n_samp, n_ch)
+        v_st = v_arr[: n_samp * n_ch].reshape(n_samp, n_ch)
 
-        # Warm saturated overdrive on the muffled/trapped signal ("comme saturée / étouffée"!)
-        # Boosted fuzzy bass + soft-clipped saturation + controlled RMS (~0.10-0.13) so clear hole passages
-        # POP unmistakably in both clarity (highs) and loudness (~0.18-0.24), just like @lecomparo!
-        trapped_sat = np.tanh(t_st * 4.6) * 0.34
+        # Warm analog saturated bass + softly saturated submerged voice!
+        bass_sat = np.tanh(b_st * 3.8) * 0.36
+        vocal_muf = np.tanh(v_st * 2.1) * 0.44
 
-        # Smooth per-frame clarity gate with snappy attack (~35ms) and smooth release (~150ms)
         n_f = len(clarity_env)
-        smooth_f = np.zeros(n_f, dtype=np.float32)
-        cur = float(clarity_env[0]) if n_f > 0 else 0.0
+        # Smooth clarity gate: razor-fast 25ms snap open on hole entry, silky 140ms close on solid wall
+        smooth_c = np.zeros(n_f, dtype=np.float32)
+        cur_c = float(clarity_env[0]) if n_f > 0 else 0.0
         for fi in range(n_f):
             tgt = float(clarity_env[fi])
-            if tgt > cur:
-                cur += (tgt - cur) * 0.65  # Fast snap open when ball enters a hole!
-            else:
-                cur += (tgt - cur) * 0.24  # Smooth close back into saturated/muffled on solid wall!
-            smooth_f[fi] = cur
+            cur_c += (tgt - cur_c) * (0.68 if tgt > cur_c else 0.25)
+            smooth_c[fi] = cur_c
 
-        # Upsample smooth 30fps gate to 44.1kHz sample-accurate envelope (zero clicks!)
+        # Smooth bounce punch envelope (fast 1-frame attack, ~110ms decay) -> bounces modulate bass & voice!
+        smooth_b = np.zeros(n_f, dtype=np.float32)
+        if bounce_env is not None and len(bounce_env) >= n_f:
+            cur_b = 0.0
+            for fi in range(n_f):
+                val = float(bounce_env[fi])
+                cur_b = val if val > cur_b else cur_b * 0.62
+                smooth_b[fi] = min(1.0, cur_b)
+
+        # Smooth pre-finale suspense veil (ducks bass into ethereal underwater echoing voice!)
+        smooth_s = np.zeros(n_f, dtype=np.float32)
+        if suspense_env is not None and len(suspense_env) >= n_f:
+            cur_s = 0.0
+            for fi in range(n_f):
+                tgt_s = float(suspense_env[fi])
+                cur_s += (tgt_s - cur_s) * 0.22
+                smooth_s[fi] = cur_s
+
         frame_times = np.arange(n_f, dtype=np.float32) / float(fps)
         samp_times = np.arange(n_samp, dtype=np.float32) / float(sr)
-        gate = np.interp(samp_times, frame_times, smooth_f).astype(np.float32)[:, None]
+        gate = np.interp(samp_times, frame_times, smooth_c).astype(np.float32)[:, None]
+        bpunch = np.interp(samp_times, frame_times, smooth_b).astype(np.float32)[:, None]
+        susp = np.interp(samp_times, frame_times, smooth_s).astype(np.float32)[:, None]
 
-        mixed = trapped_sat * (1.0 - gate) + (c_st * 0.98) * gate
+        # Trapped mix: booming saturated bass + echoing muffled voice; bounces flare BOTH dynamically!
+        # Suspense pre-finale: pulls bass down into hypnotic underwater vocal echo right before 0!
+        trapped_mix = (
+            bass_sat * (0.76 + 0.34 * bpunch) * (1.0 - 0.58 * susp)
+            + vocal_muf * (0.68 + 0.42 * bpunch + 0.20 * susp)
+        )
+
+        # Clear hole & Finale: 100% dry HD full-spectrum song (crisp vocals + punchy clean bass + highs!)
+        mixed = trapped_mix * (1.0 - gate) + (c_st * 1.02) * gate
 
         # Clean fade-in & fade-out
-        fade_in = np.minimum(1.0, samp_times / 0.12)
+        fade_in = np.minimum(1.0, samp_times / 0.10)
         fade_out = np.where(
             samp_times > (total_dur - 0.85),
             np.maximum(0.0, (total_dur - samp_times) / 0.85),
             1.0,
         )
         env = (fade_in * fade_out).astype(np.float32)[:, None]
-        final = np.clip(np.tanh(mixed * 1.05) * env, -0.97, 0.97)
+        final = np.clip(np.tanh(mixed * 1.06) * env, -0.97, 0.97)
         pcm = (final * 32767.0).astype("<i2")
 
         out_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -623,7 +726,8 @@ def _build_gated_satisfying_audio(
         return out_wav
     finally:
         clean_wav.unlink(missing_ok=True)
-        trapped_wav.unlink(missing_ok=True)
+        bass_wav.unlink(missing_ok=True)
+        vocal_wav.unlink(missing_ok=True)
 
 
 def render_satisfying_ring_video(
@@ -665,7 +769,7 @@ def render_satisfying_ring_video(
     scale = W / 720.0
     cx, cy = W // 2, H // 2
 
-    # 1. Prepare soundtrack & extract real per-frame bass envelope!
+    # 1. Prepare soundtrack & extract real multi-band audio envelopes (BASS + VOICE + HIGHS + BEATS)!
     bgm_path, bgm_offset, yt_song_title = _prepare_satisfying_audio(
         music_style=music_style,
         music_youtube_url=music_youtube_url,
@@ -676,7 +780,7 @@ def render_satisfying_ring_video(
     eff_reveal = reveal_text.strip() or (
         _clean_song_reveal_title(yt_song_title) if yt_song_title else "DEVINE LE SON ?"
     )
-    bass_env, bass_beats = _extract_audio_bass_envelope(
+    bass_env, vocal_env, high_env, bass_beats = _extract_audio_multiband(
         bgm_path, total_dur, fps, bgm_offset, work_dir
     )
 
@@ -695,7 +799,7 @@ def render_satisfying_ring_video(
     total_rings = max(100, min(2500, int(ring_count)))
     r_arena = float(W) * 0.215
     ring_step = 4.6 * scale
-    zig_amp = (2.65 if spiral_style != "pulse_rings" else 1.45) * scale
+    zig_amp_base = (2.65 if spiral_style != "pulse_rings" else 1.45) * scale
 
     palette = SATISFYING_PALETTES.get(palette_name, SATISFYING_PALETTES["lecomparo"])
     # Color bands of ~85 rings each so the entire vortex transforms color dramatically!
@@ -731,23 +835,25 @@ def render_satisfying_ring_video(
     ball_glow_rgb[:, :, 1] = np.clip(outer_g * 165.0 + core_g * 255.0, 0, 255)
     ball_glow_rgb[:, :, 2] = np.clip(outer_g * 55.0 + core_g * 255.0, 0, 255)
 
-    # 3. Physics State & Dynamic Hole-Escape + Audio Clarity Gate!
-    # Core mechanic: ball bounces inside solid rings (audio muffled/saturated, clarity=0),
-    # physically flies THROUGH the gap when hitting a hole (shredding rings, audio 100% CLEAR, clarity=1!),
-    # then gets caught by the next solid arc until it finds the next hole — and explodes CLEAR at 0!
+    # 3. 100% Honest Audio-Reactive Physics + Multi-Band Audio Clarity Gate!
+    # - Ball collides with the EXACT rotating spiral gap drawn on screen (ZERO invisible walls, ZERO ghosting!)
+    # - Solid wall bounce -> elastic kick boosted by BASS & VOICE + punches saturated bass & muffled voice DSP!
+    # - Real black hole -> ball physically shoots outside cur_r_arena shredding rings + audio SNAPS 100% CRYSTAL CLEAR!
+    # - Pre-finale suspense (last ~30 rings) -> narrows gap briefly so ball bounces underwater/reverb -> explodes CLEAR at 0!
     rng = np.random.default_rng(2026)
     ball_r = 10.5 * scale
     bx, by = float(cx) + 18.0 * scale, float(cy) - 48.0 * scale
-    vx, vy = 320.0 * scale, -180.0 * scale
-    gravity = 940.0 * scale
+    vx, vy = 340.0 * scale, -190.0 * scale
+    gravity = 960.0 * scale
     trail: List[Tuple[float, float]] = []
 
     broken_rings = 0
     broken_smooth = 0.0
-    escape_timer = 0.0        # > 0 while ball is actively flying through a hole shredding rings!
-    escape_cooldown = 0.0     # guarantees alternating muffled-bounce <-> clear-hole-escape cycles!
-    escape_rate = 0.0         # rings/sec shredded during current hole-escape streak
+    broken_frac = 0.0
+    rot_angle = 0.0
     clarity_env = np.zeros(n_frames, dtype=np.float32)
+    bounce_env = np.zeros(n_frames, dtype=np.float32)
+    suspense_env = np.zeros(n_frames, dtype=np.float32)
 
     # Sparks during action: [x, y, vx, vy, life, max_life, r, g, b]
     sparks: List[List[float]] = []
@@ -759,8 +865,9 @@ def render_satisfying_ring_video(
 
     # Spiral geometry parameters
     n_arms = 2 if spiral_style in ("zigzag_vortex", "double_helix") else 1
-    gap_arc = 1.18 if n_arms == 2 else 1.48  # radians per opening
-    base_omega = 1.38  # rad/s rotation
+    arm_span = (2.0 * np.pi) / float(n_arms)
+    base_gap_arc = 1.02 if n_arms == 2 else 1.38  # generous real openings so ball visibly flies through!
+    base_omega = 1.32  # rad/s base rotation (modulated smoothly by vocal + bass energy!)
     twist_base = 0.024 if spiral_style == "zigzag_vortex" else (0.038 if spiral_style == "double_helix" else 0.008)
 
     # Counter render cache (only re-render Pillow text when integer value changes!)
@@ -840,59 +947,53 @@ def render_satisfying_ring_video(
         for fi in range(n_frames):
             t = fi * dt
             bass = float(bass_env[fi])
+            vocal = float(vocal_env[fi])
+            high = float(high_env[fi])
             is_beat = float(bass_beats[fi]) > 0.5
             frame = np.zeros((H, W, 3), dtype=np.uint8)
 
             if not finale_triggered and fi < action_frames and broken_rings < total_rings:
-                # --- ACTIVE RING-BREAKER PHYSICS PHASE ---
-                # Audio-reactive subtle breathing of the inner arena & spiral twist
-                cur_r_arena = r_arena + bass * 4.5 * scale
-                cur_twist = twist_base * (1.0 + 0.18 * math.sin(t * 0.65))
-                rot_angle = t * base_omega + 0.25 * math.sin(t * 0.45)
-
-                # Sub-stepped 2D physics (4 substeps/frame) with REAL HOLE ESCAPE & AUDIO CLARITY GATE!
+                # --- ACTIVE AUDIO-REACTIVE RING-BREAKER PHASE ---
                 sub_dt = dt / 4.0
                 prog = fi / float(max(1, action_frames - 1))
-                # Pre-finale suspense window (prog 0.87..0.96): ball bounces trapped on the last ~35 rings
-                # with muffled/saturated audio, then SMASHES the final gap (1 -> 0) into CRYSTAL CLEAR explosion!
-                in_pre_finale_suspense = 0.87 <= prog < 0.96
+                # Pre-finale suspense window (prog 0.87..0.955): gap narrows -> ball bounces trapped
+                # on last ~28 rings with underwater echoing voice, then smashes 1 -> 0 on the drop!
+                in_pre_finale_suspense = 0.87 <= prog < 0.955
+                suspense_env[fi] = 1.0 if in_pre_finale_suspense else 0.0
+
+                # Inner arena, zigzag ribs, rotation & gap ALL react directly to BASS + VOICE!
+                cur_r_arena = r_arena + (bass * 8.5 + vocal * 2.5) * scale
+                cur_zig_amp = zig_amp_base * (0.82 + 0.48 * bass + 0.36 * vocal)
+                cur_twist = twist_base * (1.0 + 0.16 * math.sin(t * 0.65) + 0.14 * vocal)
+                omega_mul = (0.76 + 0.36 * vocal + 0.24 * bass) * (0.62 if in_pre_finale_suspense else 1.0)
+                rot_angle = (rot_angle + dt * base_omega * omega_mul) % (2.0 * np.pi)
+
+                if in_pre_finale_suspense:
+                    cur_gap_arc = 0.34 if n_arms == 2 else 0.46
+                elif prog >= 0.955:
+                    cur_gap_arc = 1.65 if n_arms == 2 else 2.20
+                else:
+                    cur_gap_arc = min(arm_span * 0.62, base_gap_arc * (0.88 + 0.24 * vocal))
+
+                # Smooth target pacing curve so 0 always hits right at action_dur!
+                last_hold = min(44, max(16, total_rings // 26))
                 if prog < 0.87:
                     u_p = prog / 0.87
-                    target_broken = int((total_rings - min(48, max(16, total_rings // 24))) * (u_p ** 1.05))
-                elif prog < 0.96:
-                    u_sus = (prog - 0.87) / 0.09
-                    base_b = total_rings - min(48, max(16, total_rings // 24))
-                    target_broken = int(base_b + (min(48, max(16, total_rings // 24)) - 8) * (u_sus ** 1.4))
+                    target_broken = (total_rings - last_hold) * (u_p ** 1.04)
+                elif prog < 0.955:
+                    u_sus = (prog - 0.87) / 0.085
+                    target_broken = (total_rings - last_hold) + (last_hold - 8) * (u_sus ** 1.35)
                 else:
-                    u_end = (prog - 0.96) / 0.04
-                    target_broken = int((total_rings - 8) + 8 * u_end)
+                    u_end = (prog - 0.955) / 0.045
+                    target_broken = (total_rings - 8) + 8.0 * u_end
 
-                escape_cooldown = max(0.0, escape_cooldown - dt)
+                # Bass/beat micro-impulse inside the arena so ball visibly dances to drums & voice!
+                if is_beat and not in_pre_finale_suspense:
+                    vx *= 1.08
+                    vy -= (55.0 + 45.0 * bass) * scale
+
                 frame_in_hole = False
-
-                if escape_timer > 0.0:
-                    # Ball is actively flying THROUGH a hole corridor -> shred rings & UNLOCK CLEAR MUSIC!
-                    escape_timer = max(0.0, escape_timer - dt)
-                    frame_in_hole = True
-                    shred_now = max(1, int(round(escape_rate * dt)))
-                    max_allowed = (total_rings - 6) if fi < action_frames - 12 else total_rings
-                    shred_now = min(shred_now, max(0, max_allowed - broken_rings))
-                    if shred_now > 0:
-                        broken_rings += shred_now
-                        active_col = ring_colors[min(total_rings - 1, broken_rings)]
-                        if fi % 2 == 0:
-                            tick_events.append((t, 0.72 + 0.25 * bass, tick_counter))
-                            tick_counter += 1
-                            hit_ang = math.atan2(by - cy, bx - cx)
-                            for _sp in range(6):
-                                ang = hit_ang + float(rng.uniform(-0.75, 0.75))
-                                sp_v = float(rng.uniform(130.0, 390.0)) * scale
-                                sparks.append([
-                                    bx, by,
-                                    math.cos(ang) * sp_v, math.sin(ang) * sp_v,
-                                    0.0, float(rng.uniform(0.24, 0.52)),
-                                    float(active_col[0]), float(active_col[1]), float(active_col[2]),
-                                ])
+                max_hole_reach = cur_r_arena + 54.0 * scale
 
                 for _ in range(4):
                     vy += gravity * sub_dt
@@ -902,70 +1003,84 @@ def render_satisfying_ring_video(
                     ry = by - cy
                     dist = math.hypot(rx, ry)
 
-                    # Allow ball to physically push PAST cur_r_arena into the black hole corridor when escaping!
-                    allow_outer = (cur_r_arena + 30.0 * scale) if escape_timer > 0.0 else (cur_r_arena - ball_r)
-                    if dist >= allow_outer and dist > 1e-4:
+                    if dist >= cur_r_arena - ball_r and dist > 1e-4:
                         nx, ny = rx / dist, ry / dist
                         hit_theta = math.atan2(ry, rx) % (2.0 * np.pi)
-                        inner_rot = (rot_angle + broken_rings * cur_twist) % (2.0 * np.pi)
-                        arm_span = (2.0 * np.pi) / float(n_arms)
-                        rel_a = (hit_theta - inner_rot) % arm_span
-                        in_gap = rel_a < gap_arc
-                        deficit = max(0, target_broken - broken_rings)
+                        # Exact SAME spiral gap math used by the pixel renderer below!
+                        ball_ring_off = max(0.0, (dist - cur_r_arena) / ring_step)
+                        wall_rot = (rot_angle + (broken_smooth + ball_ring_off) * cur_twist) % (2.0 * np.pi)
+                        rel_a = (hit_theta - wall_rot) % arm_span
+                        physically_in_gap = rel_a < cur_gap_arc
 
-                        if (
-                            escape_timer <= 0.0
-                            and escape_cooldown <= 0.0
-                            and not in_pre_finale_suspense
-                            and (in_gap or deficit > max(28, total_rings * 0.06))
-                        ):
-                            # ENTER HOLE-ESCAPE STREAK! Ball shoots past the inner ring & audio opens CRYSTAL CLEAR!
-                            streak_dur = float(rng.uniform(0.45, 0.92))
-                            escape_timer = streak_dur
-                            escape_cooldown = streak_dur + float(rng.uniform(0.45, 0.95))
-                            want_shred = max(14, int(deficit * 1.35) + int(rng.integers(12, 36)))
-                            escape_rate = want_shred / max(0.25, streak_dur)
+                        if physically_in_gap:
+                            # BALL IS PHYSICALLY INSIDE AN OPEN BLACK HOLE!
+                            # Audio snaps 100% CRYSTAL CLEAR & ball flies out shredding rings!
                             frame_in_hole = True
-                            # Slight outward push into the gap corridor
-                            bx = cx + nx * (cur_r_arena + 6.0 * scale)
-                            by = cy + ny * (cur_r_arena + 6.0 * scale)
-                            vx = vx * 0.65 + nx * (140.0 * scale)
-                            vy = vy * 0.65 + ny * (140.0 * scale)
-                            active_col = ring_colors[min(total_rings - 1, broken_rings)]
-                            for _sp in range(10):
-                                ang = hit_theta + float(rng.uniform(-0.8, 0.8))
-                                sp_v = float(rng.uniform(140.0, 440.0)) * scale
-                                sparks.append([
-                                    bx, by,
-                                    math.cos(ang) * sp_v, math.sin(ang) * sp_v,
-                                    0.0, float(rng.uniform(0.25, 0.55)),
-                                    float(active_col[0]), float(active_col[1]), float(active_col[2]),
-                                ])
-                        elif escape_timer > 0.0:
-                            # Ball is actively riding inside the open gap corridor -> bounce smoothly off the outer gap rim!
-                            bx = cx + nx * allow_outer
-                            by = cy + ny * allow_outer
-                            vn = vx * nx + vy * ny
-                            if vn > 0.0:
-                                vx -= 1.65 * vn * nx
-                                vy -= 1.65 * vn * ny
-                                tang = float(rng.uniform(-55.0, 55.0)) * scale
-                                vx += -ny * tang
-                                vy += nx * tang
+                            rem_t = max(0.35, action_dur - t)
+                            deficit = max(0.0, target_broken - broken_frac)
+                            base_shred_rate = max(
+                                float(total_rings) / max(4.0, action_dur * 0.55),
+                                deficit * 2.4 + (total_rings - broken_frac) / max(0.8, rem_t * 0.65),
+                            )
+                            # Shred faster on vocal peaks & bass drops!
+                            audio_boost = 0.72 + 0.55 * vocal + 0.45 * bass
+                            shred_step = base_shred_rate * audio_boost * sub_dt
+                            max_cap = float(total_rings - 6) if prog < 0.955 else float(total_rings)
+                            broken_frac = min(max_cap, broken_frac + shred_step)
+                            new_broken = int(broken_frac)
+                            if new_broken > broken_rings:
+                                broken_rings = new_broken
+                                active_col = ring_colors[min(total_rings - 1, broken_rings)]
+                                if rng.random() < 0.45:
+                                    tick_events.append((t, 0.65 + 0.30 * max(bass, vocal), tick_counter))
+                                    tick_counter += 1
+                                    for _sp in range(4 + int(high * 4)):
+                                        ang = hit_theta + float(rng.uniform(-0.85, 0.85))
+                                        sp_v = float(rng.uniform(140.0, 420.0)) * scale
+                                        sparks.append([
+                                            bx, by,
+                                            math.cos(ang) * sp_v, math.sin(ang) * sp_v,
+                                            0.0, float(rng.uniform(0.22, 0.48)),
+                                            float(active_col[0]), float(active_col[1]), float(active_col[2]),
+                                        ])
+
+                            # Soft outer rebound if ball dives deep into the spiral channel
+                            if dist >= max_hole_reach:
+                                bx = cx + nx * max_hole_reach
+                                by = cy + ny * max_hole_reach
+                                vn = vx * nx + vy * ny
+                                if vn > 0.0:
+                                    vx -= 1.85 * vn * nx
+                                    vy -= 1.85 * vn * ny
+                                    tang = float(rng.uniform(-75.0, 75.0)) * scale
+                                    vx += -ny * tang
+                                    vy += nx * tang
                         else:
-                            # SOLID RING BOUNCE! Snap back inside & reflect energetically (music stays saturated/muffled!)
-                            bx = cx + nx * (cur_r_arena - ball_r)
-                            by = cy + ny * (cur_r_arena - ball_r)
-                            vn = vx * nx + vy * ny
-                            if vn > 0.0:
-                                vx -= 2.02 * vn * nx
-                                vy -= 2.02 * vn * ny
-                                tang = float(rng.uniform(-48.0, 48.0)) * scale
-                                vx += -ny * tang
-                                vy += nx * tang
+                            # REAL SOLID COLORED RING WALL IMPACT!
+                            # Reflect back inside cleanly & punch bass + voice saturation DSP!
+                            if dist > cur_r_arena + 4.0 * scale:
+                                # Curved rotating arm swept into ball while outside -> deflect inward cleanly!
+                                bx = cx + nx * max(cur_r_arena - ball_r, dist - 10.0 * scale)
+                                by = cy + ny * max(cur_r_arena - ball_r, dist - 10.0 * scale)
+                                vn = vx * nx + vy * ny
+                                vx = (vx - max(0.0, vn) * nx) * 0.85 - nx * (260.0 + 120.0 * bass) * scale
+                                vy = (vy - max(0.0, vn) * ny) * 0.85 - ny * (260.0 + 120.0 * bass) * scale
+                            else:
+                                bx = cx + nx * (cur_r_arena - ball_r)
+                                by = cy + ny * (cur_r_arena - ball_r)
+                                vn = vx * nx + vy * ny
+                                if vn > 0.0:
+                                    # Audio-reactive bounce restitution (stronger kick on bass & vocal hits!)
+                                    bounce_mul = 1.98 + 0.14 * bass + 0.10 * vocal
+                                    vx -= bounce_mul * vn * nx
+                                    vy -= bounce_mul * vn * ny
+                                    tang = float(rng.uniform(-62.0, 62.0)) * scale
+                                    vx += -ny * tang
+                                    vy += nx * tang
+
                             spd = math.hypot(vx, vy)
-                            min_spd = (430.0 + 160.0 * prog) * scale
-                            max_spd = (760.0 + 190.0 * prog) * scale
+                            min_spd = (420.0 + 150.0 * prog + 130.0 * bass + 90.0 * vocal) * scale
+                            max_spd = (800.0 + 200.0 * prog) * scale
                             if spd < min_spd and spd > 1e-3:
                                 vx *= min_spd / spd
                                 vy *= min_spd / spd
@@ -973,55 +1088,54 @@ def render_satisfying_ring_video(
                                 vx *= max_spd / spd
                                 vy *= max_spd / spd
 
-                            # During pre-finale suspense, chip 1-2 rings per bounce while keeping audio muffled/tense!
-                            if in_pre_finale_suspense and broken_rings < target_broken:
-                                broken_rings = min(total_rings - 2, broken_rings + max(1, min(3, target_broken - broken_rings)))
+                            # Record solid bounce impact so DSP punches saturated bass & muffled voice!
+                            bounce_env[fi] = max(bounce_env[fi], 0.55 + 0.45 * max(bass, vocal))
 
-                            tick_events.append((t, 0.42, tick_counter))
+                            # Chip 1-2 rings on strong solid wall hit (keeps momentum alive!)
+                            if broken_frac < target_broken and broken_rings < total_rings - 2:
+                                chip = max(1.0, min(3.0, (target_broken - broken_frac) * 0.12))
+                                broken_frac = min(float(total_rings - 2), broken_frac + chip)
+                                broken_rings = int(broken_frac)
+
+                            active_col = ring_colors[min(total_rings - 1, broken_rings)]
+                            tick_events.append((t, 0.42 + 0.28 * bass, tick_counter))
                             tick_counter += 1
-                            for _sp in range(5):
-                                ang = hit_theta + math.pi + float(rng.uniform(-0.75, 0.75))
-                                sp_v = float(rng.uniform(80.0, 260.0)) * scale
+                            n_sp = 5 + int(high * 5 + bass * 4)
+                            for _sp in range(n_sp):
+                                ang = hit_theta + math.pi + float(rng.uniform(-0.80, 0.80))
+                                sp_v = float(rng.uniform(90.0, 310.0)) * scale
                                 sparks.append([
                                     bx, by,
                                     math.cos(ang) * sp_v, math.sin(ang) * sp_v,
-                                    0.0, float(rng.uniform(0.18, 0.36)),
-                                    255.0, 195.0, 95.0,
+                                    0.0, float(rng.uniform(0.18, 0.38)),
+                                    float(active_col[0] * 0.65 + 90),
+                                    float(active_col[1] * 0.65 + 75),
+                                    float(active_col[2] * 0.65 + 45),
                                 ])
 
-                # Smoothly pull ball back inside cur_r_arena when an escape streak finishes
-                if escape_timer <= 0.0:
-                    rx2, ry2 = bx - cx, by - cy
-                    d2 = math.hypot(rx2, ry2)
-                    max_in = cur_r_arena - ball_r
-                    if d2 > max_in and d2 > 1e-4:
-                        new_d = max(max_in, d2 - 14.0 * scale)
-                        bx = cx + (rx2 / d2) * new_d
-                        by = cy + (ry2 / d2) * new_d
-
-                # Final 0.8s burst through the last rings (12 -> 5 -> 1 -> 0) right into the Finale!
-                if prog >= 0.96:
+                # Final 0.8s guaranteed smash through last rings (8 -> 1 -> 0) into the Finale Drop!
+                if prog >= 0.955:
                     frame_in_hole = True
-                    if broken_rings < target_broken:
-                        broken_rings = min(total_rings - (1 if fi < action_frames - 2 else 0), target_broken)
+                    if broken_frac < target_broken:
+                        broken_frac = min(float(total_rings - (1 if fi < action_frames - 2 else 0)), target_broken)
+                        broken_rings = int(broken_frac)
                 if fi >= action_frames - 1:
                     broken_rings = total_rings
+                    broken_frac = float(total_rings)
                     frame_in_hole = True
 
-                # Record exact per-frame audio clarity gate! (1.0 = CLEAR in hole, 0.0 = MUFFLED/SATURATED on solid rings!)
+                # Record exact per-frame audio clarity gate (1.0 = CLEAR in real hole, 0.0 = SATURATED BASS + MUFFLED VOICE!)
                 clarity_env[fi] = 1.0 if frame_in_hole else 0.0
 
                 # Smooth continuous inward collapse of the rings!
-                broken_smooth += (float(broken_rings) - broken_smooth) * 0.24
+                broken_smooth += (float(broken_rings) - broken_smooth) * 0.26
                 remaining = max(0, total_rings - broken_rings)
 
-                # --- VECTORIZED NUMPY WOVEN ZIGZAG SPIRAL RING RENDER (~10ms!) ---
-                # Continuous ring coordinate u = 0 at inner arena wall, increasing outward
+                # --- VECTORIZED NUMPY WOVEN ZIGZAG SPIRAL RING RENDER (AUDIO-REACTIVE!) ---
                 u_raw = (R_grid - cur_r_arena) / ring_step + broken_smooth
-                # Alternating odd/even zigzag phase creates the EXACT woven diamond mesh!
                 idx_approx = np.floor(u_raw).astype(np.int32)
                 parity = np.where((idx_approx & 1) == 0, 1.0, -1.0).astype(np.float32)
-                u_wave = u_raw + (zig_amp / ring_step) * parity * tri_wave_grid
+                u_wave = u_raw + (cur_zig_amp / ring_step) * parity * tri_wave_grid
                 ring_id = np.floor(u_wave).astype(np.int32)
                 dist_line = np.abs((u_wave - ring_id) - 0.5)
 
@@ -1031,28 +1145,39 @@ def render_satisfying_ring_video(
                 # Valid ring bounds: [broken_rings .. total_rings - 1]
                 valid = (
                     arena_mask_base
-                    & (R_grid >= cur_r_arena - zig_amp)
+                    & (R_grid >= cur_r_arena - cur_zig_amp)
                     & (ring_id >= broken_rings)
                     & (ring_id < total_rings)
                     & (wire_alpha > 0.04)
                 )
 
-                # Rotating spiral gap cutout(s)!
-                arm_span = (2.0 * np.pi) / float(n_arms)
+                # EXACT same rotating spiral gap cutout(s) as collision physics!
                 rel_theta = np.mod(Theta_grid - (rot_angle + ring_id * cur_twist), arm_span)
-                # Slight organic wave on gap edge
-                not_in_gap = rel_theta >= gap_arc
+                not_in_gap = rel_theta >= cur_gap_arc
                 draw_mask = valid & not_in_gap
 
                 if np.any(draw_mask):
                     rids = ring_id[draw_mask]
                     cols = ring_colors[rids].astype(np.float32)
-                    # Subtle inner-edge neon highlight + audio bass pulse!
-                    inner_boost = 1.0 + 0.35 * np.exp(-np.maximum(0.0, (rids - broken_rings)) / 6.0) + bass * 0.18
+                    # Audio-reactive neon flare: bass pumps inner glow, voice illuminates active spiral!
+                    inner_boost = (
+                        0.92
+                        + 0.42 * np.exp(-np.maximum(0.0, (rids - broken_rings)) / 6.0)
+                        + bass * 0.24
+                        + vocal * 0.22
+                        + (0.16 if frame_in_hole else 0.0)
+                    )
                     w_a = (wire_alpha[draw_mask] * inner_boost)[:, None]
                     frame[draw_mask] = np.clip(cols * w_a, 0, 255).astype(np.uint8)
 
-                # Active inner ring color for central counter glow (no solid closed border so spiral gaps flow cleanly into center!)
+                # Crisp glowing inner arena contour ONLY on solid walls (wide open where holes are!)
+                inner_rel = np.mod(Theta_grid - (rot_angle + broken_smooth * cur_twist), arm_span)
+                rim_mask = (np.abs(R_grid - cur_r_arena) <= (1.6 * scale)) & (inner_rel >= cur_gap_arc)
+                if np.any(rim_mask):
+                    rim_bright = min(255, int(195 + 45 * vocal + 35 * bass))
+                    frame[rim_mask] = (rim_bright, rim_bright, min(255, rim_bright + 10))
+
+                # Active inner ring color for central counter glow
                 inner_col = tuple(int(c) for c in ring_colors[min(total_rings - 1, broken_rings)])
 
                 # Update & draw flying sparks
@@ -1079,25 +1204,30 @@ def render_satisfying_ring_video(
                 y0, x0 = cy - ch // 2, cx - cw // 2
                 _alpha_blit_rgb(frame[y0 : y0 + ch, x0 : x0 + cw], cnt_rgba, 1.0)
 
-                # Draw Silky Glowing Comet Tail
+                # Draw Silky Glowing Comet Tail (grows brighter on voice & bass!)
                 trail.append((bx, by))
-                if len(trail) > 13:
+                if len(trail) > 14:
                     trail.pop(0)
+                tail_mul = 0.85 + 0.25 * vocal + (0.20 if frame_in_hole else 0.0)
                 for ti in range(1, len(trail)):
                     frac = ti / float(len(trail))
                     p0 = (int(trail[ti - 1][0]), int(trail[ti - 1][1]))
                     p1 = (int(trail[ti][0]), int(trail[ti][1]))
-                    t_col = (int(255 * frac), int(188 * frac), int(92 * frac))
-                    cv2.line(frame, p0, p1, t_col, max(1, int(ball_r * 1.15 * frac)), cv2.LINE_AA)
+                    t_col = (
+                        min(255, int(255 * frac * tail_mul)),
+                        min(255, int(192 * frac * tail_mul)),
+                        min(255, int(105 * frac * tail_mul)),
+                    )
+                    cv2.line(frame, p0, p1, t_col, max(1, int(ball_r * 1.18 * frac)), cv2.LINE_AA)
 
-                # Additive Neon Halo + Blazing White Comet Core (flares brighter when escaping through a hole!)
+                # Additive Neon Halo + Blazing White Comet Core (reacts to HOLE + VOICE + BASS!)
                 ibx, iby = int(round(bx)), int(round(by))
                 x_s, y_s = max(0, ibx - glow_r), max(0, iby - glow_r)
                 x_e, y_e = min(W, ibx + glow_r + 1), min(H, iby + glow_r + 1)
                 gx_s, gy_s = x_s - (ibx - glow_r), y_s - (iby - glow_r)
                 gx_e, gy_e = gx_s + (x_e - x_s), gy_s + (y_e - y_s)
                 if x_e > x_s and y_e > y_s:
-                    flare = (1.32 if frame_in_hole else 0.92) + 0.25 * bass
+                    flare = (1.36 if frame_in_hole else 0.90) + 0.28 * bass + 0.24 * vocal
                     patch = frame[y_s:y_e, x_s:x_e].astype(np.float32) + ball_glow_rgb[gy_s:gy_e, gx_s:gx_e] * flare
                     frame[y_s:y_e, x_s:x_e] = np.clip(patch, 0, 255).astype(np.uint8)
 
@@ -1105,7 +1235,6 @@ def render_satisfying_ring_video(
                 if remaining <= 0 or fi >= action_frames - 1:
                     finale_triggered = True
                     finale_start_t = t
-                    # Burst 95 colorful neon confetti squiggles outward!
                     for _cf in range(95):
                         ang = float(rng.uniform(0.0, 2.0 * np.pi))
                         spd = float(rng.uniform(130.0, 520.0)) * scale
@@ -1119,10 +1248,9 @@ def render_satisfying_ring_video(
                             float(rng.uniform(-7.0, 7.0)),
                             float(col[0]), float(col[1]), float(col[2]),
                         ])
-                    # Initial explosive gold shockwave!
                     shockwaves.append([r_arena, 390.0 * scale, float(palette[0][0]), float(palette[0][1]), float(palette[0][2]), 0.95])
             else:
-                # --- EXPLOSIVE AUDIO-REACTIVE FINALE PHASE (100% CRYSTAL CLEAR MUSIC!) ---
+                # --- EXPLOSIVE 3-BAND AUDIO-REACTIVE FINALE PHASE (100% CRYSTAL CLEAR MUSIC!) ---
                 clarity_env[fi] = 1.0
                 if not finale_triggered:
                     finale_triggered = True
@@ -1136,9 +1264,9 @@ def render_satisfying_ring_video(
                     sw_col = palette[(fi // 10) % len(palette)]
                     shockwaves.append([
                         r_arena * 1.15,
-                        (290.0 + bass * 130.0) * scale,
+                        (290.0 + bass * 150.0 + vocal * 70.0) * scale,
                         float(sw_col[0]), float(sw_col[1]), float(sw_col[2]),
-                        0.72,
+                        0.76,
                     ])
 
                 # Draw expanding neon shockwaves
@@ -1149,7 +1277,7 @@ def render_satisfying_ring_video(
                     if sw[0] < H * 0.85 and sw[5] > 0.04:
                         _draw_zigzag_circle_rgb(
                             frame, cx, cy,
-                            radius=sw[0], amp=3.5 * scale, freq=90,
+                            radius=sw[0], amp=(3.2 + 2.2 * vocal) * scale, freq=90,
                             phase=ft * 1.6,
                             color_rgb=(int(sw[2]), int(sw[3]), int(sw[4])),
                             thickness=max(1, int(1.6 * scale)),
@@ -1178,11 +1306,11 @@ def render_satisfying_ring_video(
                         c_col = (int(cf[6] * cf_a), int(cf[7] * cf_a), int(cf[8] * cf_a))
                         cv2.polylines(frame, [pts], False, c_col, max(1, int(2.0 * scale)), cv2.LINE_AA)
 
-                # 3 Concentric Audio-Reactive Zigzag Neon Rings around the '?' centerpiece!
+                # 3 Concentric 3-Band Audio-Reactive Zigzag Rings around '?' (BASS / VOICE / HIGHS!)
                 ring_specs = [
-                    (r_arena * 0.92 + bass * 16.0 * scale, 5.2 * scale, 72, ft * 1.1, palette[0], 2),
-                    (r_arena * 1.02 + bass * 21.0 * scale, 5.6 * scale, 84, -ft * 1.4, palette[1 % len(palette)], 2),
-                    (r_arena * 1.24 + bass * 26.0 * scale, 4.4 * scale, 96, ft * 0.85, palette[2 % len(palette)], 2),
+                    (r_arena * 0.90 + bass * 22.0 * scale, (4.2 + 3.5 * bass) * scale, 72, ft * 1.1, palette[0], 2),
+                    (r_arena * 1.04 + vocal * 24.0 * scale, (4.5 + 3.8 * vocal) * scale, 84, -ft * 1.4, palette[1 % len(palette)], 2),
+                    (r_arena * 1.24 + high * 26.0 * scale, (3.8 + 3.2 * high) * scale, 96, ft * 0.85, palette[2 % len(palette)], 2),
                 ]
                 for rad, amp, frq, ph, col, thk in ring_specs:
                     _draw_zigzag_circle_rgb(
@@ -1192,7 +1320,7 @@ def render_satisfying_ring_video(
                         alpha=0.92 * fade_out_m,
                     )
 
-                # Composite Pre-Rendered Glowing Neon '?' + Reveal Text (smooth scale-in + bass pulse!)
+                # Composite Pre-Rendered Glowing Neon '?' + Reveal Text (smooth scale-in + bass/voice pulse!)
                 in_alpha = min(1.0, ft / 0.30) * fade_out_m
                 _alpha_blit_rgb(frame, finale_rgba, in_alpha)
 
@@ -1232,6 +1360,8 @@ def render_satisfying_ring_video(
                 fps=fps,
                 out_wav=work_dir / "sat_gated_music.wav",
                 work_dir=work_dir,
+                bounce_env=bounce_env,
+                suspense_env=suspense_env,
             )
             mux_cmd.extend(["-i", str(gated_wav)])
             bgm_already_trimmed = True

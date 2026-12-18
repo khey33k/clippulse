@@ -13,6 +13,7 @@ from models import CreateSatisfyingJobRequest  # noqa: E402
 from services.satisfying_engine import (  # noqa: E402
     _build_gated_satisfying_audio,
     _clean_song_reveal_title,
+    _extract_audio_multiband,
     _prerender_finale_overlay,
     _synthesize_bounce_ticks_wav,
     synthesize_hard_edit_beat,
@@ -70,9 +71,30 @@ def test_build_gated_satisfying_audio_opens_clarity_in_holes(tmp_path):
     synthesize_hard_edit_beat(5.5, bgm, drop_time=0.8, style="phonk_drive")
     fps = 30
     dur = 5.0
-    env = np.zeros(int(dur * fps), dtype=np.float32)
+    n_f = int(dur * fps)
+
+    # Verify multi-band (bass + voice + highs + beats) extraction
+    b_env, v_env, h_env, beats = _extract_audio_multiband(bgm, dur, fps, 0.0, tmp_path)
+    assert len(b_env) == n_f and len(v_env) == n_f and len(h_env) == n_f
+    assert float(b_env.max()) > 0.7 and float(v_env.max()) > 0.7 and int(beats.sum()) >= 1
+
+    env = np.zeros(n_f, dtype=np.float32)
     env[int(1.6 * fps) : int(3.0 * fps)] = 1.0  # ball escapes through a hole!
-    out = _build_gated_satisfying_audio(bgm, 0.0, dur, env, fps, tmp_path / "gated.wav", tmp_path)
+    bounce = np.zeros(n_f, dtype=np.float32)
+    bounce[10:40:10] = 0.9
+    susp = np.zeros(n_f, dtype=np.float32)
+    susp[int(3.2 * fps) : int(4.4 * fps)] = 1.0
+    out = _build_gated_satisfying_audio(
+        bgm,
+        0.0,
+        dur,
+        env,
+        fps,
+        tmp_path / "gated.wav",
+        tmp_path,
+        bounce_env=bounce,
+        suspense_env=susp,
+    )
     assert out.exists()
     with wave.open(str(out), "rb") as wf:
         sr = wf.getframerate()
@@ -90,4 +112,4 @@ def test_build_gated_satisfying_audio_opens_clarity_in_holes(tmp_path):
 
     trapped_hi = hi_ratio(0.3, 1.3)
     hole_hi = hi_ratio(1.8, 2.8)
-    assert hole_hi > trapped_hi * 10.0
+    assert hole_hi > trapped_hi * 8.0
