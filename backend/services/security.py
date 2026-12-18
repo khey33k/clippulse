@@ -10,6 +10,7 @@ Objectifs :
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import os
 import re
@@ -142,11 +143,11 @@ async def save_upload_atomically(
                 total += len(chunk)
                 if total > max_bytes:
                     raise ValueError("Fichier trop volumineux.")
-                stream.write(chunk)
+                await asyncio.to_thread(stream.write, chunk)
             if total < min_bytes:
                 raise ValueError("Fichier trop petit.")
-            stream.flush()
-            os.fsync(stream.fileno())
+            await asyncio.to_thread(stream.flush)
+            await asyncio.to_thread(os.fsync, stream.fileno())
         os.replace(temp_name, path)
         return total
     finally:
