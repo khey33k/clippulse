@@ -123,18 +123,32 @@ def validate_public_http_url(
     return u
 
 
-def atomic_write_bytes(path: Path, data: bytes) -> None:
-    """Replace a file only after its complete contents have been written successfully."""
+async def save_upload_atomically(
+    file, path: Path, max_bytes: int, min_bytes: int = 0,
+    chunk_size: int = 1024 * 1024,
+) -> int:
+    """Stream an upload to a temporary file and replace the destination on success."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
     )
+    total = 0
     try:
         with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
+            while True:
+                chunk = await file.read(chunk_size)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError("Fichier trop volumineux.")
+                stream.write(chunk)
+            if total < min_bytes:
+                raise ValueError("Fichier trop petit.")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp_name, path)
+        return total
     finally:
         try:
             os.unlink(temp_name)

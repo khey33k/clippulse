@@ -8,7 +8,7 @@ from core.state import ALLOWED_MUSIC_PRESETS
 from services.core_editor import CUSTOM_CORE_STEM, get_custom_core_audio_path
 from services.music import ASSETS_MUSIC_DIR
 from services.retention_bg import get_custom_retention_path
-from services.security import atomic_write_bytes, read_upload_limited
+from services.security import save_upload_atomically
 
 router = APIRouter(tags=["assets"])
 
@@ -45,15 +45,12 @@ async def upload_custom_music(
     ext = Path(file.filename or "track.mp3").suffix.lower().lstrip(".")
     if ext not in ("mp3", "wav", "m4a"):
         raise HTTPException(status_code=400, detail="Format accepté : MP3, WAV ou M4A.")
-    try:
-        data = await read_upload_limited(file, 30 * 1024 * 1024)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Fichier audio invalide (max 30 Mo).")
-    if len(data) < 2000:
-        raise HTTPException(status_code=400, detail="Fichier audio invalide (max 30 Mo).")
     ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
     dest = ASSETS_MUSIC_DIR / f"{preset}.{ext}"
-    atomic_write_bytes(dest, data)
+    try:
+        await save_upload_atomically(file, dest, 30 * 1024 * 1024, min_bytes=2000)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Fichier audio invalide (max 30 Mo).")
     for old_ext in ("mp3", "wav", "m4a"):
         if old_ext != ext:
             (ASSETS_MUSIC_DIR / f"{preset}.{old_ext}").unlink(missing_ok=True)
@@ -87,14 +84,11 @@ async def upload_retention_video(file: UploadFile = File(...)):
         raise HTTPException(
             status_code=400, detail="Format accepté : MP4, MOV, MKV ou WEBM."
         )
+    dest = get_custom_retention_path()
     try:
-        data = await read_upload_limited(file, 150 * 1024 * 1024)
+        await save_upload_atomically(file, dest, 150 * 1024 * 1024, min_bytes=10000)
     except ValueError:
         raise HTTPException(status_code=400, detail="Vidéo invalide (max 150 Mo).")
-    if len(data) < 10000:
-        raise HTTPException(status_code=400, detail="Vidéo invalide (max 150 Mo).")
-    dest = get_custom_retention_path()
-    atomic_write_bytes(dest, data)
     return get_retention_status()
 
 
@@ -115,19 +109,14 @@ async def upload_core_audio(file: UploadFile = File(...)):
         raise HTTPException(
             status_code=400, detail="Format audio accepté : MP3, WAV ou M4A."
         )
+    ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+    dest = ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}{ext}"
     try:
-        data = await read_upload_limited(file, 35 * 1024 * 1024)
+        await save_upload_atomically(file, dest, 35 * 1024 * 1024, min_bytes=2000)
     except ValueError:
         raise HTTPException(
             status_code=400, detail="Fichier audio invalide (max 35 Mo)."
         )
-    if len(data) < 2000:
-        raise HTTPException(
-            status_code=400, detail="Fichier audio invalide (max 35 Mo)."
-        )
-    ASSETS_MUSIC_DIR.mkdir(parents=True, exist_ok=True)
-    dest = ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}{ext}"
-    atomic_write_bytes(dest, data)
     for old_ext in ("mp3", "wav", "m4a"):
         if f".{old_ext}" != ext:
             (ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}.{old_ext}").unlink(missing_ok=True)
