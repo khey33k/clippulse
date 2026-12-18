@@ -27,20 +27,12 @@ from routers.schedule import router as schedule_router
 
 app = FastAPI(title="ClipPulse Video Engine API", version="3.0.0")
 
-allowed_origins = [
-    o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()
-]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins or ["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # Jeton d'API optionnel : si CLIPPULSE_API_TOKEN est défini (recommandé dès que le
 # backend est exposé sur Internet), toute route /api/* (sauf /api/health) exige
 # l'en-tête « X-API-Key ». Sans variable, comportement local inchangé.
+# IMPORTANT : enregistré AVANT CORSMiddleware afin que CORSMiddleware soit la
+# couche externe (LIFO Starlette) et ajoute bien Access-Control-Allow-Origin sur
+# les réponses 401 (indispensable pour Safari / Lovable).
 _PUBLIC_API_PATHS = {"/api/health"}
 # Lecture seule, chargées via <img>/<a> (impossible d'envoyer un en-tête) et déjà
 # protégées par un identifiant de clip aléatoire, comme /media.
@@ -65,6 +57,18 @@ async def require_api_token(request: Request, call_next):
                 content={"detail": "Jeton d'API manquant ou invalide."},
             )
     return await call_next(request)
+
+
+allowed_origins = [
+    o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins or ["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 # Seuls les clips et miniatures sont servis publiquement. Le reste de STORAGE_DIR

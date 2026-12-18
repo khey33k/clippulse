@@ -147,3 +147,13 @@ def test_schedule_router_read_and_404(client, monkeypatch):
 
     assert client.patch("/api/schedule/sched-missing999", json={"caption_text": "x"}).status_code == 404
     assert client.post("/api/schedule/sched-missing999/publish-now").status_code == 404
+
+
+def test_api_token_401_includes_cors_header(client, monkeypatch):
+    monkeypatch.setenv("CLIPPULSE_API_TOKEN", "secret-cors-token")
+    res = client.get("/api/clips", headers={"Origin": "https://clippulse54.lovable.app"})
+    assert res.status_code == 401
+    assert res.headers.get("access-control-allow-origin") in (
+        "*",
+        "https://clippulse54.lovable.app",
+    )
