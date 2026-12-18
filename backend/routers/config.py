@@ -22,7 +22,7 @@ from core.state import (
     write_env_key,
 )
 from services.analyzer import get_active_ai_provider
-from services.security import read_upload_limited, sanitize_env_value
+from services.security import save_upload_atomically, sanitize_env_value
 from services.viral_pack import detect_lan_ip
 
 router = APIRouter(tags=["config"])
@@ -77,18 +77,11 @@ def save_youtube_cookies_browser(payload: YoutubeCookiesRequest):
 
 @router.post("/api/config/youtube-cookies-file")
 async def upload_youtube_cookies_file(file: UploadFile = File(...)):
+    dest = STORAGE_DIR / "youtube_cookies.txt"
     try:
-        data = await read_upload_limited(file, 5 * 1024 * 1024)
+        await save_upload_atomically(file, dest, 5 * 1024 * 1024, min_bytes=50)
     except ValueError:
         raise HTTPException(status_code=400, detail="Fichier cookies.txt invalide.")
-    if len(data) < 50:
-        raise HTTPException(status_code=400, detail="Fichier cookies.txt invalide.")
-    dest = STORAGE_DIR / "youtube_cookies.txt"
-    dest.write_bytes(data)
-    try:
-        dest.chmod(0o600)
-    except OSError:
-        pass
     os.environ.pop("YTDLP_COOKIES_BROWSER", None)
     write_env_key("YTDLP_COOKIES_BROWSER", "")
     return health()

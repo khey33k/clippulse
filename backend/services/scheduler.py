@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -249,10 +250,22 @@ class AutoPublishScheduler:
         if not mp4_path.exists():
             raise RuntimeError(f"Fichier MP4 introuvable : {mp4_path.name}")
 
-        video_bytes = mp4_path.read_bytes()
-        file_size = len(video_bytes)
+        file_size = mp4_path.stat().st_size
         if file_size <= 0:
             raise RuntimeError(f"Fichier MP4 vide ou corrompu : {mp4_path.name}")
+
+        max_chunk_size = 64 * 1024 * 1024
+        if file_size <= max_chunk_size:
+            chunk_size = file_size
+            total_chunk_count = 1
+        else:
+            chunk_size = max_chunk_size
+            total_chunk_count = file_size // chunk_size
+            if total_chunk_count == 1:
+                # A file just over 64 MiB still needs at least two valid chunks.
+                chunk_size = file_size // 2
+                total_chunk_count = 2
+
         full_caption = f"{post.caption_text} {' '.join(post.hashtags)}".strip()[:2200]
 
         headers = {
@@ -260,6 +273,12 @@ class AutoPublishScheduler:
             "Content-Type": "application/json; charset=UTF-8",
         }
 
+        source_info = {
+            "source": "FILE_UPLOAD",
+            "video_size": file_size,
+            "chunk_size": chunk_size,
+            "total_chunk_count": total_chunk_count,
+        }
         if cfg.tiktok_post_mode == "direct_post":
             init_url = "https://open.tiktokapis.com/v2/post/publish/video/init/"
             body = {
@@ -270,23 +289,11 @@ class AutoPublishScheduler:
                     "disable_comment": False,
                     "disable_stitch": False,
                 },
-                "source_info": {
-                    "source": "FILE_UPLOAD",
-                    "video_size": file_size,
-                    "chunk_size": file_size,
-                    "total_chunk_count": 1,
-                },
+                "source_info": source_info,
             }
         else:
             init_url = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/"
-            body = {
-                "source_info": {
-                    "source": "FILE_UPLOAD",
-                    "video_size": file_size,
-                    "chunk_size": file_size,
-                    "total_chunk_count": 1,
-                }
-            }
+            body = {"source_info": source_info}
 
         with httpx.Client(timeout=60.0) as client:
             init_res = client.post(init_url, headers=headers, json=body)
@@ -294,17 +301,67 @@ class AutoPublishScheduler:
                 raise RuntimeError(f"TikTok API ({init_res.status_code}) : {init_res.text[:200]}")
             init_data = init_res.json()
             upload_url = (init_data.get("data") or {}).get("upload_url")
-            if not upload_url:
+            if not isinstance(upload_url, str) or not upload_url:
                 raise RuntimeError(f"TikTok API upload_url manquant : {init_data}")
 
-            put_headers = {
-                "Content-Type": "video/mp4",
-                "Content-Length": str(file_size),
-                "Content-Range": f"bytes 0-{file_size - 1}/{file_size}",
-            }
-            up_res = client.put(upload_url, headers=put_headers, content=video_bytes)
-            if up_res.status_code >= 400:
-                raise RuntimeError(f"Upload MP4 TikTok échoué ({up_res.status_code})")
+            try:
+                parsed_upload_url = urlparse(upload_url)
+                upload_port = parsed_upload_url.port
+            except ValueError as exc:
+                raise RuntimeError("TikTok API upload_url invalide.") from exc
+            upload_host = (parsed_upload_url.hostname or "").lower()
+            if (
+                parsed_upload_url.scheme != "https"
+                or not (
+                    upload_host == "tiktokapis.com"
+                    or upload_host.endswith(".tiktokapis.com")
+                )
+                or upload_port not in (None, 443)
+                or parsed_upload_url.username is not None
+                or parsed_upload_url.password is not None
+                or not parsed_upload_url.path.startswith("/video/")
+            ):
+                raise RuntimeError("TikTok API upload_url invalide.")
+
+            put_base_headers = {"Content-Type": "video/mp4"}
+            with mp4_path.open("rb") as video_file:
+                if os.fstat(video_file.fileno()).st_size != file_size:
+                    raise RuntimeError("Le fichier MP4 a changé avant son envoi.")
+                for chunk_index in range(total_chunk_count):
+                    start_byte = chunk_index * chunk_size
+                    chunk_length = (
+                        file_size - start_byte
+                        if chunk_index == total_chunk_count - 1
+                        else chunk_size
+                    )
+                    end_byte = start_byte + chunk_length - 1
+                    video_file.seek(start_byte)
+
+                    def iter_chunk():
+                        remaining = chunk_length
+                        while remaining:
+                            data = video_file.read(min(1024 * 1024, remaining))
+                            if not data:
+                                raise RuntimeError("Lecture MP4 interrompue pendant l’envoi.")
+                            remaining -= len(data)
+                            yield data
+
+                    put_headers = {
+                        **put_base_headers,
+                        "Content-Length": str(chunk_length),
+                        "Content-Range": f"bytes {start_byte}-{end_byte}/{file_size}",
+                    }
+                    up_res = client.put(
+                        upload_url, headers=put_headers, content=iter_chunk()
+                    )
+                    expected_status = (
+                        201 if chunk_index == total_chunk_count - 1 else 206
+                    )
+                    if up_res.status_code != expected_status:
+                        raise RuntimeError(
+                            f"Upload MP4 TikTok HTTP {up_res.status_code} "
+                            f"(attendu {expected_status})"
+                        )
 
         return (
             "Publié sur TikTok (Direct Post)"
