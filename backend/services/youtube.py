@@ -18,10 +18,62 @@ def extract_video_id(url: str) -> str:
 
 
 def _ytdlp_js_args() -> List[str]:
-    for node_path in ("/usr/local/bin/node", "/opt/homebrew/bin/node"):
-        if Path(node_path).exists():
-            return ["--js-runtimes", f"node:{node_path}", "--remote-components", "ejs:github"]
-    return []
+    args: List[str] = []
+    for runtime, paths in (
+        ("deno", ("/opt/homebrew/bin/deno", "/usr/local/bin/deno")),
+        ("node", ("/opt/homebrew/bin/node", "/usr/local/bin/node")),
+    ):
+        for p in paths:
+            if Path(p).exists():
+                args.extend(["--js-runtimes", f"{runtime}:{p}"])
+                break
+    if args:
+        args.extend(["--remote-components", "ejs:github"])
+    return args
+
+
+def _ytdlp_client_profiles() -> List[Tuple[List[str], List[str]]]:
+    """
+    Ordered (cookie_args, extractor_args) fallback profiles for yt-dlp.
+    Excludes `visionos` by default because yt-dlp's authenticated `c=VISIONOS`
+    streams routinely return HTTP 403 Forbidden on ffmpeg/range fetches.
+    Falls back to cookieless and web_safari clients automatically on 403.
+    """
+    cookie_args = _ytdlp_cookie_args()
+    profiles: List[Tuple[List[str], List[str]]] = []
+    if cookie_args:
+        profiles.append(
+            (cookie_args, ["--extractor-args", "youtube:player_client=default,-visionos"])
+        )
+    profiles.append(
+        ([], ["--extractor-args", "youtube:player_client=default,-visionos"])
+    )
+    if cookie_args:
+        profiles.append(
+            (cookie_args, ["--extractor-args", "youtube:player_client=web_safari,web"])
+        )
+    profiles.append(
+        ([], ["--extractor-args", "youtube:player_client=web_safari,web"])
+    )
+    return profiles
+
+
+def _is_retryable_ytdlp_error(stderr: str) -> bool:
+    low = (stderr or "").lower()
+    return any(
+        needle in low
+        for needle in (
+            "403",
+            "forbidden",
+            "ffmpeg exited",
+            "unable to download",
+            "requested format is not available",
+            "sign in to confirm",
+            "not a bot",
+            "fragment",
+            "http error",
+        )
+    )
 
 
 def _ytdlp_cookie_args() -> List[str]:
@@ -56,36 +108,53 @@ def _friendly_ytdlp_error(stderr: str, prefix: str) -> str:
             f"{prefix} : YouTube demande une confirmation de compte sur cette vidéo. "
             "Va dans « Moteur & App → Session YouTube » pour importer ton fichier cookies.txt ou choisir ton navigateur connecté."
         )
+    if "403" in low or "forbidden" in low:
+        return (
+            f"{prefix} : YouTube a refusé le flux vidéo (HTTP 403) malgré les tentatives de secours. "
+            "Réessaie dans quelques secondes ou actualise ton fichier cookies.txt dans « Moteur & App → Session YouTube »."
+        )
     return f"{prefix} : {stderr.strip()[:280]}"
 
 
 def fetch_video_metadata(youtube_url: str) -> Dict:
-    cmd = [
-        "yt-dlp",
-        *_ytdlp_js_args(),
-        *_ytdlp_cookie_args(),
-        "--dump-single-json",
-        "--no-playlist",
-        "--no-warnings",
-        "--",
-        canonical_youtube_url(youtube_url),
-    ]
-    try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, check=False, timeout=35
-        )
-    except subprocess.TimeoutExpired:
+    canonical = canonical_youtube_url(youtube_url)
+    last_stderr = ""
+    data = None
+    for cookie_args, client_args in _ytdlp_client_profiles()[:2]:
+        cmd = [
+            "yt-dlp",
+            *_ytdlp_js_args(),
+            *cookie_args,
+            *client_args,
+            "--dump-single-json",
+            "--no-playlist",
+            "--no-warnings",
+            "--",
+            canonical,
+        ]
+        try:
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, check=False, timeout=35
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                "Délai dépassé lors de la lecture YouTube (vérifie ta connexion ou la session YouTube)."
+            )
+        if result.returncode == 0:
+            try:
+                data = json.loads(result.stdout)
+                break
+            except json.JSONDecodeError:
+                last_stderr = "Réponse YouTube invalide ou tronquée."
+                continue
+        last_stderr = result.stderr
+        if not _is_retryable_ytdlp_error(last_stderr):
+            break
+
+    if data is None:
         raise RuntimeError(
-            "Délai dépassé lors de la lecture YouTube (vérifie ta connexion ou la session YouTube)."
+            _friendly_ytdlp_error(last_stderr, "Impossible de lire la vidéo YouTube")
         )
-    if result.returncode != 0:
-        raise RuntimeError(
-            _friendly_ytdlp_error(result.stderr, "Impossible de lire la vidéo YouTube")
-        )
-    try:
-        data = json.loads(result.stdout)
-    except json.JSONDecodeError:
-        raise RuntimeError("Réponse YouTube invalide ou tronquée. Réessaie dans quelques secondes.")
     return {
         "id": data.get("id") or extract_video_id(youtube_url),
         "title": data.get("title") or "Vidéo YouTube",
@@ -106,50 +175,62 @@ def download_video_section(
     """
     Surgical fast download for long podcasts (e.g. 2h LEGEND interview):
     Downloads ONLY [start_sec, end_sec] (~5-12 MB in ~5-8s) instead of a 500 MB full video!
+    Automatically retries across yt-dlp client profiles if YouTube returns HTTP 403.
     """
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    if out_mp4.exists():
-        out_mp4.unlink()
-
     s0 = max(0.0, float(start_sec))
     e0 = max(s0 + 5.0, float(end_sec))
     fmt = lambda sec: f"{int(sec // 3600):02d}:{int((sec % 3600) // 60):02d}:{sec % 60:05.2f}"
     ffmpeg_loc = "/opt/homebrew/bin/ffmpeg" if Path("/opt/homebrew/bin/ffmpeg").exists() else "ffmpeg"
+    canonical = canonical_youtube_url(youtube_url)
 
-    cmd = [
-        "yt-dlp",
-        *_ytdlp_js_args(),
-        *_ytdlp_cookie_args(),
-        "--ffmpeg-location",
-        ffmpeg_loc,
-        "--download-sections",
-        f"*{fmt(s0)}-{fmt(e0)}",
-        "--force-keyframes-at-cuts",
-        "-f",
-        (
-            f"bestvideo[height<={max_height}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/"
-            f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
-            f"best[height<={max_height}][ext=mp4]/b"
-        ),
-        "--merge-output-format",
-        "mp4",
-        "--no-playlist",
-        "--no-warnings",
-        "-o",
-        str(out_mp4),
-        "--",
-        canonical_youtube_url(youtube_url),
-    ]
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
-    except subprocess.TimeoutExpired:
+    last_stderr = ""
+    for cookie_args, client_args in _ytdlp_client_profiles():
         out_mp4.unlink(missing_ok=True)
-        raise RuntimeError("Délai dépassé pendant la découpe chirurgicale YouTube.")
-    if res.returncode != 0 or not out_mp4.exists() or out_mp4.stat().st_size < 25000:
-        raise RuntimeError(
-            _friendly_ytdlp_error(res.stderr, "Échec de la découpe chirurgicale YouTube")
-        )
-    return out_mp4
+        for stale in list(out_mp4.parent.glob(f"{out_mp4.stem}.*")):
+            if stale != out_mp4 and (".part" in stale.name or ".ytdl" in stale.name or re.search(r"\.f\d+\.", stale.name)):
+                stale.unlink(missing_ok=True)
+
+        cmd = [
+            "yt-dlp",
+            *_ytdlp_js_args(),
+            *cookie_args,
+            *client_args,
+            "--ffmpeg-location",
+            ffmpeg_loc,
+            "--download-sections",
+            f"*{fmt(s0)}-{fmt(e0)}",
+            "--force-keyframes-at-cuts",
+            "-f",
+            (
+                f"bestvideo[height<={max_height}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/"
+                f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
+                f"best[height<={max_height}][ext=mp4]/b"
+            ),
+            "--merge-output-format",
+            "mp4",
+            "--no-playlist",
+            "--no-warnings",
+            "-o",
+            str(out_mp4),
+            "--",
+            canonical,
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+        except subprocess.TimeoutExpired:
+            out_mp4.unlink(missing_ok=True)
+            raise RuntimeError("Délai dépassé pendant la découpe chirurgicale YouTube.")
+        if res.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size >= 25000:
+            return out_mp4
+        last_stderr = res.stderr
+        out_mp4.unlink(missing_ok=True)
+        if not _is_retryable_ytdlp_error(last_stderr):
+            break
+
+    raise RuntimeError(
+        _friendly_ytdlp_error(last_stderr, "Échec de la découpe chirurgicale YouTube")
+    )
 
 
 def download_video(
@@ -157,50 +238,62 @@ def download_video(
 ) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     video_id = extract_video_id(youtube_url)
-    # Remove any partial fragments from interrupted downloads
-    for stale in list(output_dir.glob(f"{video_id}.*")):
-        if re.search(r"\.f\d+\.", stale.name) or ".part" in stale.name or ".ytdl" in stale.name:
-            stale.unlink(missing_ok=True)
+    canonical = canonical_youtube_url(youtube_url)
+
+    def _cleanup_partials() -> None:
+        for stale in list(output_dir.glob(f"{video_id}.*")):
+            if re.search(r"\.f\d+\.", stale.name) or ".part" in stale.name or ".ytdl" in stale.name:
+                stale.unlink(missing_ok=True)
+
+    _cleanup_partials()
 
     out_template = str(output_dir / "%(id)s.%(ext)s")
     max_h = 720 if (os.getenv("LOW_MEMORY_MODE") == "1" or duration_hint > 1200) else 1080
     ffmpeg_loc = "/opt/homebrew/bin/ffmpeg" if Path("/opt/homebrew/bin/ffmpeg").exists() else "ffmpeg"
 
-    cmd = [
-        "yt-dlp",
-        *_ytdlp_js_args(),
-        *_ytdlp_cookie_args(),
-        "--ffmpeg-location",
-        ffmpeg_loc,
-        "-f",
-        (
-            f"bestvideo[height<={max_h}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/"
-            f"bestvideo[height<={max_h}][ext=mp4]+bestaudio[ext=m4a]/"
-            f"bestvideo[height<={max_h}]+bestaudio/"
-            f"best[height<={max_h}][ext=mp4]/b"
-        ),
-        "--merge-output-format",
-        "mp4",
-        "--no-playlist",
-        "--no-warnings",
-        "-o",
-        out_template,
-        "--",
-        canonical_youtube_url(youtube_url),
-    ]
-    try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=360)
-    except subprocess.TimeoutExpired:
-        for stale in list(output_dir.glob(f"{video_id}.*")):
-            if re.search(r"\.f\d+\.", stale.name) or ".part" in stale.name or ".ytdl" in stale.name:
-                stale.unlink(missing_ok=True)
-        raise RuntimeError("Téléchargement YouTube trop long (timeout 6 min). Essaie une vidéo plus courte.")
-    if res.returncode != 0:
-        for stale in list(output_dir.glob(f"{video_id}.*")):
-            if re.search(r"\.f\d+\.", stale.name) or ".part" in stale.name:
-                stale.unlink(missing_ok=True)
+    last_stderr = ""
+    succeeded = False
+    for cookie_args, client_args in _ytdlp_client_profiles():
+        _cleanup_partials()
+        cmd = [
+            "yt-dlp",
+            *_ytdlp_js_args(),
+            *cookie_args,
+            *client_args,
+            "--ffmpeg-location",
+            ffmpeg_loc,
+            "-f",
+            (
+                f"bestvideo[height<={max_h}][vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/"
+                f"bestvideo[height<={max_h}][ext=mp4]+bestaudio[ext=m4a]/"
+                f"bestvideo[height<={max_h}]+bestaudio/"
+                f"best[height<={max_h}][ext=mp4]/b"
+            ),
+            "--merge-output-format",
+            "mp4",
+            "--no-playlist",
+            "--no-warnings",
+            "-o",
+            out_template,
+            "--",
+            canonical,
+        ]
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=360)
+        except subprocess.TimeoutExpired:
+            _cleanup_partials()
+            raise RuntimeError("Téléchargement YouTube trop long (timeout 6 min). Essaie une vidéo plus courte.")
+        if res.returncode == 0:
+            succeeded = True
+            break
+        last_stderr = res.stderr
+        _cleanup_partials()
+        if not _is_retryable_ytdlp_error(last_stderr):
+            break
+
+    if not succeeded:
         raise RuntimeError(
-            _friendly_ytdlp_error(res.stderr, "Échec du téléchargement YouTube")
+            _friendly_ytdlp_error(last_stderr, "Échec du téléchargement YouTube")
         )
 
     mp4_path = output_dir / f"{video_id}.mp4"
@@ -336,6 +429,8 @@ def fetch_transcript(
         "yt-dlp",
         *_ytdlp_js_args(),
         *_ytdlp_cookie_args(),
+        "--extractor-args",
+        "youtube:player_client=default,-visionos",
         "--skip-download",
         "--no-playlist",
         "--no-warnings",
@@ -390,32 +485,47 @@ def download_youtube_audio(
     ffmpeg_loc = "/opt/homebrew/bin/ffmpeg" if Path("/opt/homebrew/bin/ffmpeg").exists() else "ffmpeg"
 
     try:
-        cmd = [
-            "yt-dlp",
-            *_ytdlp_js_args(),
-            *_ytdlp_cookie_args(),
-            "--ffmpeg-location",
-            ffmpeg_loc,
-            "-f",
-            "bestaudio[ext=m4a]/bestaudio/best",
-            "--no-playlist",
-            "--no-warnings",
-            "-o",
-            str(tmp_dir / "track.%(ext)s"),
-            "--",
-            canonical_youtube_url(youtube_url),
-        ]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
-        if res.returncode != 0:
-            raise RuntimeError(
-                _friendly_ytdlp_error(res.stderr, "Impossible de récupérer l'audio YouTube")
-            )
-        candidates = sorted(
-            [p for p in tmp_dir.iterdir() if p.is_file() and p.stat().st_size > 4000 and ".part" not in p.name],
-            key=lambda p: p.stat().st_size,
-            reverse=True,
-        )
+        canonical = canonical_youtube_url(youtube_url)
+        last_stderr = ""
+        candidates: List[Path] = []
+        for cookie_args, client_args in _ytdlp_client_profiles():
+            for stale in list(tmp_dir.iterdir()):
+                if stale.is_file():
+                    stale.unlink(missing_ok=True)
+            cmd = [
+                "yt-dlp",
+                *_ytdlp_js_args(),
+                *cookie_args,
+                *client_args,
+                "--ffmpeg-location",
+                ffmpeg_loc,
+                "-f",
+                "bestaudio[ext=m4a]/bestaudio/best",
+                "--no-playlist",
+                "--no-warnings",
+                "-o",
+                str(tmp_dir / "track.%(ext)s"),
+                "--",
+                canonical,
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+            if res.returncode == 0:
+                candidates = sorted(
+                    [p for p in tmp_dir.iterdir() if p.is_file() and p.stat().st_size > 4000 and ".part" not in p.name],
+                    key=lambda p: p.stat().st_size,
+                    reverse=True,
+                )
+                if candidates:
+                    break
+            last_stderr = res.stderr
+            if not _is_retryable_ytdlp_error(last_stderr):
+                break
+
         if not candidates:
+            if last_stderr:
+                raise RuntimeError(
+                    _friendly_ytdlp_error(last_stderr, "Impossible de récupérer l'audio YouTube")
+                )
             raise RuntimeError("Piste audio YouTube introuvable.")
 
         conv = subprocess.run(

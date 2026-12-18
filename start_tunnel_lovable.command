@@ -8,7 +8,7 @@ set -e
 PROJECT_DIR="/Users/reda/.gemini/antigravity/scratch/clippulse"
 BACKEND_DIR="$PROJECT_DIR/backend"
 ENV_FILE="$BACKEND_DIR/.env"
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH="$BACKEND_DIR/.venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
 clear
 echo "======================================================================"

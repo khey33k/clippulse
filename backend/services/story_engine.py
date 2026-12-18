@@ -625,6 +625,8 @@ def _fetch_unique_scene_broll(
             "--no-playlist",
             *_ytdlp_js_args(),
             *_ytdlp_cookie_args(),
+            "--extractor-args",
+            "youtube:player_client=default,-visionos",
             "--download-sections",
             f"*{fmt_sec(start_s)}-{fmt_sec(end_s)}",
             "-f",
