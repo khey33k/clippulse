@@ -32,12 +32,14 @@ ScheduleStatus = Literal["scheduled", "publishing", "published", "failed"]
 TikTokPostMode = Literal["inbox_draft", "direct_post"]
 MontageMode = Literal[
     "best_moments",
+    "reportage_series",
     "edit_core",
     "story_voiceover",
     "music_breakdown",
     "motion_2d",
     "satisfying_ball",
 ]
+ReportageArcMode = Literal["auto_ai", "topic_focus", "manual_start"]
 SatisfyingPalette = Literal[
     "lecomparo",
     "cyber_pnl",
@@ -213,6 +215,43 @@ class CreateEditCoreRequest(BaseModel):
     @field_validator("music_youtube_url")
     @classmethod
     def _validate_music_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=False)
+
+
+class CreateReportageSeriesRequest(BaseModel):
+    youtube_url: str
+    part_count: int = Field(default=5, ge=2, le=10)
+    part_duration: int = Field(default=60, ge=25, le=120)
+    arc_mode: ReportageArcMode = "auto_ai"
+    focus_topic: str = ""
+    start_time_sec: float = Field(default=0.0, ge=0.0, le=21600.0)
+    series_title: str = ""
+    caption_style: CaptionStyle = "hormozi"
+    framing_mode: FramingMode = "blur_cinema"
+    pacing_speed: float = Field(default=1.0, ge=1.0, le=1.2)
+    title_overlay_mode: TitleOverlayMode = "full_video"
+    show_part_badge: bool = True
+    show_next_part_cta: bool = True
+    watermark_text: str = "@clip.rd"
+    enhance_audio: bool = True
+    face_tracking: bool = True
+    remove_silences: bool = False
+    use_whisper: bool = False
+    music_preset: MusicPreset = "none"
+    music_volume: float = Field(default=0.14, ge=0.05, le=0.5)
+    music_auto_duck: bool = True
+    retention_bg: RetentionBgPreset = "none"
+    retention_bg_url: str = ""
+    auto_schedule: bool = False
+
+    @field_validator("youtube_url")
+    @classmethod
+    def _validate_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=True)
+
+    @field_validator("retention_bg_url")
+    @classmethod
+    def _validate_retention_bg_url(cls, value: str) -> str:
         return _check_youtube(value, required=False)
 
 

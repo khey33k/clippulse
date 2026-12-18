@@ -14,6 +14,7 @@ import {
   MusicPreset,
   PeakSlot,
   PublishConfig,
+  ReportageSeriesConfig,
   SatisfyingConfig,
   ScheduledPost,
   SeriesJobConfig,
@@ -1013,6 +1014,71 @@ export async function testPublishChannelsOnServer(): Promise<{
     throw new Error(extractErrorMessage(err, "Échec du test des canaux"));
   }
   return res.json();
+}
+
+export function parseTimecodeToSeconds(raw: string): number {
+  const txt = (raw || "").trim();
+  if (!txt) return 0;
+  if (txt.includes(":")) {
+    const parts = txt
+      .split(":")
+      .map((p) => Number(p.trim()))
+      .filter((n) => Number.isFinite(n) && n >= 0);
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  }
+  const num = Number(txt.replace(",", "."));
+  return Number.isFinite(num) && num >= 0 ? num : 0;
+}
+
+export async function startReportageSeriesJob(
+  config: ReportageSeriesConfig
+): Promise<{ jobId: string }> {
+  const res = await apiFetch(buildApiUrl("/api/jobs/reportage-series"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      youtube_url: config.youtubeUrl.trim(),
+      part_count: config.partCount,
+      part_duration: config.partDuration,
+      arc_mode: config.arcMode,
+      focus_topic: config.focusTopic.trim(),
+      start_time_sec:
+        config.arcMode === "manual_start"
+          ? parseTimecodeToSeconds(config.startTimeInput)
+          : 0,
+      series_title: config.seriesTitle.trim(),
+      caption_style: config.captionStyle,
+      framing_mode: config.framingMode,
+      pacing_speed: config.pacingSpeed,
+      title_overlay_mode: config.titleOverlayMode,
+      show_part_badge: config.showPartBadge,
+      show_next_part_cta: config.showNextPartCta,
+      watermark_text: config.watermarkText.trim(),
+      enhance_audio: config.enhanceAudio,
+      face_tracking: config.faceTracking,
+      remove_silences: config.removeSilences,
+      use_whisper: config.useWhisper,
+      music_preset: config.musicPreset,
+      music_volume: config.musicVolume,
+      music_auto_duck: config.musicAutoDuck,
+      retention_bg: config.retentionBg,
+      retention_bg_url: config.retentionBgUrl.trim(),
+      auto_schedule: config.autoSchedule,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(
+      extractErrorMessage(
+        err,
+        "Impossible de lancer le découpage en Série Reportage"
+      )
+    );
+  }
+  const data = await res.json();
+  return { jobId: data.job_id };
 }
 
 export async function fetchViralSuggestions(

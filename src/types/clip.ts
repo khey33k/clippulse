@@ -27,11 +27,41 @@ export type TikTokPostMode = "inbox_draft" | "direct_post";
 
 export type MontageMode =
   | "best_moments"
+  | "reportage_series"
   | "edit_core"
   | "satisfying_ball"
   | "story_voiceover"
   | "music_breakdown"
   | "motion_2d";
+
+export type ReportageArcMode = "auto_ai" | "topic_focus" | "manual_start";
+
+export interface ReportageSeriesConfig {
+  youtubeUrl: string;
+  partCount: number;
+  partDuration: number;
+  arcMode: ReportageArcMode;
+  focusTopic: string;
+  startTimeInput: string;
+  seriesTitle: string;
+  captionStyle: CaptionStyle;
+  framingMode: FramingMode;
+  pacingSpeed: PacingSpeed;
+  titleOverlayMode: TitleOverlayMode;
+  showPartBadge: boolean;
+  showNextPartCta: boolean;
+  watermarkText: string;
+  enhanceAudio: boolean;
+  faceTracking: boolean;
+  removeSilences: boolean;
+  useWhisper: boolean;
+  musicPreset: MusicPreset;
+  musicVolume: number;
+  musicAutoDuck: boolean;
+  retentionBg: RetentionBgPreset;
+  retentionBgUrl: string;
+  autoSchedule: boolean;
+}
 
 export type SatisfyingPalette =
   | "lecomparo"

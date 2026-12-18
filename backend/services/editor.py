@@ -205,6 +205,7 @@ def generate_tiktok_ass_file(
     title_overlay_mode: TitleOverlayMode,
     watermark_text: str,
     output_ass: Path,
+    has_series_badge: bool = False,
 ) -> Path:
     style_configs = {
         "hormozi": {
@@ -260,6 +261,7 @@ def generate_tiktok_ass_file(
     cfg = style_configs.get(caption_style, style_configs["hormozi"])
     final_dur = max(1.0, (clip_end - clip_start) / pacing_speed)
 
+    hook_margin_v = 248 if has_series_badge else 210
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -270,7 +272,7 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Caption,{cfg['font']},{cfg['size']},{cfg['primary']},{cfg['highlight']},{cfg['outline']},{cfg['back']},-1,0,0,0,100,100,0,0,{cfg['border_style']},{cfg['outline_w']},{cfg['shadow']},2,75,75,410,1
-Style: HookBanner,{cfg['font']},50,&H00FFFFFF,&H00FFFFFF,&H00552CFE,&HD8552CFE,-1,0,0,0,100,100,0,0,3,16,0,8,80,80,210,1
+Style: HookBanner,{cfg['font']},50,&H00FFFFFF,&H00FFFFFF,&H00552CFE,&HD8552CFE,-1,0,0,0,100,100,0,0,3,16,0,8,80,80,{hook_margin_v},1
 Style: Watermark,{cfg['font']},34,&H40FFFFFF,&H40FFFFFF,&H60000000,&H00000000,-1,0,0,0,100,100,1,0,1,3,1,2,40,40,125,1
 
 [Events]
@@ -326,6 +328,7 @@ def _build_concat_caption_stream(
     title_overlay_mode: TitleOverlayMode,
     watermark_text: str,
     overlay_dir: Path,
+    has_series_badge: bool = False,
 ) -> Tuple[Optional[Path], Optional[Tuple[Path, float, float]], Optional[Path]]:
     """
     Universal, zero-overlap, unlimited-duration subtitle + title + watermark renderer
@@ -415,7 +418,7 @@ def _build_concat_caption_stream(
         pad_x, pad_y = 38, 22
         x0 = (1080 - max_tw) // 2 - pad_x
         x1 = (1080 + max_tw) // 2 + pad_x
-        y0 = 195
+        y0 = 232 if has_series_badge else 195
         y1 = y0 + total_th + pad_y * 2
 
         draw.rounded_rectangle([x0, y0 + 6, x1, y1 + 6], radius=26, fill=(0, 0, 0, 145))
@@ -577,6 +580,108 @@ def _build_concat_caption_stream(
     return concat_file, hook_overlay, watermark_png
 
 
+def _build_series_overlays_png(
+    series_badge_text: str,
+    outro_cta_text: str,
+    overlay_dir: Path,
+) -> Tuple[Optional[Path], Optional[Path]]:
+    """
+    Renders pixel-crisp 1080x1920 RGBA PNG overlays for Reportage Series episodes:
+    - Permanent top pill badge (e.g. 'PARTIE 1 / 5') centered safely above the title banner
+    - End-of-part cliffhanger CTA pill (e.g. 'SUITE EN PARTIE 2 ›') centered above watermark
+    Works identically on FFmpeg builds both with and without libass!
+    """
+    if not series_badge_text.strip() and not outro_cta_text.strip():
+        return None, None
+    try:
+        from PIL import Image, ImageDraw, ImageFont  # type: ignore
+    except ImportError:
+        return None, None
+
+    overlay_dir.mkdir(parents=True, exist_ok=True)
+    font_path = _find_bold_font_path()
+
+    def load_font(size: int):
+        return ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
+
+    badge_png: Optional[Path] = None
+    if series_badge_text.strip():
+        clean_b = re.sub(
+            r"[^\w\s/•\-!?.,:'’#À-ÖØ-öø-ÿŒœ]", "", series_badge_text.strip()
+        ).strip().upper()
+        if clean_b:
+            img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(img)
+            b_font = load_font(36)
+            bb = draw.textbbox((0, 0), clean_b, font=b_font)
+            tw, th = bb[2] - bb[0], bb[3] - bb[1]
+            pad_x, pad_y = 34, 16
+            x0 = (1080 - tw) // 2 - pad_x
+            x1 = (1080 + tw) // 2 + pad_x
+            y0 = 122
+            y1 = y0 + th + pad_y * 2
+            # Drop shadow + dark obsidian pill + bright TikTok cyan/crimson accent border
+            draw.rounded_rectangle([x0, y0 + 5, x1, y1 + 5], radius=32, fill=(0, 0, 0, 170))
+            draw.rounded_rectangle(
+                [x0, y0, x1, y1],
+                radius=32,
+                fill=(15, 16, 26, 238),
+                outline=(254, 44, 85, 255),
+                width=4,
+            )
+            # Small live recording dot on left of pill
+            dot_r = 7
+            dot_cx = x0 + 20
+            dot_cy = (y0 + y1) // 2
+            draw.ellipse(
+                [dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r],
+                fill=(254, 44, 85, 255),
+            )
+            draw.text(
+                ((1080 - tw) // 2 - bb[0] + 6, y0 + pad_y - bb[1]),
+                clean_b,
+                font=b_font,
+                fill=(255, 255, 255, 255),
+            )
+            badge_png = overlay_dir / "series_badge.png"
+            img.save(badge_png)
+
+    outro_png: Optional[Path] = None
+    if outro_cta_text.strip():
+        clean_o = re.sub(
+            r"[^\w\s/•›>→\-!?.,:'’#À-ÖØ-öø-ÿŒœ]", "", outro_cta_text.strip()
+        ).strip().upper()
+        if clean_o:
+            img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(img)
+            o_font = load_font(38)
+            bb = draw.textbbox((0, 0), clean_o, font=o_font)
+            tw, th = bb[2] - bb[0], bb[3] - bb[1]
+            pad_x, pad_y = 40, 20
+            x0 = (1080 - tw) // 2 - pad_x
+            x1 = (1080 + tw) // 2 + pad_x
+            y0 = 1522
+            y1 = y0 + th + pad_y * 2
+            draw.rounded_rectangle([x0, y0 + 6, x1, y1 + 6], radius=36, fill=(0, 0, 0, 185))
+            draw.rounded_rectangle(
+                [x0, y0, x1, y1],
+                radius=36,
+                fill=(12, 14, 24, 240),
+                outline=(37, 244, 238, 255),
+                width=4,
+            )
+            draw.text(
+                ((1080 - tw) // 2 - bb[0], y0 + pad_y - bb[1]),
+                clean_o,
+                font=o_font,
+                fill=(255, 255, 255, 255),
+            )
+            outro_png = overlay_dir / "series_outro_cta.png"
+            img.save(outro_png)
+
+    return badge_png, outro_png
+
+
 def render_tiktok_clip(
     source_video: Path,
     segments: List[TranscriptSegment],
@@ -605,6 +710,8 @@ def render_tiktok_clip(
     remove_silences: bool = False,
     use_whisper: bool = False,
     retention_bg_video: Optional[Path] = None,
+    series_badge_text: str = "",
+    outro_cta_text: str = "",
 ) -> Tuple[Path, Path, float]:
     """
     Renders a 1080x1920 (9:16) H.264/AAC TikTok-ready MP4 clip with FFmpeg:
@@ -730,6 +837,13 @@ def render_tiktok_clip(
         or bool(watermark_text.strip())
     )
 
+    has_series_badge = bool(series_badge_text.strip())
+    series_badge_png, outro_cta_png = _build_series_overlays_png(
+        series_badge_text=series_badge_text,
+        outro_cta_text=outro_cta_text,
+        overlay_dir=work_dir / f"{output_mp4.stem}_overlays",
+    )
+
     if needs_visual_text:
         if use_ass:
             ass_path = generate_tiktok_ass_file(
@@ -742,6 +856,7 @@ def render_tiktok_clip(
                 title_overlay_mode=effective_title_mode,
                 watermark_text=watermark_text,
                 output_ass=work_dir / f"{output_mp4.stem}.ass",
+                has_series_badge=has_series_badge,
             )
         else:
             caption_concat_file, hook_overlay, watermark_png = _build_concat_caption_stream(
@@ -755,6 +870,7 @@ def render_tiktok_clip(
                 title_overlay_mode=effective_title_mode,
                 watermark_text=watermark_text,
                 overlay_dir=work_dir / f"{output_mp4.stem}_overlays",
+                has_series_badge=has_series_badge,
             )
 
     music_file: Optional[Path] = prepare_background_music(
@@ -881,6 +997,18 @@ def render_tiktok_clip(
         watermark_input_idx = next_input_idx
         next_input_idx += 1
 
+    series_badge_input_idx: Optional[int] = None
+    if series_badge_png is not None and series_badge_png.exists():
+        cmd.extend(["-loop", "1", "-i", str(series_badge_png)])
+        series_badge_input_idx = next_input_idx
+        next_input_idx += 1
+
+    outro_cta_input_idx: Optional[int] = None
+    if outro_cta_png is not None and outro_cta_png.exists():
+        cmd.extend(["-loop", "1", "-i", str(outro_cta_png)])
+        outro_cta_input_idx = next_input_idx
+        next_input_idx += 1
+
     filter_parts = [base_filter]
     filter_parts.append(f"[vbase]{','.join(post_steps)}[v0]")
     last_label = "v0"
@@ -902,6 +1030,19 @@ def render_tiktok_clip(
         filter_parts.append(f"[{watermark_input_idx}:v]scale={out_w}:{out_h}[wm_v]")
         filter_parts.append(f"[{last_label}][wm_v]overlay=0:0:shortest=1[v_wm]")
         last_label = "v_wm"
+
+    if series_badge_input_idx is not None:
+        filter_parts.append(f"[{series_badge_input_idx}:v]scale={out_w}:{out_h}[sbadge_v]")
+        filter_parts.append(f"[{last_label}][sbadge_v]overlay=0:0:shortest=1[v_sbadge]")
+        last_label = "v_sbadge"
+
+    if outro_cta_input_idx is not None:
+        cta_start = max(0.5, final_duration - 2.9)
+        filter_parts.append(f"[{outro_cta_input_idx}:v]scale={out_w}:{out_h}[scta_v]")
+        filter_parts.append(
+            f"[{last_label}][scta_v]overlay=0:0:shortest=1:enable='between(t,{cta_start:.2f},{final_duration:.2f})'[v_scta]"
+        )
+        last_label = "v_scta"
 
     filter_parts.append(f"[{last_label}]format=yuv420p[vout]")
 

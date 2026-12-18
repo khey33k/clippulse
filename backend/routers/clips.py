@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import time
 import uuid
@@ -184,7 +185,7 @@ def edit_clip(clip_id: str, req: EditClipRequest):
             tmp_mp4 = edit_work_dir / f"{clip_id}.mp4"
             tmp_thumb = edit_work_dir / f"{clip_id}.jpg"
 
-            if clip.montage_mode != "best_moments":
+            if clip.montage_mode not in ("best_moments", "reportage_series"):
                 clean_master = CLIP_SOURCES_DIR / f"{clip_id}_clean.mp4"
                 has_clean = clean_master.exists() and is_complete_av_file(clean_master)
                 if has_clean:
@@ -309,6 +310,19 @@ def edit_clip(clip_id: str, req: EditClipRequest):
                             req.custom_subtitles if req.custom_subtitles is not None else []
                         )
 
+                series_badge = ""
+                series_outro = ""
+                if clip.montage_mode == "reportage_series":
+                    pm = re.search(r"partie\s+(\d+)\s*/\s*(\d+)", req.title or clip.title, re.I)
+                    if pm:
+                        p_i, p_n = int(pm.group(1)), int(pm.group(2))
+                        series_badge = f"PARTIE {p_i} / {p_n}"
+                        series_outro = (
+                            f"SUITE EN PARTIE {p_i + 1}  ›"
+                            if p_i < p_n
+                            else "FIN DE LA SÉRIE • ABONNE-TOI"
+                        )
+
                 _, _, new_duration = render_tiktok_clip(
                     source_video=source_video,
                     segments=segments,
@@ -323,17 +337,19 @@ def edit_clip(clip_id: str, req: EditClipRequest):
                     add_hook_banner=req.title_overlay_mode != "none",
                     title_overlay_mode=req.title_overlay_mode,
                     watermark_text=req.watermark_text,
-                    auto_zoom=True,
+                    auto_zoom=req.framing_mode == "auto_9_16",
                     enhance_audio=True,
                     work_dir=edit_work_dir,
                     music_preset=req.music_preset,
                     music_volume=req.music_volume,
                     music_auto_duck=req.music_auto_duck,
-                    add_sfx_hook=True,
+                    add_sfx_hook=clip.montage_mode != "reportage_series",
                     clip_title=req.title,
                     emotion_score=clip.score_breakdown.emotion,
                     pacing_score=clip.score_breakdown.pacing,
                     retention_bg_video=retention_bg_path,
+                    series_badge_text=series_badge,
+                    outro_cta_text=series_outro,
                 )
                 if not tmp_mp4.exists() or tmp_mp4.stat().st_size < 10000:
                     raise RuntimeError("Le fichier MP4 re-rendu est vide ou incomplet.")

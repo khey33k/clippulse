@@ -3,13 +3,14 @@
 import os
 import shutil
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from core.state import (
     CLIPS_DIR,
     CLIP_SOURCES_DIR,
+    SCHEDULER,
     THUMBS_DIR,
     WORK_DIR,
     append_clips,
@@ -24,6 +25,7 @@ from models import (
     CreateEditCoreRequest,
     CreateJobRequest,
     CreateMusicBreakdownRequest,
+    CreateReportageSeriesRequest,
     ScoreBreakdown,
     TranscriptSegment,
 )
@@ -35,6 +37,7 @@ from services.music_breakdown import (
     extract_music_video_keyframes,
     render_music_breakdown_video,
 )
+from services.reportage_series import format_mmss, plan_reportage_series
 from services.retention_bg import resolve_retention_bg_video
 from services.youtube import download_video_section
 
@@ -690,6 +693,292 @@ def run_edit_core_pipeline(job_id: str, req: CreateEditCoreRequest) -> None:
             status="failed",
             progress=100,
             step_label="Échec de la création Edit / Core",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(job_work_dir, ignore_errors=True)
+
+
+def run_reportage_series_pipeline(
+    job_id: str, req: CreateReportageSeriesRequest
+) -> None:
+    """
+    Turns a long YouTube documentary / reportage into a chronological TikTok/Reels series
+    (Partie 1/N .. Partie N/N) extracted from the single most gripping continuous arc,
+    with sentence-clean cliffhanger cuts, persistent PARTIE X/Y badge, next-part CTA,
+    and optional 1-click daily auto-scheduling!
+    """
+    job_work_dir = WORK_DIR / job_id
+    job_work_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        update_job(
+            job_id,
+            status="transcribing",
+            progress=10,
+            step_label="Lecture rapide du reportage & récupération de la transcription...",
+        )
+        vid, vcache, segments, meta = ensure_meta_and_transcript(
+            req.youtube_url, job_work_dir
+        )
+        video_dur = float(meta.get("duration") or 0)
+
+        update_job(
+            job_id,
+            source_title=meta["title"],
+            source_thumbnail=meta["thumbnail"],
+            source_channel=meta["channel"],
+            status="analyzing",
+            progress=26,
+            step_label=(
+                f"Analyse IA intégrale du reportage → découpage en {req.part_count} parties "
+                f"avec cliffhangers..."
+            ),
+        )
+
+        plan = plan_reportage_series(
+            segments=segments,
+            video_duration=video_dur,
+            part_count=req.part_count,
+            part_duration=req.part_duration,
+            source_title=meta["title"],
+            arc_mode=req.arc_mode,
+            focus_topic=req.focus_topic,
+            start_time_sec=req.start_time_sec,
+            custom_series_title=req.series_title,
+            show_part_badge=req.show_part_badge,
+            show_next_part_cta=req.show_next_part_cta,
+        )
+        parts = plan.get("parts") or []
+        if not parts:
+            raise RuntimeError(
+                "Impossible de découper ce reportage en parties exploitables."
+            )
+
+        series_title = str(plan.get("series_title") or meta["title"])
+        arc_label = f"{format_mmss(float(plan['arc_start']))} → {format_mmss(float(plan['arc_end']))}"
+
+        retention_bg_path = None
+        if req.retention_bg != "none":
+            update_job(
+                job_id,
+                status="downloading",
+                progress=34,
+                step_label="Préparation du fond Split-Screen Rétention...",
+            )
+            retention_bg_path = resolve_retention_bg_video(
+                preset=req.retention_bg,
+                custom_url=req.retention_bg_url,
+                work_dir=job_work_dir,
+            )
+
+        cached_full = next(
+            (
+                p
+                for p in sorted(
+                    vcache.glob(f"{vid}.*"),
+                    key=lambda x: x.stat().st_size,
+                    reverse=True,
+                )
+                if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")
+                and is_complete_av_file(p)
+            ),
+            None,
+        )
+
+        # Surgical per-part download for long documentaries (> 10 min) saves gigabytes & minutes!
+        use_surgical = cached_full is None and video_dur > 600.0
+        full_source_video = cached_full
+
+        if not use_surgical and full_source_video is None:
+            update_job(
+                job_id,
+                status="downloading",
+                progress=40,
+                step_label=f"Téléchargement du reportage ({arc_label})...",
+            )
+            full_source_video, segments, meta = ensure_cached_source(
+                req.youtube_url, job_work_dir
+            )
+
+        rendered_clips: List[ClipModel] = []
+        total_parts = len(parts)
+        base_created = datetime.now(timezone.utc)
+
+        for idx, ep in enumerate(parts):
+            p_num = int(ep["part_number"])
+            pct = 44 + (idx / max(1, total_parts)) * 52
+            clip_id = f"rep-{uuid.uuid4().hex[:9]}"
+            out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+            out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+            sb = ep.get("score_breakdown") or {}
+            sc_start = float(ep["start_time"])
+            sc_end = float(ep["end_time"])
+
+            src_for_render = full_source_video
+            r_start = sc_start
+            r_end = sc_end
+            r_segments = segments
+            temp_slice_to_clean: Optional[Path] = None
+
+            if use_surgical:
+                update_job(
+                    job_id,
+                    status="downloading",
+                    progress=round(pct, 1),
+                    step_label=(
+                        f"Extraction chirurgicale Partie {p_num}/{total_parts} "
+                        f"({format_mmss(sc_start)}–{format_mmss(sc_end)})..."
+                    ),
+                )
+                slice_pad = 1.5
+                dl_s = max(0.0, sc_start - slice_pad)
+                dl_e = (
+                    min(video_dur, sc_end + slice_pad)
+                    if video_dur > 0
+                    else sc_end + slice_pad
+                )
+                slice_mp4 = job_work_dir / f"rep_slice_{idx:02d}.mp4"
+                try:
+                    download_video_section(
+                        req.youtube_url, dl_s, dl_e, slice_mp4, max_height=720
+                    )
+                    if is_complete_av_file(slice_mp4):
+                        src_for_render = slice_mp4
+                        temp_slice_to_clean = slice_mp4
+                        r_start = max(0.0, sc_start - dl_s)
+                        r_end = max(r_start + 4.0, sc_end - dl_s)
+                        r_segments = [
+                            TranscriptSegment(
+                                start=round(max(0.0, s.start - dl_s), 3),
+                                end=round(max(0.1, s.end - dl_s), 3),
+                                text=s.text,
+                            )
+                            for s in segments
+                            if s.end > dl_s - 0.5 and s.start < dl_e + 0.5
+                        ]
+                except Exception:
+                    if full_source_video is None:
+                        full_source_video, segments, meta = ensure_cached_source(
+                            req.youtube_url, job_work_dir
+                        )
+                    src_for_render = full_source_video
+                    use_surgical = False
+
+            assert src_for_render is not None
+
+            save_clip_source_assets(
+                clip_id=clip_id,
+                src_video=src_for_render,
+                slice_start=r_start,
+                slice_end=r_end,
+                segments=r_segments,
+                is_already_sliced=False,
+            )
+
+            update_job(
+                job_id,
+                status="rendering",
+                progress=round(pct + (24.0 / max(1, total_parts)), 1),
+                step_label=(
+                    f"Montage Série Reportage — Partie {p_num}/{total_parts} "
+                    f"({series_title[:28]})..."
+                ),
+            )
+
+            _, _, final_dur = render_tiktok_clip(
+                source_video=src_for_render,
+                segments=r_segments,
+                start_time=r_start,
+                end_time=r_end,
+                output_mp4=out_mp4,
+                output_thumb=out_thumb,
+                caption_style=req.caption_style,
+                framing_mode=req.framing_mode,
+                pacing_speed=req.pacing_speed,
+                hook_text=ep["hook_text"],
+                add_hook_banner=req.title_overlay_mode != "none",
+                title_overlay_mode=req.title_overlay_mode,
+                watermark_text=req.watermark_text,
+                auto_zoom=req.framing_mode == "auto_9_16",
+                enhance_audio=req.enhance_audio,
+                work_dir=job_work_dir,
+                music_preset=req.music_preset,
+                music_volume=req.music_volume,
+                music_auto_duck=req.music_auto_duck,
+                add_sfx_hook=False,
+                clip_title=ep["title"],
+                emotion_score=int(sb.get("emotion", 90)),
+                pacing_score=int(sb.get("pacing", 88)),
+                face_tracking=req.face_tracking,
+                remove_silences=req.remove_silences,
+                use_whisper=req.use_whisper,
+                retention_bg_video=retention_bg_path,
+                series_badge_text=ep["part_badge"],
+                outro_cta_text=ep["outro_cta"],
+            )
+
+            # Immediately free surgical temp file after rendering this part (disk hygiene!)
+            if temp_slice_to_clean is not None:
+                temp_slice_to_clean.unlink(missing_ok=True)
+
+            thumb_url = (
+                f"/media/thumbs/{clip_id}.jpg"
+                if out_thumb.exists()
+                else meta["thumbnail"]
+            )
+
+            # Descending 1s offset so Partie 1/N displays FIRST in Mes Clips ('recent' sort)!
+            ep_created = (base_created + timedelta(seconds=(total_parts - idx))).isoformat()
+
+            rendered_clips.append(
+                ClipModel(
+                    id=clip_id,
+                    title=ep["title"],
+                    hook_text=ep["hook_text"],
+                    viral_score=ep["viral_score"],
+                    score_breakdown=ScoreBreakdown(**ep["score_breakdown"]),
+                    start_time=sc_start,
+                    end_time=sc_end,
+                    duration=final_dur,
+                    video_url=f"/media/clips/{clip_id}.mp4",
+                    thumbnail_url=thumb_url,
+                    source_title=f"{series_title} • {meta['title'][:45]}",
+                    source_url=req.youtube_url,
+                    caption_text=ep["caption_text"],
+                    hashtags=ep["hashtags"],
+                    reason=ep["reason"],
+                    transcript_excerpt=ep["transcript_excerpt"],
+                    caption_style=req.caption_style,
+                    framing_mode=req.framing_mode,
+                    music_preset=req.music_preset,
+                    watermark_text=req.watermark_text,
+                    title_overlay_mode=req.title_overlay_mode,
+                    montage_mode="reportage_series",
+                    created_at=ep_created,
+                )
+            )
+
+        append_clips(rendered_clips)
+        if req.auto_schedule and rendered_clips:
+            SCHEDULER.auto_queue_clips([c.id for c in rendered_clips])
+
+        update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            step_label=(
+                f"Série Reportage prête : {len(rendered_clips)} parties ({arc_label}) "
+                + ("& planifiées (1/jour) !" if req.auto_schedule else "en ordre 1 → " + str(len(rendered_clips)) + " !")
+            ),
+            clips=rendered_clips,
+        )
+    except Exception as exc:
+        update_job(
+            job_id,
+            status="failed",
+            progress=100,
+            step_label="Échec du découpage en Série Reportage",
             error=str(exc),
         )
     finally:

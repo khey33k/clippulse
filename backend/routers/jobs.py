@@ -12,6 +12,7 @@ from models import (
     CreateJobRequest,
     CreateMoraleJobRequest,
     CreateMusicBreakdownRequest,
+    CreateReportageSeriesRequest,
     CreateSatisfyingJobRequest,
     CreateSeriesJobRequest,
     CreateStoryJobRequest,
@@ -27,6 +28,7 @@ from pipelines.video_pipelines import (
     run_best_moments_pipeline,
     run_edit_core_pipeline,
     run_music_breakdown_pipeline,
+    run_reportage_series_pipeline,
 )
 from services.motion_explainer import generate_morale_ideas
 from services.story_engine import generate_story_ideas
@@ -237,6 +239,31 @@ def create_satisfying_job(req: CreateSatisfyingJobRequest):
     )
     threading.Thread(
         target=run_satisfying_pipeline, args=(job_id, req), daemon=True
+    ).start()
+    return {"job_id": job_id}
+
+
+@router.post("/api/jobs/reportage-series")
+def create_reportage_series_job(req: CreateReportageSeriesRequest):
+    if shutil.which("ffmpeg") is None or shutil.which("yt-dlp") is None:
+        raise HTTPException(
+            status_code=503,
+            detail="ffmpeg ou yt-dlp n'est pas installé sur le serveur backend.",
+        )
+
+    job_id = uuid.uuid4().hex[:12]
+    register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label=f"Initialisation Série Reportage ({req.part_count} parties)...",
+            clips=[],
+        ),
+    )
+    threading.Thread(
+        target=run_reportage_series_pipeline, args=(job_id, req), daemon=True
     ).start()
     return {"job_id": job_id}
 

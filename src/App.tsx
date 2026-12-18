@@ -22,6 +22,7 @@ import {
   startEditCoreJob,
   startMoraleJob,
   startMusicBreakdownJob,
+  startReportageSeriesJob,
   startSatisfyingJob,
   startSeriesJob,
   startStoryJob,
@@ -38,6 +39,7 @@ import {
   MontageMode,
   MoraleGenerationConfig,
   MusicBreakdownConfig,
+  ReportageSeriesConfig,
   SatisfyingConfig,
   SeriesJobConfig,
   StoryGenerationConfig,
@@ -154,6 +156,33 @@ const DEFAULT_SATISFYING_CONFIG: SatisfyingConfig = {
   watermarkText: "@clip.rd",
 };
 
+const DEFAULT_REPORTAGE_CONFIG: ReportageSeriesConfig = {
+  youtubeUrl: "",
+  partCount: 5,
+  partDuration: 60,
+  arcMode: "auto_ai",
+  focusTopic: "",
+  startTimeInput: "10:00",
+  seriesTitle: "",
+  captionStyle: "hormozi",
+  framingMode: "blur_cinema",
+  pacingSpeed: 1.0,
+  titleOverlayMode: "full_video",
+  showPartBadge: true,
+  showNextPartCta: true,
+  watermarkText: "@clip.rd",
+  enhanceAudio: true,
+  faceTracking: true,
+  removeSilences: false,
+  useWhisper: false,
+  musicPreset: "none",
+  musicVolume: 0.14,
+  musicAutoDuck: true,
+  retentionBg: "none",
+  retentionBgUrl: "",
+  autoSchedule: false,
+};
+
 export default function App() {
   const [routePath, setRoutePath] = useState<string>(() =>
     window.location.pathname.replace(/\/+$/, "") || "/"
@@ -161,6 +190,9 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("create");
   const [montageMode, setMontageMode] = useState<MontageMode>("best_moments");
   const [config, setConfig] = useState<ClipGenerationConfig>(DEFAULT_CONFIG);
+  const [reportageConfig, setReportageConfig] = useState<ReportageSeriesConfig>(
+    DEFAULT_REPORTAGE_CONFIG
+  );
   const [editCoreConfig, setEditCoreConfig] = useState<EditCoreConfig>(
     DEFAULT_EDIT_CORE_CONFIG
   );
@@ -315,6 +347,44 @@ export default function App() {
     let generated: ClipItem[];
     if (montageMode === "best_moments") {
       generated = buildDemoClips(config);
+    } else if (montageMode === "reportage_series") {
+      const n = reportageConfig.partCount;
+      const d = reportageConfig.partDuration;
+      const sTitle =
+        reportageConfig.seriesTitle.trim().toUpperCase() ||
+        "ENQUÊTE EXCLUSIVE — PASSAGE CHOC";
+      const demoBase = buildDemoClips({
+        ...config,
+        youtubeUrl: reportageConfig.youtubeUrl,
+        clipCount: 1,
+        minDuration: d,
+        maxDuration: d,
+        watermarkText: reportageConfig.watermarkText,
+      })[0];
+      const nowMs = Date.now();
+      generated = Array.from({ length: n }).map((_, idx) => {
+        const p = idx + 1;
+        return {
+          ...demoBase,
+          id: `demo-rep-${nowMs}-${p}`,
+          title: `Partie ${p}/${n} — ${sTitle}`,
+          hookText: sTitle,
+          startTime: 420 + idx * d,
+          endTime: 420 + (idx + 1) * d,
+          duration: d,
+          captionText:
+            p < n
+              ? `Partie ${p}/${n} — ${sTitle}. La suite dans la Partie ${p + 1} 👇`
+              : `Partie ${p}/${n} (FIN) — ${sTitle}. Dis-moi ton avis 👇`,
+          hashtags: [`#partie${p}`, "#reportage", "#enquete", "#pourtoi", "#fyp"],
+          framingMode: reportageConfig.framingMode,
+          captionStyle: reportageConfig.captionStyle,
+          musicPreset: reportageConfig.musicPreset,
+          titleOverlayMode: reportageConfig.titleOverlayMode,
+          montageMode: "reportage_series",
+          createdAt: new Date(nowMs + (n - idx) * 1000).toISOString(),
+        };
+      });
     } else {
       const modeUrl =
         montageMode === "edit_core"
@@ -396,7 +466,9 @@ export default function App() {
 
     try {
       const { jobId } =
-        activeMode === "edit_core"
+        activeMode === "reportage_series"
+          ? await startReportageSeriesJob(reportageConfig)
+          : activeMode === "edit_core"
           ? await startEditCoreJob(editCoreConfig)
           : activeMode === "satisfying_ball"
           ? await startSatisfyingJob(satisfyingConfig)
@@ -422,8 +494,16 @@ export default function App() {
             setIsGenerating(false);
             setActiveJob(null);
             setActiveTab("clips");
+            if (
+              activeMode === "reportage_series" &&
+              reportageConfig.autoSchedule
+            ) {
+              void syncFromBackend();
+            }
             showToast(
-              activeMode === "edit_core"
+              activeMode === "reportage_series"
+                ? `Série Reportage prête : ${status.clips.length} parties (1 → ${status.clips.length}) !`
+                : activeMode === "edit_core"
                 ? "Ton Edit / Core viral est prêt !"
                 : activeMode === "satisfying_ball"
                 ? "Ta vidéo Balle Satisfaisante est prête !"
@@ -736,6 +816,8 @@ export default function App() {
               onChangeMontageMode={setMontageMode}
               config={config}
               onChangeConfig={setConfig}
+              reportageConfig={reportageConfig}
+              onChangeReportageConfig={setReportageConfig}
               editCoreConfig={editCoreConfig}
               onChangeEditCoreConfig={setEditCoreConfig}
               satisfyingConfig={satisfyingConfig}

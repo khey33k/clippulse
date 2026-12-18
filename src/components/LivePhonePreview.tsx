@@ -9,7 +9,12 @@ import {
   Volume2,
 } from "lucide-react";
 import { CAPTION_STYLES, extractYoutubeId, MUSIC_TRACKS } from "@/data/demoData";
-import { ClipGenerationConfig, MontageMode } from "@/types/clip";
+import {
+  CaptionStyle,
+  ClipGenerationConfig,
+  FramingMode,
+  MontageMode,
+} from "@/types/clip";
 
 interface LivePhonePreviewProps {
   config: ClipGenerationConfig;
@@ -19,10 +24,15 @@ interface LivePhonePreviewProps {
   overrideTitle?: string;
   overrideWatermark?: string;
   overrideDuration?: number;
+  overrideFramingMode?: FramingMode;
+  overrideCaptionStyle?: CaptionStyle;
   hideTitle?: boolean;
   showCinemaBars?: boolean;
   satisfyingCount?: number;
   satisfyingReveal?: string;
+  reportagePartCount?: number;
+  reportageShowPartBadge?: boolean;
+  reportageShowNextCta?: boolean;
 }
 
 const DEMO_WORDS = ["CE", "MOMENT", "VA", "PERCER", "LES", "POUR TOI"];
@@ -35,10 +45,15 @@ export function LivePhonePreview({
   overrideTitle,
   overrideWatermark,
   overrideDuration,
+  overrideFramingMode,
+  overrideCaptionStyle,
   hideTitle = false,
   showCinemaBars = false,
   satisfyingCount = 1500,
   satisfyingReveal = "J'COMPRENDS PAS",
+  reportagePartCount = 5,
+  reportageShowPartBadge = true,
+  reportageShowNextCta = true,
 }: LivePhonePreviewProps) {
   const [activeWordIdx, setActiveWordIdx] = useState(0);
   const [showSafeZone, setShowSafeZone] = useState(true);
@@ -53,9 +68,13 @@ export function LivePhonePreview({
   const effectiveUrl = overrideYoutubeUrl ?? config.youtubeUrl;
   const youtubeId = useMemo(() => extractYoutubeId(effectiveUrl), [effectiveUrl]);
   const effectiveWatermark = overrideWatermark ?? config.watermarkText;
+  const effectiveFraming = overrideFramingMode ?? config.framingMode;
+  const effectiveCaptionStyle = overrideCaptionStyle ?? config.captionStyle;
 
   const previewImage = youtubeId
     ? `https://img.youtube.com/vi/${youtubeId}/hqdefault.jpg`
+    : montageMode === "reportage_series"
+    ? "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?w=720&auto=format&fit=crop&q=80"
     : montageMode === "story_voiceover"
     ? "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=720&auto=format&fit=crop&q=80"
     : montageMode === "music_breakdown"
@@ -64,7 +83,9 @@ export function LivePhonePreview({
 
   const hookBannerLabel =
     overrideTitle?.trim() ||
-    (montageMode === "edit_core"
+    (montageMode === "reportage_series"
+      ? "INFILTRATION DANS UN RÉSEAU SECRET"
+      : montageMode === "edit_core"
       ? "la réelle vie de maes 🥀"
       : montageMode === "music_breakdown"
       ? "LES SECRETS CACHÉS DE CE CLIP 🔥"
@@ -82,7 +103,7 @@ export function LivePhonePreview({
       : null;
 
   const captionStyleMeta =
-    CAPTION_STYLES.find((c) => c.id === config.captionStyle) || CAPTION_STYLES[0];
+    CAPTION_STYLES.find((c) => c.id === effectiveCaptionStyle) || CAPTION_STYLES[0];
   const musicMeta =
     MUSIC_TRACKS.find((m) => m.id === config.musicPreset) || MUSIC_TRACKS[0];
 
@@ -213,7 +234,8 @@ export function LivePhonePreview({
                 </div>
               )}
             </div>
-          ) : montageMode === "best_moments" && config.framingMode === "blur_cinema" ? (
+          ) : (montageMode === "best_moments" || montageMode === "reportage_series") &&
+            effectiveFraming === "blur_cinema" ? (
             <>
               <img
                 src={previewImage}
@@ -228,7 +250,8 @@ export function LivePhonePreview({
                 />
               </div>
             </>
-          ) : montageMode === "best_moments" && config.framingMode === "split_screen" ? (
+          ) : (montageMode === "best_moments" || montageMode === "reportage_series") &&
+            effectiveFraming === "split_screen" ? (
             <div className="flex h-full w-full flex-col">
               <div className="h-1/2 w-full overflow-hidden border-b border-white/15">
                 <img
@@ -275,7 +298,21 @@ export function LivePhonePreview({
             </>
           )}
 
-          {montageMode === "satisfying_ball" ? null : montageMode === "edit_core" ? (
+          {montageMode === "satisfying_ball" ? null : montageMode === "reportage_series" ? (
+            <div className="absolute inset-x-4 top-10 z-20 flex flex-col items-center gap-1.5">
+              {reportageShowPartBadge && (
+                <div className="flex items-center gap-1.5 rounded-full border border-pulse-pink bg-zinc-950/90 px-3 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-neonPink">
+                  <span className="h-1.5 w-1.5 rounded-full bg-pulse-pink" />
+                  PARTIE 1 / {reportagePartCount}
+                </div>
+              )}
+              {!hideTitle && (
+                <div className="line-clamp-2 rounded-xl bg-gradient-to-r from-pulse-pink to-rose-500 px-3 py-1.5 text-center text-[10px] font-black uppercase tracking-wide text-white shadow-neonPink">
+                  {hookBannerLabel}
+                </div>
+              )}
+            </div>
+          ) : montageMode === "edit_core" ? (
             !hideTitle ? (
               <div className="absolute inset-x-4 top-16 z-20 flex flex-col items-center gap-1.5 text-center">
                 <p className="line-clamp-2 text-[14px] font-black tracking-tight text-amber-50 drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]">
@@ -306,7 +343,9 @@ export function LivePhonePreview({
             )
           )}
 
-          {montageMode !== "motion_2d" && config.captionStyle !== "none" && (
+          {montageMode !== "motion_2d" &&
+            montageMode !== "satisfying_ball" &&
+            effectiveCaptionStyle !== "none" && (
             <div className="absolute inset-x-4 bottom-24 z-20 flex flex-wrap items-center justify-center gap-1.5 px-2 text-center">
               {visibleTriplet.map((word, idx) => {
                 const isActive = idx === activeWordIdx;
@@ -321,6 +360,14 @@ export function LivePhonePreview({
                   </span>
                 );
               })}
+            </div>
+          )}
+
+          {montageMode === "reportage_series" && reportageShowNextCta && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-[4.35rem] z-20 flex justify-center">
+              <span className="rounded-full border border-pulse-cyan/80 bg-zinc-950/90 px-2.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-white shadow">
+                SUITE EN PARTIE 2 ›
+              </span>
             </div>
           )}
 

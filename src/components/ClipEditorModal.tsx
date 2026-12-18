@@ -53,7 +53,9 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
     clip.musicPreset || "auto_ai"
   );
   const isSpecialMontage =
-    Boolean(clip.montageMode) && clip.montageMode !== "best_moments";
+    Boolean(clip.montageMode) &&
+    clip.montageMode !== "best_moments" &&
+    clip.montageMode !== "reportage_series";
   const canRerenderVideo = !clip.isDemo;
   const [musicVolume] = useState(0.22);
   const [musicAutoDuck] = useState(true);

@@ -5,6 +5,7 @@ import {
   Disc3,
   Eye,
   Film,
+  Layers,
   Loader2,
   Orbit,
   Scissors,
@@ -17,6 +18,7 @@ import { EditCorePanel } from "@/components/EditCorePanel";
 import { LivePhonePreview } from "@/components/LivePhonePreview";
 import { MoraleStudioPanel } from "@/components/MoraleStudioPanel";
 import { MusicBreakdownPanel } from "@/components/MusicBreakdownPanel";
+import { ReportageSeriesPanel } from "@/components/ReportageSeriesPanel";
 import { SatisfyingStudioPanel } from "@/components/SatisfyingStudioPanel";
 import { StoryStudioPanel } from "@/components/StoryStudioPanel";
 import { CREATOR_PRESETS, extractYoutubeId } from "@/data/demoData";
@@ -27,6 +29,7 @@ import {
   MontageMode,
   MoraleGenerationConfig,
   MusicBreakdownConfig,
+  ReportageSeriesConfig,
   SatisfyingConfig,
   SeriesJobConfig,
   StoryGenerationConfig,
@@ -37,6 +40,8 @@ interface CreateViewProps {
   onChangeMontageMode: (mode: MontageMode) => void;
   config: ClipGenerationConfig;
   onChangeConfig: (next: ClipGenerationConfig) => void;
+  reportageConfig: ReportageSeriesConfig;
+  onChangeReportageConfig: (next: ReportageSeriesConfig) => void;
   editCoreConfig: EditCoreConfig;
   onChangeEditCoreConfig: (next: EditCoreConfig) => void;
   satisfyingConfig: SatisfyingConfig;
@@ -62,6 +67,13 @@ const STUDIO_MODES = [
     subtitle: "Lien YouTube → Clips 9:16",
     icon: Scissors,
     badge: "Auto-Cut IA",
+  },
+  {
+    id: "reportage_series" as const,
+    title: "Série Reportage",
+    subtitle: "Docu → Partie 1, 2, 3, 4, 5",
+    icon: Layers,
+    badge: "Série 1→5 🔥",
   },
   {
     id: "edit_core" as const,
@@ -105,6 +117,8 @@ export function CreateView({
   onChangeMontageMode,
   config,
   onChangeConfig,
+  reportageConfig,
+  onChangeReportageConfig,
   editCoreConfig,
   onChangeEditCoreConfig,
   satisfyingConfig,
@@ -175,9 +189,18 @@ export function CreateView({
     satisfyingConfig.musicStyle !== "youtube_sound" ||
     Boolean(extractYoutubeId(satisfyingConfig.musicYoutubeUrl));
 
+  const reportageReady =
+    Boolean(extractYoutubeId(reportageConfig.youtubeUrl)) &&
+    (reportageConfig.retentionBg !== "custom_url" ||
+      Boolean(extractYoutubeId(reportageConfig.retentionBgUrl))) &&
+    (reportageConfig.arcMode !== "topic_focus" ||
+      Boolean(reportageConfig.focusTopic.trim()));
+
   const canGenerate =
     montageMode === "best_moments"
       ? Boolean(youtubeId) && retentionUrlOk
+      : montageMode === "reportage_series"
+      ? reportageReady
       : montageMode === "edit_core"
       ? editCoreReady
       : montageMode === "satisfying_ball"
@@ -191,6 +214,8 @@ export function CreateView({
   const ctaLabel =
     montageMode === "best_moments"
       ? `Générer ${config.clipCount} clip${config.clipCount > 1 ? "s" : ""} Pour Toi`
+      : montageMode === "reportage_series"
+      ? `Découper en ${reportageConfig.partCount} Parties (1 → ${reportageConfig.partCount} • ~${reportageConfig.partDuration}s)`
       : montageMode === "edit_core"
       ? `Créer l'Edit / Core (${editCoreConfig.clipCount} plans • ~${editCoreConfig.targetDuration}s)`
       : montageMode === "satisfying_ball"
@@ -205,7 +230,9 @@ export function CreateView({
     config,
     montageMode,
     overrideYoutubeUrl:
-      montageMode === "edit_core"
+      montageMode === "reportage_series"
+        ? reportageConfig.youtubeUrl
+        : montageMode === "edit_core"
         ? editCorePrimaryUrl
         : montageMode === "music_breakdown"
         ? breakdownConfig.youtubeUrl
@@ -215,7 +242,9 @@ export function CreateView({
         ? moraleConfig.youtubeUrl
         : config.youtubeUrl,
     overrideTitle:
-      montageMode === "edit_core"
+      montageMode === "reportage_series"
+        ? reportageConfig.seriesTitle || undefined
+        : montageMode === "edit_core"
         ? editCoreConfig.coreTitle || undefined
         : montageMode === "story_voiceover"
         ? storyConfig.topic
@@ -223,7 +252,9 @@ export function CreateView({
         ? moraleConfig.topic
         : undefined,
     overrideWatermark:
-      montageMode === "edit_core"
+      montageMode === "reportage_series"
+        ? reportageConfig.watermarkText
+        : montageMode === "edit_core"
         ? editCoreConfig.watermarkText
         : montageMode === "satisfying_ball"
         ? satisfyingConfig.watermarkText
@@ -235,7 +266,9 @@ export function CreateView({
         ? breakdownConfig.watermarkText
         : config.watermarkText,
     overrideDuration:
-      montageMode === "edit_core"
+      montageMode === "reportage_series"
+        ? reportageConfig.partDuration
+        : montageMode === "edit_core"
         ? editCoreConfig.targetDuration
         : montageMode === "satisfying_ball"
         ? satisfyingConfig.targetDuration
@@ -246,10 +279,20 @@ export function CreateView({
         : montageMode === "music_breakdown"
         ? breakdownConfig.targetDuration
         : undefined,
-    hideTitle: montageMode === "edit_core" && !editCoreConfig.showTitle,
+    overrideFramingMode:
+      montageMode === "reportage_series" ? reportageConfig.framingMode : undefined,
+    overrideCaptionStyle:
+      montageMode === "reportage_series" ? reportageConfig.captionStyle : undefined,
+    hideTitle:
+      (montageMode === "edit_core" && !editCoreConfig.showTitle) ||
+      (montageMode === "reportage_series" &&
+        reportageConfig.titleOverlayMode === "none"),
     showCinemaBars: montageMode === "edit_core" && editCoreConfig.cinemaBars,
     satisfyingCount: satisfyingConfig.ringCount,
     satisfyingReveal: satisfyingConfig.revealText || "DEVINE LE SON ?",
+    reportagePartCount: reportageConfig.partCount,
+    reportageShowPartBadge: reportageConfig.showPartBadge,
+    reportageShowNextCta: reportageConfig.showNextPartCta,
   };
 
   const renderGenerateButton = () => (
@@ -341,8 +384,8 @@ export function CreateView({
         </div>
       )}
 
-      {/* 6-MODE PRO STUDIO SWITCHER */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">
+      {/* 7-MODE PRO STUDIO SWITCHER */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
         {STUDIO_MODES.map((mode) => {
           const Icon = mode.icon;
           const active = montageMode === mode.id;
@@ -414,6 +457,13 @@ export function CreateView({
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         {/* LEFT COLUMN: Controls (8 cols on Desktop) */}
         <div className="space-y-5 lg:col-span-7 xl:col-span-8">
+          {montageMode === "reportage_series" && (
+            <ReportageSeriesPanel
+              config={reportageConfig}
+              onChange={onChangeReportageConfig}
+            />
+          )}
+
           {montageMode === "edit_core" && (
             <EditCorePanel
               config={editCoreConfig}
