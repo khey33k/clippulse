@@ -25,8 +25,10 @@ import {
 import {
   checkBackendHealth,
   cleanupStorage,
+  connectGoogleDriveQuick,
   deleteCustomMusicFile,
   deleteYoutubeCookiesFile,
+  disconnectGoogleDriveQuick,
   fetchCustomMusicSlots,
   fetchDriveConfig,
   fetchRetentionStatus,
@@ -99,6 +101,7 @@ export function SettingsView({
   const [driveClientId, setDriveClientId] = useState("");
   const [driveClientSecret, setDriveClientSecret] = useState("");
   const [savingDrive, setSavingDrive] = useState(false);
+  const [connectingQuickDrive, setConnectingQuickDrive] = useState(false);
   const [driveMsg, setDriveMsg] = useState<StatusBanner>(null);
 
   const loadStorage = async () => {
@@ -346,6 +349,57 @@ export function SettingsView({
       });
     } finally {
       setSavingDrive(false);
+    }
+  };
+
+  const handleConnectQuickDrive = async () => {
+    setConnectingQuickDrive(true);
+    setDriveMsg(null);
+    try {
+      const { authUrl } = await connectGoogleDriveQuick();
+      if (authUrl) {
+        window.open(authUrl, "_blank", "noopener,noreferrer");
+        setDriveMsg({
+          type: "success",
+          text: "Onglet Google ouvert ! Connecte-toi et clique sur Autoriser — le statut passe au vert automatiquement.",
+        });
+        // Poll up to 45s for completion
+        for (let i = 0; i < 15; i++) {
+          await new Promise((r) => window.setTimeout(r, 3000));
+          const fresh = await fetchDriveConfig();
+          if (fresh && fresh.ready) {
+            setDriveCfg(fresh);
+            setDriveMsg({
+              type: "success",
+              text: `✓ Google Drive connecté (${fresh.rcloneRemote || "API"}) ! Le bouton « Envoyer dans Drive » dans Mes Clips est actif.`,
+            });
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      setDriveMsg({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Impossible de démarrer la connexion Google Drive.",
+      });
+    } finally {
+      setConnectingQuickDrive(false);
+    }
+  };
+
+  const handleDisconnectQuickDrive = async () => {
+    try {
+      const next = await disconnectGoogleDriveQuick();
+      setDriveCfg(next);
+      setDriveMsg({ type: "success", text: "Compte Google Drive déconnecté." });
+    } catch (err) {
+      setDriveMsg({
+        type: "error",
+        text: err instanceof Error ? err.message : "Erreur de déconnexion.",
+      });
     }
   };
 
@@ -623,11 +677,54 @@ export function SettingsView({
             >
               {driveCfg?.activeMode === "google_api"
                 ? "✓ API Google Drive active"
+                : driveCfg?.activeMode === "rclone"
+                ? "✓ Google Drive Connecté"
                 : driveCfg?.activeMode === "local_sync"
                 ? "✓ Dossier Cloud synchronisé"
                 : "Mode Pack .ZIP (Drive non lié)"}
             </span>
           </div>
+
+          {/* Primary 1-Click Google Drive Sign-In (Zero Google Cloud Console setup!) */}
+          {driveCfg?.rcloneInstalled && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.1] px-4 py-3">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-white">
+                  {driveCfg.rcloneRemote
+                    ? `✓ Compte Google Drive connecté (${driveCfg.rcloneRemote}) → dossier ${driveFolderName}`
+                    : "Connexion Google Drive en 1 clic (0 configuration Google Cloud)"}
+                </p>
+                <p className="text-[11px] text-zinc-300">
+                  {driveCfg.rcloneRemote
+                    ? "Tu peux maintenant cliquer sur « Envoyer dans Drive » dans Mes Clips pour envoyer tes vidéos + miniatures + descriptions !"
+                    : "Clique ci-contre, valide ton compte Google une seule fois, et l'envoi direct dans clip.rd54 fonctionne pour toujours."}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                {driveCfg.rcloneRemote ? (
+                  <button
+                    type="button"
+                    onClick={handleDisconnectQuickDrive}
+                    className="rounded-xl border border-white/15 bg-black/40 px-3 py-2 text-xs font-bold text-zinc-200 hover:bg-white/10"
+                  >
+                    Déconnecter
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={connectingQuickDrive}
+                    onClick={handleConnectQuickDrive}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-extrabold text-black shadow transition hover:bg-emerald-400 disabled:opacity-50"
+                  >
+                    <CloudUpload className="h-4 w-4" />
+                    {connectingQuickDrive
+                      ? "En attente de validation Google..."
+                      : "Connecter mon Google Drive"}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>

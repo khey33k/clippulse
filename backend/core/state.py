@@ -139,16 +139,15 @@ def load_saved_clips() -> List[ClipModel]:
             clips: List[ClipModel] = []
             for item in raw:
                 c = ClipModel(**item)
-                if not c.cover_url:
-                    cov = COVERS_DIR / f"{c.id}_cover.jpg"
+                cov = COVERS_DIR / f"{c.id}_cover.jpg"
+                if cov.exists() and cov.stat().st_size > 5000:
+                    mtime = int(cov.stat().st_mtime)
                     c = c.model_copy(
-                        update={
-                            "cover_url": (
-                                f"/media/covers/{c.id}_cover.jpg"
-                                if cov.exists()
-                                else f"/api/clips/{c.id}/cover"
-                            )
-                        }
+                        update={"cover_url": f"/media/covers/{c.id}_cover.jpg?v={mtime}"}
+                    )
+                elif not c.cover_url:
+                    c = c.model_copy(
+                        update={"cover_url": f"/api/clips/{c.id}/cover"}
                     )
                 clips.append(c)
             return clips

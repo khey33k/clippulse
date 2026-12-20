@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
+import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -27,6 +30,7 @@ from services.drive_export import (
     build_batch_pack_zip_file,
     export_clips_to_drive,
     load_drive_config,
+    resolve_rclone_bin,
     save_drive_config,
 )
 from services.security import sanitize_env_value
@@ -34,6 +38,8 @@ from services.security import sanitize_env_value
 router = APIRouter(tags=["drive"])
 
 _OAUTH_STATES: Dict[str, Tuple[float, str]] = {}  # state -> (expires_at, redirect_uri)
+_RCLONE_AUTH_LOCK = threading.Lock()
+_RCLONE_AUTH_PROC: Optional[subprocess.Popen] = None
 
 
 class DriveConfigUpdateRequest(BaseModel):
@@ -213,6 +219,104 @@ def finish_drive_oauth(
         "<p style='color:#cbd5e1'>Tu peux fermer cet onglet et envoyer tes dossiers (vidéo + miniature + description) en 1 clic.</p>"
         "</body></html>"
     )
+
+
+@router.post("/api/drive/rclone/connect")
+def connect_drive_via_rclone():
+    """
+    Starts rclone's built-in official Google Drive OAuth flow (0 Google Cloud Console setup).
+    Returns the localhost Google auth URL for the user to approve in their browser.
+    """
+    global _RCLONE_AUTH_PROC
+    rclone = resolve_rclone_bin()
+    if not rclone:
+        raise HTTPException(
+            status_code=503,
+            detail="rclone n'est pas installé sur le Mac (lance `brew install rclone`).",
+        )
+
+    with _RCLONE_AUTH_LOCK:
+        if _RCLONE_AUTH_PROC is not None and _RCLONE_AUTH_PROC.poll() is None:
+            try:
+                _RCLONE_AUTH_PROC.terminate()
+                _RCLONE_AUTH_PROC.wait(timeout=3)
+            except Exception:
+                try:
+                    _RCLONE_AUTH_PROC.kill()
+                except Exception:
+                    pass
+            _RCLONE_AUTH_PROC = None
+
+        proc = subprocess.Popen(
+            [
+                rclone,
+                "config",
+                "create",
+                "clippulse_gdrive",
+                "drive",
+                "scope",
+                "drive",
+                "config_is_local",
+                "true",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        _RCLONE_AUTH_PROC = proc
+
+    url_box: Dict[str, str] = {"url": "", "log": ""}
+    found_ev = threading.Event()
+
+    def _reader() -> None:
+        assert proc.stdout is not None
+        try:
+            for line in proc.stdout:
+                url_box["log"] += line
+                m = re.search(r"(http://127\.0\.0\.1:\d+/auth\S*)", line)
+                if m and not url_box["url"]:
+                    url_box["url"] = m.group(1).strip()
+                    found_ev.set()
+        except Exception:
+            pass
+        finally:
+            found_ev.set()
+
+    threading.Thread(target=_reader, daemon=True).start()
+
+    def _watchdog() -> None:
+        try:
+            proc.wait(timeout=240)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    threading.Thread(target=_watchdog, daemon=True).start()
+
+    found_ev.wait(timeout=12.0)
+    if not url_box["url"]:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Impossible d'initialiser la connexion Google Drive : {url_box['log'][:240]}",
+        )
+    return {"auth_url": url_box["url"], "status": "waiting_browser"}
+
+
+@router.delete("/api/drive/rclone/disconnect")
+def disconnect_drive_rclone():
+    rclone = resolve_rclone_bin()
+    if rclone:
+        subprocess.run(
+            [rclone, "config", "delete", "clippulse_gdrive"],
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+    return load_drive_config(STORAGE_DIR)
 
 
 @router.post("/api/clips/export-pack")

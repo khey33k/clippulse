@@ -780,9 +780,35 @@ function mapDriveConfigFromApi(data: Record<string, any>): DriveExportConfig {
       : [],
     googleApiConnected: Boolean(data.google_api_connected),
     googleOauthClientConfigured: Boolean(data.google_oauth_client_configured),
+    rcloneInstalled: Boolean(data.rclone_installed),
+    rcloneRemote: String(data.rclone_remote || ""),
     activeMode: (data.active_mode || "none") as DriveExportConfig["activeMode"],
     ready: Boolean(data.ready),
   };
+}
+
+export async function connectGoogleDriveQuick(): Promise<{ authUrl: string }> {
+  const res = await apiFetch(buildApiUrl("/api/drive/rclone/connect"), {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(
+      extractErrorMessage(err, "Impossible de lancer la connexion Google Drive")
+    );
+  }
+  const data = await res.json();
+  return { authUrl: String(data.auth_url || "") };
+}
+
+export async function disconnectGoogleDriveQuick(): Promise<DriveExportConfig> {
+  const res = await apiFetch(buildApiUrl("/api/drive/rclone/disconnect"), {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    throw new Error("Impossible de déconnecter Google Drive");
+  }
+  return mapDriveConfigFromApi(await res.json());
 }
 
 export async function fetchDriveConfig(): Promise<DriveExportConfig | null> {

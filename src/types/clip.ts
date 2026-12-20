@@ -345,13 +345,15 @@ export interface DriveExportConfig {
   detectedCloudDirs: DetectedCloudDir[];
   googleApiConnected: boolean;
   googleOauthClientConfigured: boolean;
-  activeMode: "google_api" | "local_sync" | "none";
+  rcloneInstalled?: boolean;
+  rcloneRemote?: string;
+  activeMode: "google_api" | "rclone" | "local_sync" | "none";
   ready: boolean;
 }
 
 export interface DriveExportResult {
   status: string;
-  method: "google_api" | "local_sync";
+  method: "google_api" | "rclone" | "local_sync";
   folderName: string;
   folderId?: string;
   folderPath?: string;
