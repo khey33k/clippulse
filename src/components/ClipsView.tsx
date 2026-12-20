@@ -2,27 +2,47 @@ import { useEffect, useRef, useState } from "react";
 import {
   CalendarClock,
   Check,
+  CheckSquare,
   Clock,
+  CloudUpload,
   Copy,
   Download,
+  ExternalLink,
   Flame,
+  FolderArchive,
   Image as ImageIcon,
+  Loader2,
   Music2,
   Pause,
   Pencil,
   Play,
   QrCode,
+  RefreshCw,
   Share2,
   Smartphone,
   Sparkles,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
 import { ClipEditorModal } from "@/components/ClipEditorModal";
 import { MUSIC_TRACKS } from "@/data/demoData";
-import { getClipCoverUrl, getClipDownloadUrl, getClipQrUrl } from "@/lib/api";
+import {
+  downloadBatchPackZip,
+  exportClipsToDrive,
+  getClipCoverUrl,
+  getClipDownloadUrl,
+  getClipPackUrl,
+  getClipQrUrl,
+  regenerateClipCover,
+} from "@/lib/api";
 import { playMusicPreview, stopMusicPreview } from "@/lib/audioPreview";
-import { ClipItem, EditClipPayload } from "@/types/clip";
+import {
+  ClipItem,
+  CoverStyle,
+  DriveExportResult,
+  EditClipPayload,
+} from "@/types/clip";
 
 interface ClipsViewProps {
   clips: ClipItem[];
@@ -30,6 +50,9 @@ interface ClipsViewProps {
   onEditClip: (id: string, payload: EditClipPayload) => Promise<void>;
   onScheduleClip: (clip: ClipItem) => void;
   onGoCreate: () => void;
+  onClipUpdated?: (clip: ClipItem) => void;
+  onOpenSettings?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 function formatSec(sec: number): string {
@@ -50,10 +73,29 @@ export function ClipsView({
   onEditClip,
   onScheduleClip,
   onGoCreate,
+  onClipUpdated,
+  onOpenSettings,
+  onNotify,
 }: ClipsViewProps) {
   const [selectedClip, setSelectedClip] = useState<ClipItem | null>(null);
   const [editingClip, setEditingClip] = useState<ClipItem | null>(null);
   const [qrClip, setQrClip] = useState<ClipItem | null>(null);
+  const [coverModalClip, setCoverModalClip] = useState<ClipItem | null>(null);
+  const [coverHeadline, setCoverHeadline] = useState("");
+  const [coverStyle, setCoverStyle] = useState<CoverStyle>("cinema");
+  const [regeneratingCover, setRegeneratingCover] = useState(false);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState<string>("");
+
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [exportingZip, setExportingZip] = useState(false);
+  const [exportingDriveId, setExportingDriveId] = useState<string | null>(null);
+  const [driveBanner, setDriveBanner] = useState<{
+    type: "success" | "error";
+    text: string;
+    result?: DriveExportResult;
+    needsSetup?: boolean;
+  } | null>(null);
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<"score" | "recent">("recent");
   const [demoPlayingMusic, setDemoPlayingMusic] = useState(false);
@@ -87,7 +129,106 @@ export function ClipsView({
     if (editingClip && !clips.some((c) => c.id === editingClip.id)) {
       setEditingClip(null);
     }
-  }, [selectedClip, qrClip, editingClip, clips]);
+    if (coverModalClip) {
+      const latest = clips.find((c) => c.id === coverModalClip.id);
+      if (!latest) setCoverModalClip(null);
+      else if (latest !== coverModalClip) setCoverModalClip(latest);
+    }
+    setSelectedIds((prev) => prev.filter((id) => clips.some((c) => c.id === id)));
+  }, [selectedClip, qrClip, editingClip, coverModalClip, clips]);
+
+  const realClips = clips.filter((c) => !c.isDemo);
+
+  const openCoverModal = (clip: ClipItem) => {
+    setCoverModalClip(clip);
+    setCoverHeadline(clip.hookText || clip.title);
+    setCoverStyle("cinema");
+    setCoverPreviewUrl(clip.coverUrl || getClipCoverUrl(clip.id));
+  };
+
+  const handleRegenerateCover = async () => {
+    if (!coverModalClip) return;
+    setRegeneratingCover(true);
+    try {
+      const res = await regenerateClipCover(
+        coverModalClip.id,
+        coverHeadline,
+        coverStyle
+      );
+      setCoverPreviewUrl(res.coverUrl);
+      onClipUpdated?.(res.clip);
+      onNotify?.("Miniature 9:16 régénérée !");
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : "Erreur lors de la régénération"
+      );
+    } finally {
+      setRegeneratingCover(false);
+    }
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleSelectAll = () => {
+    if (selectedIds.length === realClips.length && realClips.length > 0) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(realClips.map((c) => c.id));
+    }
+  };
+
+  const handleDownloadBatchZip = async (ids: string[], packName?: string) => {
+    if (ids.length === 0) return;
+    setExportingZip(true);
+    try {
+      await downloadBatchPackZip(ids, packName || "");
+      onNotify?.(
+        `Dossier prêt (${ids.length} vidéo${ids.length > 1 ? "s" : ""} + miniatures + descriptions) !`
+      );
+    } catch (err) {
+      setDriveBanner({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Impossible de télécharger le dossier ZIP.",
+      });
+    } finally {
+      setExportingZip(false);
+    }
+  };
+
+  const handleExportDrive = async (ids: string[], label = "", key = "batch") => {
+    if (ids.length === 0) return;
+    setExportingDriveId(key);
+    setDriveBanner(null);
+    try {
+      const res = await exportClipsToDrive(ids, label);
+      setDriveBanner({
+        type: "success",
+        text: `✓ Dossier envoyé dans Drive (${res.folderName}) : ${res.uploadedClips} vidéo${res.uploadedClips > 1 ? "s" : ""}, miniatures & descriptions (${res.filesCount} fichiers).`,
+        result: res,
+      });
+      onNotify?.("Dossier envoyé dans Google Drive !");
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Export Google Drive impossible.";
+      setDriveBanner({
+        type: "error",
+        text: msg,
+        needsSetup:
+          msg.toLowerCase().includes("moteur & app") ||
+          msg.toLowerCase().includes("non connecté") ||
+          msg.toLowerCase().includes("pas encore relié"),
+      });
+    } finally {
+      setExportingDriveId(null);
+    }
+  };
 
   const sortedClips = [...clips].sort((a, b) =>
     sortBy === "score"
@@ -181,77 +322,219 @@ export function ClipsView({
             Bibliothèque de Clips ({clips.length})
           </h2>
           <p className="text-xs text-zinc-400 lg:text-sm">
-            Clique sur <strong>Éditer</strong> sur n&apos;importe quelle vidéo
-            pour changer son titre, sa musique ou son découpage.
+            Chaque clip génère sa <strong>miniature 9:16</strong> et son{" "}
+            <strong>dossier complet</strong> (vidéo + miniature + description) prêt pour Google Drive.
           </p>
         </div>
-        <div className="flex rounded-2xl border border-white/10 bg-white/[0.04] p-1 text-xs">
-          <button
-            type="button"
-            onClick={() => setSortBy("score")}
-            className={`rounded-xl px-3 py-1.5 font-bold transition ${
-              sortBy === "score"
-                ? "bg-pulse-pink text-white shadow"
-                : "text-zinc-400"
-            }`}
-          >
-            Score FYP
-          </button>
-          <button
-            type="button"
-            onClick={() => setSortBy("recent")}
-            className={`rounded-xl px-3 py-1.5 font-bold transition ${
-              sortBy === "recent"
-                ? "bg-pulse-pink text-white shadow"
-                : "text-zinc-400"
-            }`}
-          >
-            Récents
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {realClips.length > 0 && (
+            <button
+              type="button"
+              onClick={handleToggleSelectAll}
+              className="inline-flex items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-bold text-zinc-200 transition hover:bg-white/10"
+            >
+              {selectedIds.length === realClips.length ? (
+                <CheckSquare className="h-3.5 w-3.5 text-pulse-cyan" />
+              ) : (
+                <Square className="h-3.5 w-3.5 text-zinc-400" />
+              )}
+              {selectedIds.length > 0
+                ? `${selectedIds.length} sélectionné${selectedIds.length > 1 ? "s" : ""}`
+                : "Sélectionner"}
+            </button>
+          )}
+          <div className="flex rounded-2xl border border-white/10 bg-white/[0.04] p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setSortBy("score")}
+              className={`rounded-xl px-3 py-1.5 font-bold transition ${
+                sortBy === "score"
+                  ? "bg-pulse-pink text-white shadow"
+                  : "text-zinc-400"
+              }`}
+            >
+              Score FYP
+            </button>
+            <button
+              type="button"
+              onClick={() => setSortBy("recent")}
+              className={`rounded-xl px-3 py-1.5 font-bold transition ${
+                sortBy === "recent"
+                  ? "bg-pulse-pink text-white shadow"
+                  : "text-zinc-400"
+              }`}
+            >
+              Récents
+            </button>
+          </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {sortedClips.map((clip) => (
-          <article
-            key={clip.id}
-            className="studio-card flex flex-col justify-between overflow-hidden rounded-3xl transition hover:border-white/20"
-          >
-            <div className="flex gap-3.5 p-4">
+      {/* Batch Folder / Google Drive Export Bar */}
+      {realClips.length > 0 && (
+        <div className="studio-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border-pulse-cyan/25 bg-gradient-to-r from-pulse-cyan/[0.07] via-[#11111B] to-emerald-500/[0.07] px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-white">
+              {selectedIds.length > 0
+                ? `Pack de ${selectedIds.length} clip${selectedIds.length > 1 ? "s" : ""} sélectionné${selectedIds.length > 1 ? "s" : ""}`
+                : `Exporter un dossier complet (Vidéo + Miniature 9:16 + Description)`}
+            </p>
+            <p className="text-[11px] text-zinc-400">
+              {selectedIds.length > 0
+                ? "Crée un dossier organisé avec chaque MP4, sa miniature JPG et sa description TikTok."
+                : "Coche plusieurs clips (ex. ta série Partie 1→5) ou exporte les 5 derniers en 1 clic."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={exportingZip}
+              onClick={() => {
+                const ids =
+                  selectedIds.length > 0
+                    ? selectedIds
+                    : sortedClips
+                        .filter((c) => !c.isDemo)
+                        .slice(0, 5)
+                        .map((c) => c.id);
+                handleDownloadBatchZip(ids);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/15 px-3.5 py-2 text-xs font-extrabold text-amber-200 transition hover:bg-amber-400/25 disabled:opacity-50"
+            >
+              {exportingZip ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FolderArchive className="h-3.5 w-3.5" />
+              )}
+              {selectedIds.length > 0
+                ? `Télécharger Dossier (${selectedIds.length})`
+                : "Dossier Top 5 (.zip)"}
+            </button>
+            <button
+              type="button"
+              disabled={exportingDriveId !== null}
+              onClick={() => {
+                const ids =
+                  selectedIds.length > 0
+                    ? selectedIds
+                    : sortedClips
+                        .filter((c) => !c.isDemo)
+                        .slice(0, 5)
+                        .map((c) => c.id);
+                handleExportDrive(ids, "", "batch");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-black shadow transition hover:bg-emerald-400 disabled:opacity-50"
+            >
+              {exportingDriveId === "batch" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CloudUpload className="h-3.5 w-3.5" />
+              )}
+              {selectedIds.length > 0
+                ? `Envoyer dans Drive (${selectedIds.length})`
+                : "Envoyer Top 5 dans Drive"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {driveBanner && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-xs ${
+            driveBanner.type === "error"
+              ? "border-red-500/35 bg-red-500/10 text-red-200"
+              : "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+          }`}
+        >
+          <span className="font-semibold">{driveBanner.text}</span>
+          <div className="flex items-center gap-2">
+            {driveBanner.result?.folderUrl && (
+              <a
+                href={driveBanner.result.folderUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-[11px] font-extrabold text-black hover:bg-emerald-400"
+              >
+                Ouvrir Google Drive
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+            {driveBanner.needsSetup && onOpenSettings && (
               <button
                 type="button"
-                onClick={() => setSelectedClip(clip)}
-                className="group relative aspect-[9/16] w-28 shrink-0 overflow-hidden rounded-2xl bg-black ring-1 ring-white/10"
+                onClick={onOpenSettings}
+                className="rounded-xl bg-white/15 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-white/25"
               >
-                <img
-                  src={clip.thumbnailUrl}
-                  alt={clip.title}
-                  className="h-full w-full object-cover opacity-85 transition duration-300 group-hover:scale-105"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-black/45" />
-
-                {clip.hookText && clip.titleOverlayMode !== "none" && (
-                  <div className="absolute left-1.5 right-1.5 top-2 rounded-md bg-pulse-pink/90 px-1.5 py-0.5 text-center text-[8px] font-black leading-tight text-white shadow">
-                    {clip.hookText}
-                  </div>
-                )}
-
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20 backdrop-blur-md transition group-hover:scale-110">
-                    <Play className="ml-0.5 h-5 w-5 fill-white text-white" />
-                  </div>
-                </div>
-
-                {clip.watermarkText && (
-                  <div className="absolute inset-x-0 bottom-5 text-center text-[7px] font-bold text-white/80 drop-shadow">
-                    {clip.watermarkText}
-                  </div>
-                )}
-
-                <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/80 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
-                  {Math.round(clip.duration)}s
-                </span>
+                Configurer Google Drive
               </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDriveBanner(null)}
+              className="rounded-lg p-1 text-white/60 hover:text-white"
+              aria-label="Fermer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {sortedClips.map((clip) => {
+          const isChecked = selectedIds.includes(clip.id);
+          return (
+          <article
+            key={clip.id}
+            className={`studio-card flex flex-col justify-between overflow-hidden rounded-3xl transition ${
+              isChecked
+                ? "border-pulse-cyan/60 ring-1 ring-pulse-cyan/40"
+                : "hover:border-white/20"
+            }`}
+          >
+            <div className="flex gap-3.5 p-4">
+              <div className="relative aspect-[9/16] w-28 shrink-0 overflow-hidden rounded-2xl bg-black ring-1 ring-white/10">
+                <button
+                  type="button"
+                  onClick={() => setSelectedClip(clip)}
+                  className="group relative h-full w-full"
+                >
+                  <img
+                    src={clip.coverUrl || clip.thumbnailUrl}
+                    alt={clip.title}
+                    className="h-full w-full object-cover opacity-90 transition duration-300 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/30" />
+
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-black/45 backdrop-blur-md ring-1 ring-white/25 transition group-hover:scale-110">
+                      <Play className="ml-0.5 h-5 w-5 fill-white text-white" />
+                    </div>
+                  </div>
+
+                  <span className="absolute bottom-1.5 right-1.5 rounded-md bg-black/80 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-white">
+                    {Math.round(clip.duration)}s
+                  </span>
+                </button>
+                {!clip.isDemo && (
+                  <button
+                    type="button"
+                    aria-label="Sélectionner ce clip"
+                    onClick={() => toggleSelect(clip.id)}
+                    className={`absolute left-1.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-lg backdrop-blur-md transition ${
+                      isChecked
+                        ? "bg-pulse-cyan text-black shadow"
+                        : "bg-black/60 text-white/80 hover:bg-black/85"
+                    }`}
+                  >
+                    {isChecked ? (
+                      <Check className="h-3.5 w-3.5 stroke-[3]" />
+                    ) : (
+                      <Square className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
 
               <div className="flex min-w-0 flex-1 flex-col justify-between">
                 <div>
@@ -283,6 +566,16 @@ export function ClipsView({
                       {clip.montageMode === "edit_core" && (
                         <span className="rounded-full bg-gradient-to-r from-pulse-pink/30 to-pulse-cyan/30 px-2 py-0.5 text-[9px] font-bold text-white">
                           Edit / Core
+                        </span>
+                      )}
+                      {clip.montageMode === "reportage_series" && (
+                        <span className="rounded-full bg-rose-500/25 px-2 py-0.5 text-[9px] font-bold text-rose-200">
+                          Série Reportage
+                        </span>
+                      )}
+                      {clip.montageMode === "satisfying_ball" && (
+                        <span className="rounded-full bg-cyan-500/25 px-2 py-0.5 text-[9px] font-bold text-cyan-200">
+                          Balle Satisfaisante
                         </span>
                       )}
                     </div>
@@ -445,28 +738,46 @@ export function ClipsView({
               </div>
 
               {!clip.isDemo && (
-                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
-                  <a
-                    href={getClipCoverUrl(clip.id)}
-                    download={`cover-${clip.id}.jpg`}
-                    className="inline-flex items-center gap-1 text-zinc-400 transition hover:text-amber-300"
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openCoverModal(clip)}
+                    className="flex items-center justify-center gap-1 rounded-xl border border-amber-400/30 bg-amber-400/10 py-1.5 text-[10px] font-bold text-amber-200 transition hover:bg-amber-400/20"
                   >
                     <ImageIcon className="h-3 w-3" />
-                    Télécharger Cover 9:16
+                    Miniature
+                  </button>
+                  <a
+                    href={getClipPackUrl(clip.id)}
+                    download={`${clip.id}-dossier.zip`}
+                    title="Télécharger le dossier complet (.zip) : vidéo + miniature 9:16 + description.txt"
+                    className="flex items-center justify-center gap-1 rounded-xl border border-white/15 bg-white/[0.06] py-1.5 text-[10px] font-bold text-white transition hover:bg-white/15"
+                  >
+                    <FolderArchive className="h-3 w-3 text-pulse-cyan" />
+                    Dossier (.zip)
                   </a>
                   <button
                     type="button"
-                    onClick={() => handleShare(clip)}
-                    className="inline-flex items-center gap-1 text-zinc-400 transition hover:text-white"
+                    disabled={exportingDriveId !== null}
+                    onClick={() =>
+                      handleExportDrive([clip.id], clip.title, clip.id)
+                    }
+                    title="Envoyer le dossier (vidéo + miniature + description) dans Google Drive"
+                    className="flex items-center justify-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/15 py-1.5 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
                   >
-                    <Share2 className="h-3 w-3" />
-                    Partager
+                    {exportingDriveId === clip.id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <CloudUpload className="h-3 w-3" />
+                    )}
+                    Drive
                   </button>
                 </div>
               )}
             </div>
           </article>
-        ))}
+          );
+        })}
       </div>
 
       {/* Pro Vertical 9:16 Player Modal */}
@@ -659,6 +970,168 @@ export function ClipsView({
                 <Download className="h-3.5 w-3.5" />
                 Télécharger MP4
               </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Miniature 9:16 Studio Preview & Customizer Modal */}
+      {coverModalClip && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-xl"
+          onClick={() => setCoverModalClip(null)}
+        >
+          <div
+            className="grid max-h-[92vh] w-full max-w-2xl grid-cols-1 gap-5 overflow-y-auto rounded-3xl border border-white/15 bg-[#10101A] p-5 shadow-2xl md:grid-cols-12"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-col items-center justify-center md:col-span-5">
+              <div className="relative aspect-[9/16] w-full max-w-[240px] overflow-hidden rounded-2xl bg-black ring-1 ring-white/15 shadow-2xl">
+                <img
+                  key={coverPreviewUrl}
+                  src={coverPreviewUrl}
+                  alt={`Miniature ${coverModalClip.title}`}
+                  className="h-full w-full object-cover"
+                />
+                {regeneratingCover && (
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/65 backdrop-blur-sm">
+                    <Loader2 className="h-8 w-8 animate-spin text-pulse-cyan" />
+                  </div>
+                )}
+              </div>
+              <p className="mt-2 text-[10px] text-zinc-400">
+                1080×1920 • Zone sûre grille profil TikTok 3:4
+              </p>
+            </div>
+
+            <div className="flex flex-col justify-between space-y-4 md:col-span-7">
+              <div>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-black text-white">
+                      Miniature 9:16 &amp; Pack Drive
+                    </h3>
+                    <p className="text-xs text-zinc-400">
+                      Personnalise le style ou le texte de ta miniature, puis télécharge le dossier complet.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Fermer"
+                    onClick={() => setCoverModalClip(null)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="mt-4 space-y-3">
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-bold text-zinc-300">
+                      Texte affiché sur la miniature
+                    </label>
+                    <input
+                      type="text"
+                      value={coverHeadline}
+                      onChange={(e) => setCoverHeadline(e.target.value)}
+                      placeholder="Ex: 70° DE PENTE : LA MORT EN FACE"
+                      className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-bold text-zinc-300">
+                      Style de miniature
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: "cinema", label: "Cinéma" },
+                          { id: "impact", label: "Impact Viral" },
+                          { id: "clean", label: "Épuré" },
+                        ] as { id: CoverStyle; label: string }[]
+                      ).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setCoverStyle(st.id)}
+                          className={`rounded-xl py-2 text-xs font-bold transition ${
+                            coverStyle === st.id
+                              ? "bg-pulse-cyan text-black shadow"
+                              : "border border-white/10 bg-black/40 text-zinc-300 hover:text-white"
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={regeneratingCover}
+                    onClick={handleRegenerateCover}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-pulse-cyan/40 bg-pulse-cyan/15 py-2.5 text-xs font-extrabold text-pulse-cyan transition hover:bg-pulse-cyan/25 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${regeneratingCover ? "animate-spin" : ""}`}
+                    />
+                    {regeneratingCover
+                      ? "Génération de la miniature..."
+                      : "Appliquer & régénérer la miniature"}
+                  </button>
+                </div>
+
+                <div className="mt-4 rounded-2xl border border-white/10 bg-black/40 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                    Description incluse dans description.txt
+                  </p>
+                  <p className="mt-1 line-clamp-3 text-xs text-zinc-200">
+                    {coverModalClip.captionText}
+                  </p>
+                  <p className="mt-1 truncate text-[11px] font-semibold text-pulse-cyan">
+                    {coverModalClip.hashtags.join(" ")}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <a
+                  href={getClipCoverUrl(coverModalClip.id)}
+                  download={`miniature-${coverModalClip.id}.jpg`}
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/15 py-2.5 text-xs font-extrabold text-amber-200 hover:bg-amber-400/25"
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  Miniature JPG
+                </a>
+                <a
+                  href={getClipPackUrl(coverModalClip.id)}
+                  download={`${coverModalClip.id}-dossier.zip`}
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-pulse-pink py-2.5 text-xs font-extrabold text-white shadow hover:bg-rose-500"
+                >
+                  <FolderArchive className="h-3.5 w-3.5" />
+                  Dossier (.zip)
+                </a>
+                <button
+                  type="button"
+                  disabled={exportingDriveId !== null}
+                  onClick={() =>
+                    handleExportDrive(
+                      [coverModalClip.id],
+                      coverModalClip.title,
+                      `modal-${coverModalClip.id}`
+                    )
+                  }
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500 py-2.5 text-xs font-extrabold text-black hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  {exportingDriveId === `modal-${coverModalClip.id}` ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CloudUpload className="h-3.5 w-3.5" />
+                  )}
+                  Envoyer Drive
+                </button>
+              </div>
             </div>
           </div>
         </div>

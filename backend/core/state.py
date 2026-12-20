@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -17,6 +18,7 @@ from services.music import ASSETS_MUSIC_DIR
 from services.retention_bg import ASSETS_RETENTION_DIR
 from services.scheduler import AutoPublishScheduler
 from services.security import sanitize_env_value
+from services.viral_pack import generate_clip_cover_jpg
 from services.youtube import (
     download_video,
     extract_video_id,
@@ -90,13 +92,66 @@ def _prune_old_jobs_locked(max_jobs: int = 80) -> None:
         JOBS.pop(jid, None)
 
 
+def ensure_clip_cover(
+    clip: ClipModel,
+    *,
+    force: bool = False,
+    style: str = "cinema",
+    custom_text: Optional[str] = None,
+) -> Path:
+    """Ensures a 1080x1920 vertical miniature JPG exists for the clip."""
+    cover_path = COVERS_DIR / f"{clip.id}_cover.jpg"
+    if not force and cover_path.exists() and cover_path.stat().st_size > 5000:
+        return cover_path
+    thumb_path = THUMBS_DIR / f"{clip.id}.jpg"
+    # Prefer clean raw source (no baked-in subtitles/banners/double watermark!) for crisp poster miniatures
+    clean_candidates = [
+        CLIP_SOURCES_DIR / f"{clip.id}_clean.mp4",
+        CLIP_SOURCES_DIR / f"{clip.id}.mp4",
+        CLIPS_DIR / f"{clip.id}.mp4",
+    ]
+    video_path = next(
+        (p for p in clean_candidates if p.exists() and p.stat().st_size > 20000),
+        None,
+    )
+    use_fallback_thumb = thumb_path if (video_path is None and thumb_path.exists()) else None
+    generate_clip_cover_jpg(
+        thumb_path=use_fallback_thumb,
+        video_path=video_path,
+        title=clip.title,
+        hook_text=clip.hook_text,
+        watermark_text=clip.watermark_text,
+        out_jpg=cover_path,
+        montage_mode=clip.montage_mode,
+        viral_score=clip.viral_score,
+        style=style,
+        custom_text=custom_text,
+    )
+    return cover_path
+
+
 def load_saved_clips() -> List[ClipModel]:
     with INDEX_LOCK:
         if not CLIPS_INDEX.exists():
             return []
         try:
             raw = json.loads(CLIPS_INDEX.read_text(encoding="utf-8"))
-            return [ClipModel(**item) for item in raw]
+            clips: List[ClipModel] = []
+            for item in raw:
+                c = ClipModel(**item)
+                if not c.cover_url:
+                    cov = COVERS_DIR / f"{c.id}_cover.jpg"
+                    c = c.model_copy(
+                        update={
+                            "cover_url": (
+                                f"/media/covers/{c.id}_cover.jpg"
+                                if cov.exists()
+                                else f"/api/clips/{c.id}/cover"
+                            )
+                        }
+                    )
+                clips.append(c)
+            return clips
         except Exception:
             return []
 
@@ -112,9 +167,20 @@ def save_clips_index(clips: List[ClipModel]) -> None:
 
 
 def append_clips(new_clips: List[ClipModel]) -> None:
+    enriched: List[ClipModel] = []
+    bust = int(time.time())
+    for c in new_clips:
+        cov_url = c.cover_url
+        try:
+            cov_path = ensure_clip_cover(c, force=True)
+            if cov_path.exists() and cov_path.stat().st_size > 2000:
+                cov_url = f"/media/covers/{c.id}_cover.jpg?v={bust}"
+        except Exception:
+            cov_url = cov_url or f"/api/clips/{c.id}/cover"
+        enriched.append(c.model_copy(update={"cover_url": cov_url}))
     with INDEX_LOCK:
         existing = load_saved_clips()
-        save_clips_index(new_clips + existing)
+        save_clips_index(enriched + existing)
 
 
 def register_job(job_id: str, job: JobResponse) -> None:

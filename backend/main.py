@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from core.state import (
     CLIPS_DIR,
+    COVERS_DIR,
     JOBS,
     SCHEDULER,
     STORAGE_DIR,
@@ -22,6 +23,7 @@ from core.state import (
 from routers.assets import delete_custom_music, router as assets_router
 from routers.clips import router as clips_router
 from routers.config import router as config_router
+from routers.drive import router as drive_router
 from routers.jobs import router as jobs_router
 from routers.schedule import router as schedule_router
 
@@ -33,10 +35,10 @@ app = FastAPI(title="ClipPulse Video Engine API", version="3.0.0")
 # IMPORTANT : enregistré AVANT CORSMiddleware afin que CORSMiddleware soit la
 # couche externe (LIFO Starlette) et ajoute bien Access-Control-Allow-Origin sur
 # les réponses 401 (indispensable pour Safari / Lovable).
-_PUBLIC_API_PATHS = {"/api/health"}
+_PUBLIC_API_PATHS = {"/api/health", "/api/drive/oauth/callback"}
 # Lecture seule, chargées via <img>/<a> (impossible d'envoyer un en-tête) et déjà
 # protégées par un identifiant de clip aléatoire, comme /media.
-_PUBLIC_MEDIA_API = re.compile(r"^/api/clips/[A-Za-z0-9_-]{3,64}/(download|qr|cover)$")
+_PUBLIC_MEDIA_API = re.compile(r"^/api/clips/[A-Za-z0-9_-]{3,64}/(download|qr|cover|pack)$")
 
 
 @app.middleware("http")
@@ -71,15 +73,17 @@ app.add_middleware(
 )
 
 
-# Seuls les clips et miniatures sont servis publiquement. Le reste de STORAGE_DIR
-# (youtube_cookies.txt, publish_config.json, index, cache…) n'est JAMAIS exposé.
+# Seuls les clips, miniatures et covers sont servis publiquement. Le reste de STORAGE_DIR
+# (youtube_cookies.txt, publish_config.json, drive_config.json, index, cache…) n'est JAMAIS exposé.
 app.mount("/media/clips", StaticFiles(directory=str(CLIPS_DIR)), name="media_clips")
 app.mount("/media/thumbs", StaticFiles(directory=str(THUMBS_DIR)), name="media_thumbs")
+app.mount("/media/covers", StaticFiles(directory=str(COVERS_DIR)), name="media_covers")
 
 app.include_router(config_router)
 app.include_router(assets_router)
 app.include_router(jobs_router)
 app.include_router(clips_router)
+app.include_router(drive_router)
 app.include_router(schedule_router)
 
 __all__ = [

@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  CloudUpload,
   Cpu,
   ExternalLink,
   Eye,
   EyeOff,
+  FolderOpen,
   Globe,
   HardDrive,
   KeyRound,
@@ -26,19 +28,27 @@ import {
   deleteCustomMusicFile,
   deleteYoutubeCookiesFile,
   fetchCustomMusicSlots,
+  fetchDriveConfig,
   fetchRetentionStatus,
   fetchStorageStats,
   getApiBaseUrl,
   getApiToken,
   saveAiApiKey,
+  saveDriveConfig,
   saveYoutubeCookiesBrowser,
   setApiBaseUrl,
   setApiToken,
+  startDriveOAuth,
   uploadCustomMusicFile,
   uploadRetentionVideoFile,
   uploadYoutubeCookiesFile,
 } from "@/lib/api";
-import { BackendHealth, CustomMusicSlot, StorageStats } from "@/types/clip";
+import {
+  BackendHealth,
+  CustomMusicSlot,
+  DriveExportConfig,
+  StorageStats,
+} from "@/types/clip";
 
 interface SettingsViewProps {
   health: BackendHealth;
@@ -81,15 +91,32 @@ export function SettingsView({
   } | null>(null);
   const [retentionMsg, setRetentionMsg] = useState<StatusBanner>(null);
 
+  // V3.5: Google Drive folder & OAuth export configuration
+  const [driveCfg, setDriveCfg] = useState<DriveExportConfig | null>(null);
+  const [driveFolderName, setDriveFolderName] = useState("clip.rd54");
+  const [driveFolderIdInput, setDriveFolderIdInput] = useState("");
+  const [driveLocalDirInput, setDriveLocalDirInput] = useState("");
+  const [driveClientId, setDriveClientId] = useState("");
+  const [driveClientSecret, setDriveClientSecret] = useState("");
+  const [savingDrive, setSavingDrive] = useState(false);
+  const [driveMsg, setDriveMsg] = useState<StatusBanner>(null);
+
   const loadStorage = async () => {
-    const [st, tr, ret] = await Promise.all([
+    const [st, tr, ret, drv] = await Promise.all([
       fetchStorageStats(),
       fetchCustomMusicSlots(),
       fetchRetentionStatus(),
+      fetchDriveConfig(),
     ]);
     if (st) setStorageStats(st);
     setCustomTracks(tr);
     if (ret) setRetentionInfo(ret);
+    if (drv) {
+      setDriveCfg(drv);
+      setDriveFolderName(drv.folderName || "clip.rd54");
+      setDriveFolderIdInput(drv.driveFolderId || "");
+      setDriveLocalDirInput(drv.localSyncDir || drv.effectiveLocalDir || "");
+    }
   };
 
   useEffect(() => {
@@ -276,6 +303,74 @@ export function SettingsView({
       });
     } finally {
       setSavingKey(false);
+    }
+  };
+
+  const handleSaveDrive = async (overrides?: {
+    localSyncDir?: string;
+    clearGoogleTokens?: boolean;
+  }) => {
+    setSavingDrive(true);
+    setDriveMsg(null);
+    try {
+      const next = await saveDriveConfig({
+        folderName: driveFolderName,
+        driveFolderId: driveFolderIdInput,
+        localSyncDir:
+          overrides?.localSyncDir !== undefined
+            ? overrides.localSyncDir
+            : driveLocalDirInput,
+        googleClientId: driveClientId.trim() || undefined,
+        googleClientSecret: driveClientSecret.trim() || undefined,
+        clearGoogleTokens: overrides?.clearGoogleTokens,
+      });
+      setDriveCfg(next);
+      setDriveFolderName(next.folderName);
+      setDriveFolderIdInput(next.driveFolderId);
+      setDriveLocalDirInput(next.localSyncDir || next.effectiveLocalDir);
+      setDriveClientId("");
+      setDriveClientSecret("");
+      setDriveMsg({
+        type: "success",
+        text: next.ready
+          ? `✓ Export Drive actif (${next.activeMode === "google_api" ? "API Google Drive" : "Dossier synchronisé Mac"}) → ${next.folderName}`
+          : "Configuration enregistrée. Choisis un dossier synchronisé (Google Drive / iCloud) ou connecte l'API Google Drive.",
+      });
+    } catch (err) {
+      setDriveMsg({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Impossible d'enregistrer la configuration Google Drive.",
+      });
+    } finally {
+      setSavingDrive(false);
+    }
+  };
+
+  const handleConnectGoogleDriveOAuth = async () => {
+    setDriveMsg(null);
+    try {
+      if (driveClientId.trim() || driveClientSecret.trim()) {
+        await handleSaveDrive();
+      }
+      const { authUrl } = await startDriveOAuth();
+      if (authUrl) {
+        window.open(authUrl, "_blank", "noopener,noreferrer");
+        setDriveMsg({
+          type: "success",
+          text: "Fenêtre de connexion Google ouverte ! Valide l'accès puis clique sur Enregistrer pour actualiser le statut.",
+        });
+      }
+    } catch (err) {
+      setDriveMsg({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Impossible de démarrer la connexion Google Drive.",
+      });
     }
   };
 
@@ -496,6 +591,189 @@ export function SettingsView({
                 <CheckCircle2 className="h-4 w-4 shrink-0" />
               )}
               {cleanMsg.text}
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* V3.5: Export Google Drive (Dossier Vidéo + Miniature + Description) */}
+      {health.status === "ok" && (
+        <section className="studio-card space-y-4 rounded-3xl border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.06] via-[#11111B] to-pulse-cyan/[0.05] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
+                <CloudUpload className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-white">
+                  Export Google Drive (Dossier + Miniature 9:16 + Description)
+                </h3>
+                <p className="text-xs text-zinc-400">
+                  Envoie chaque clip dans un dossier propre (<code>video.mp4</code>,{" "}
+                  <code>miniature.jpg</code>, <code>description.txt</code>) directement dans ton Drive.
+                </p>
+              </div>
+            </div>
+            <span
+              className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+                driveCfg?.ready
+                  ? "bg-emerald-500/20 text-emerald-300"
+                  : "bg-amber-500/20 text-amber-200"
+              }`}
+            >
+              {driveCfg?.activeMode === "google_api"
+                ? "✓ API Google Drive active"
+                : driveCfg?.activeMode === "local_sync"
+                ? "✓ Dossier Cloud synchronisé"
+                : "Mode Pack .ZIP (Drive non lié)"}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-zinc-300">
+                Nom du dossier dans ton Drive
+              </label>
+              <input
+                type="text"
+                value={driveFolderName}
+                onChange={(e) => setDriveFolderName(e.target.value)}
+                placeholder="clip.rd54"
+                className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-bold text-zinc-300">
+                Lien ou ID du dossier Google Drive (optionnel)
+              </label>
+              <input
+                type="text"
+                value={driveFolderIdInput}
+                onChange={(e) => setDriveFolderIdInput(e.target.value)}
+                placeholder="https://drive.google.com/drive/folders/..."
+                className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Option 1: Mac Cloud Sync Folder (0 API setup) */}
+          <div className="rounded-2xl border border-white/10 bg-black/35 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-white">
+                <FolderOpen className="h-4 w-4 text-pulse-cyan" />
+                Méthode rapide Mac : dossier synchronisé (Google Drive Desktop / iCloud / OneDrive)
+              </p>
+            </div>
+            {driveCfg && driveCfg.detectedCloudDirs.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {driveCfg.detectedCloudDirs.map((d) => (
+                  <button
+                    key={d.path}
+                    type="button"
+                    onClick={() => {
+                      setDriveLocalDirInput(d.path);
+                      handleSaveDrive({ localSyncDir: d.path });
+                    }}
+                    className={`rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      driveLocalDirInput === d.path
+                        ? "bg-emerald-500 text-black"
+                        : "border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/15"
+                    }`}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <input
+              type="text"
+              value={driveLocalDirInput}
+              onChange={(e) => setDriveLocalDirInput(e.target.value)}
+              placeholder="Ex: /Users/reda/Library/CloudStorage/GoogleDrive-.../Mon Drive"
+              className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-pulse-cyan focus:outline-none"
+            />
+            <p className="text-[10px] text-zinc-400">
+              Astuce 0 config : installe l&apos;app gratuite <strong>Google Drive pour ordinateur</strong> sur Mac → ClipPulse détecte automatiquement <code>Mon Drive</code> et synchronise tes dossiers vers ton iPhone !
+            </p>
+          </div>
+
+          {/* Option 2: Direct Google Drive Cloud API (OAuth 2.0) */}
+          <details className="rounded-2xl border border-white/10 bg-black/30 p-3.5">
+            <summary className="cursor-pointer text-xs font-bold text-zinc-200">
+              Option avancée : Connexion directe API Google Drive (OAuth 2.0 — sans app Desktop)
+            </summary>
+            <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              <input
+                type="text"
+                value={driveClientId}
+                onChange={(e) => setDriveClientId(e.target.value)}
+                placeholder="Google OAuth Client ID"
+                className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+              />
+              <input
+                type="password"
+                value={driveClientSecret}
+                onChange={(e) => setDriveClientSecret(e.target.value)}
+                placeholder="Google OAuth Client Secret"
+                className="w-full rounded-xl border border-white/10 bg-black/50 px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
+              />
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleConnectGoogleDriveOAuth}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-black hover:bg-emerald-400"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Connecter Google Drive (OAuth)
+              </button>
+              {driveCfg?.googleApiConnected && (
+                <button
+                  type="button"
+                  onClick={() => handleSaveDrive({ clearGoogleTokens: true })}
+                  className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-bold text-red-300 hover:bg-red-500/20"
+                >
+                  Déconnecter API Drive
+                </button>
+              )}
+            </div>
+          </details>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={savingDrive}
+              onClick={() => handleSaveDrive()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2.5 text-xs font-extrabold text-black transition hover:bg-zinc-200 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${savingDrive ? "animate-spin" : ""}`} />
+              Enregistrer la config Drive
+            </button>
+            {driveCfg?.driveFolderId && (
+              <a
+                href={`https://drive.google.com/drive/folders/${driveCfg.driveFolderId}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300 hover:underline"
+              >
+                Ouvrir le dossier Drive
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
+
+          {driveMsg && (
+            <p
+              className={`flex items-center gap-1.5 text-xs font-semibold ${
+                driveMsg.type === "error" ? "text-red-400" : "text-emerald-300"
+              }`}
+            >
+              {driveMsg.type === "error" ? (
+                <AlertCircle className="h-4 w-4 shrink-0" />
+              ) : (
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+              )}
+              {driveMsg.text}
             </p>
           )}
         </section>

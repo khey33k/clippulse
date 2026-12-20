@@ -7,10 +7,12 @@ import shutil
 import time
 import uuid
 from pathlib import Path
-from typing import List
+from typing import List, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from core.state import (
     CACHE_DIR,
@@ -21,6 +23,7 @@ from core.state import (
     THUMBS_DIR,
     WORK_DIR,
     ensure_cached_source,
+    ensure_clip_cover,
     is_complete_av_file,
     load_saved_clips,
     save_clips_index,
@@ -28,17 +31,29 @@ from core.state import (
 )
 from models import EditClipRequest, TranscriptSegment
 from services.core_editor import recomposite_special_clip
+from services.drive_export import build_clip_pack_zip_file
 from services.editor import render_tiktok_clip
 from services.retention_bg import resolve_retention_bg_video
 from services.viral_pack import (
     detect_lan_ip,
     generate_ab_hooks,
-    generate_clip_cover_jpg,
     generate_qr_png_bytes,
 )
 from services.youtube import extract_video_id
 
 router = APIRouter(tags=["clips"])
+
+
+class RegenerateCoverRequest(BaseModel):
+    headline: str = ""
+    style: Literal["cinema", "impact", "clean"] = "cinema"
+
+
+def _unlink_silent(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 @router.get("/api/clips")
@@ -95,25 +110,69 @@ def create_clip_ab_hooks(clip_id: str):
 
 
 @router.get("/api/clips/{clip_id}/cover")
-def get_clip_cover(clip_id: str):
+def get_clip_cover(
+    clip_id: str,
+    style: str = Query(default="cinema"),
+    refresh: bool = Query(default=False),
+):
     validate_clip_id(clip_id)
     clips = load_saved_clips()
     clip = next((c for c in clips if c.id == clip_id), None)
     if clip is None:
         raise HTTPException(status_code=404, detail="Clip introuvable")
-    thumb_path = THUMBS_DIR / f"{clip_id}.jpg"
-    cover_path = COVERS_DIR / f"{clip_id}_cover.jpg"
-    generate_clip_cover_jpg(
-        thumb_path=thumb_path if thumb_path.exists() else None,
-        title=clip.title,
-        hook_text=clip.hook_text,
-        watermark_text=clip.watermark_text,
-        out_jpg=cover_path,
+    cover_path = ensure_clip_cover(
+        clip,
+        force=refresh or style != "cinema",
+        style=style,
     )
     return FileResponse(
         path=str(cover_path),
         media_type="image/jpeg",
-        filename=f"cover-{clip_id}.jpg",
+        filename=f"miniature-{clip_id}.jpg",
+    )
+
+
+@router.post("/api/clips/{clip_id}/cover/regenerate")
+def regenerate_clip_cover(clip_id: str, req: RegenerateCoverRequest):
+    validate_clip_id(clip_id)
+    with INDEX_LOCK:
+        clips = load_saved_clips()
+        idx = next((i for i, c in enumerate(clips) if c.id == clip_id), None)
+        if idx is None:
+            raise HTTPException(status_code=404, detail="Clip introuvable")
+        clip = clips[idx]
+        ensure_clip_cover(
+            clip,
+            force=True,
+            style=req.style,
+            custom_text=req.headline.strip() or None,
+        )
+        bust = int(time.time())
+        cov_url = f"/media/covers/{clip_id}_cover.jpg?v={bust}"
+        updated = clip.model_copy(update={"cover_url": cov_url})
+        clips[idx] = updated
+        save_clips_index(clips)
+    return {"clip": updated.model_dump(), "cover_url": cov_url}
+
+
+@router.get("/api/clips/{clip_id}/pack")
+def download_clip_pack(clip_id: str):
+    """Downloads a ready-for-Drive folder (.zip) containing video.mp4 + miniature.jpg + description.txt."""
+    validate_clip_id(clip_id)
+    clips = load_saved_clips()
+    clip = next((c for c in clips if c.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+    mp4_path = CLIPS_DIR / f"{clip_id}.mp4"
+    if not mp4_path.exists():
+        raise HTTPException(status_code=404, detail="Fichier MP4 introuvable")
+    cover_path = ensure_clip_cover(clip, force=False)
+    zip_name, tmp_zip = build_clip_pack_zip_file(clip, mp4_path, cover_path)
+    return FileResponse(
+        path=str(tmp_zip),
+        media_type="application/zip",
+        filename=zip_name,
+        background=BackgroundTask(_unlink_silent, tmp_zip),
     )
 
 
@@ -393,6 +452,14 @@ def edit_clip(clip_id: str, req: EditClipRequest):
                 "thumbnail_url": thumb_url,
             }
         )
+        try:
+            cov_path = ensure_clip_cover(updated, force=True)
+            if cov_path.exists():
+                updated = updated.model_copy(
+                    update={"cover_url": f"/media/covers/{clip_id}_cover.jpg?v={int(time.time())}"}
+                )
+        except Exception:
+            pass
         latest_clips[latest_idx] = updated
         save_clips_index(latest_clips)
     return {"clip": updated.model_dump()}

@@ -320,6 +320,7 @@ class ClipModel(BaseModel):
     duration: float
     video_url: str
     thumbnail_url: str
+    cover_url: str = ""
     source_title: str
     source_url: str
     caption_text: str

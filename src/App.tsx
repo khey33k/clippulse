@@ -844,6 +844,13 @@ export default function App() {
               onEditClip={handleEditClip}
               onScheduleClip={handleScheduleClip}
               onGoCreate={() => setActiveTab("create")}
+              onClipUpdated={(updated) =>
+                setClips((prev) =>
+                  prev.map((c) => (c.id === updated.id ? updated : c))
+                )
+              }
+              onOpenSettings={() => setActiveTab("settings")}
+              onNotify={showToast}
             />
           )}
 

@@ -4,7 +4,10 @@ import {
   ClipGenerationConfig,
   ClipItem,
   CoreAudioStatus,
+  CoverStyle,
   CustomMusicSlot,
+  DriveExportConfig,
+  DriveExportResult,
   EditClipPayload,
   EditCoreConfig,
   JobStatus,
@@ -169,6 +172,8 @@ function mapClipFromApi(raw: Record<string, any>): ClipItem {
     videoUrl: resolveMediaUrl(raw.video_url || raw.videoUrl || null),
     thumbnailUrl:
       resolveMediaUrl(raw.thumbnail_url || raw.thumbnailUrl || "") || "",
+    coverUrl:
+      resolveMediaUrl(raw.cover_url || raw.coverUrl || null) || undefined,
     sourceTitle: raw.source_title || raw.sourceTitle || "YouTube",
     sourceUrl: raw.source_url || raw.sourceUrl || "",
     captionText: raw.caption_text || raw.captionText || "",
@@ -694,8 +699,13 @@ export async function generateClipAbHooks(
   };
 }
 
-export function getClipCoverUrl(clipId: string): string {
-  return buildApiUrl(`/api/clips/${clipId}/cover`);
+export function getClipCoverUrl(clipId: string, style?: CoverStyle): string {
+  const qs = style && style !== "cinema" ? `?style=${encodeURIComponent(style)}` : "";
+  return buildApiUrl(`/api/clips/${clipId}/cover${qs}`);
+}
+
+export function getClipPackUrl(clipId: string): string {
+  return buildApiUrl(`/api/clips/${clipId}/pack`);
 }
 
 export function getClipQrUrl(clipId: string): string {
@@ -704,6 +714,156 @@ export function getClipQrUrl(clipId: string): string {
 
 export function getClipDownloadUrl(clipId: string): string {
   return buildApiUrl(`/api/clips/${clipId}/download`);
+}
+
+export async function regenerateClipCover(
+  clipId: string,
+  headline: string,
+  style: CoverStyle = "cinema"
+): Promise<{ clip: ClipItem; coverUrl: string }> {
+  const res = await apiFetch(buildApiUrl(`/api/clips/${clipId}/cover/regenerate`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ headline, style }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Impossible de régénérer la miniature"));
+  }
+  const data = await res.json();
+  const mapped = mapClipFromApi(data.clip);
+  return {
+    clip: mapped,
+    coverUrl: mapped.coverUrl || resolveMediaUrl(data.cover_url || null) || getClipCoverUrl(clipId),
+  };
+}
+
+export async function downloadBatchPackZip(
+  clipIds: string[],
+  packName = ""
+): Promise<void> {
+  const res = await apiFetch(buildApiUrl("/api/clips/export-pack"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ clip_ids: clipIds, pack_name: packName }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Impossible de créer le dossier ZIP"));
+  }
+  const blob = await res.blob();
+  const cd = res.headers.get("content-disposition") || "";
+  const match = cd.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || `ClipPulse_Pack_${clipIds.length}_clips.zip`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function mapDriveConfigFromApi(data: Record<string, any>): DriveExportConfig {
+  return {
+    folderName: String(data.folder_name || "clip.rd54"),
+    driveFolderId: String(data.drive_folder_id || ""),
+    localSyncDir: String(data.local_sync_dir || ""),
+    effectiveLocalDir: String(data.effective_local_dir || ""),
+    detectedCloudDirs: Array.isArray(data.detected_cloud_dirs)
+      ? data.detected_cloud_dirs.map((d: Record<string, any>) => ({
+          provider: String(d.provider || ""),
+          label: String(d.label || ""),
+          path: String(d.path || ""),
+        }))
+      : [],
+    googleApiConnected: Boolean(data.google_api_connected),
+    googleOauthClientConfigured: Boolean(data.google_oauth_client_configured),
+    activeMode: (data.active_mode || "none") as DriveExportConfig["activeMode"],
+    ready: Boolean(data.ready),
+  };
+}
+
+export async function fetchDriveConfig(): Promise<DriveExportConfig | null> {
+  try {
+    const res = await apiFetch(buildApiUrl("/api/config/drive"));
+    if (!res.ok) return null;
+    return mapDriveConfigFromApi(await res.json());
+  } catch {
+    return null;
+  }
+}
+
+export async function saveDriveConfig(payload: {
+  folderName?: string;
+  driveFolderId?: string;
+  localSyncDir?: string;
+  googleClientId?: string;
+  googleClientSecret?: string;
+  googleAccessToken?: string;
+  clearGoogleTokens?: boolean;
+}): Promise<DriveExportConfig> {
+  const res = await apiFetch(buildApiUrl("/api/config/drive"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      folder_name: payload.folderName,
+      drive_folder_id: payload.driveFolderId,
+      local_sync_dir: payload.localSyncDir,
+      google_client_id: payload.googleClientId,
+      google_client_secret: payload.googleClientSecret,
+      google_access_token: payload.googleAccessToken,
+      clear_google_tokens: payload.clearGoogleTokens ?? false,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Impossible d'enregistrer la config Google Drive"));
+  }
+  return mapDriveConfigFromApi(await res.json());
+}
+
+export async function startDriveOAuth(): Promise<{
+  authUrl: string;
+  redirectUri: string;
+}> {
+  const res = await apiFetch(buildApiUrl("/api/drive/oauth/start"));
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Impossible de lancer la connexion Google Drive"));
+  }
+  const data = await res.json();
+  return {
+    authUrl: String(data.auth_url || ""),
+    redirectUri: String(data.redirect_uri || ""),
+  };
+}
+
+export async function exportClipsToDrive(
+  clipIds: string[],
+  folderLabel = ""
+): Promise<DriveExportResult> {
+  const res = await apiFetch(buildApiUrl("/api/clips/export-drive"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ clip_ids: clipIds, folder_label: folderLabel }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Export Google Drive impossible"));
+  }
+  const data = await res.json();
+  return {
+    status: String(data.status || "ok"),
+    method: (data.method || "local_sync") as DriveExportResult["method"],
+    folderName: String(data.folder_name || ""),
+    folderId: data.folder_id ? String(data.folder_id) : undefined,
+    folderPath: data.folder_path ? String(data.folder_path) : undefined,
+    folderUrl: data.folder_url ? String(data.folder_url) : undefined,
+    uploadedClips: Number(data.uploaded_clips ?? clipIds.length),
+    filesCount: Number(data.files_count ?? 0),
+  };
 }
 
 export async function fetchCustomMusicSlots(): Promise<CustomMusicSlot[]> {

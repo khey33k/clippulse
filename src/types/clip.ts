@@ -329,6 +329,37 @@ export interface ScoreBreakdown {
   pacing: number;
 }
 
+export type CoverStyle = "cinema" | "impact" | "clean";
+
+export interface DetectedCloudDir {
+  provider: string;
+  label: string;
+  path: string;
+}
+
+export interface DriveExportConfig {
+  folderName: string;
+  driveFolderId: string;
+  localSyncDir: string;
+  effectiveLocalDir: string;
+  detectedCloudDirs: DetectedCloudDir[];
+  googleApiConnected: boolean;
+  googleOauthClientConfigured: boolean;
+  activeMode: "google_api" | "local_sync" | "none";
+  ready: boolean;
+}
+
+export interface DriveExportResult {
+  status: string;
+  method: "google_api" | "local_sync";
+  folderName: string;
+  folderId?: string;
+  folderPath?: string;
+  folderUrl?: string;
+  uploadedClips: number;
+  filesCount: number;
+}
+
 export interface ClipItem {
   id: string;
   title: string;
@@ -340,6 +371,7 @@ export interface ClipItem {
   duration: number;
   videoUrl: string | null;
   thumbnailUrl: string;
+  coverUrl?: string;
   sourceTitle: string;
   sourceUrl: string;
   captionText: string;
