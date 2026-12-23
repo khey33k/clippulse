@@ -10,6 +10,7 @@ from core.state import get_job_by_id, register_job
 from models import (
     CreateEditCoreRequest,
     CreateJobRequest,
+    CreateMemeJobRequest,
     CreateMoraleJobRequest,
     CreateMusicBreakdownRequest,
     CreateReportageSeriesRequest,
@@ -19,6 +20,7 @@ from models import (
     JobResponse,
 )
 from pipelines.story_pipelines import (
+    run_meme_pov_pipeline,
     run_morale_pipeline,
     run_satisfying_pipeline,
     run_series_pipeline,
@@ -30,6 +32,7 @@ from pipelines.video_pipelines import (
     run_music_breakdown_pipeline,
     run_reportage_series_pipeline,
 )
+from services.meme_renderer import generate_meme_ideas
 from services.motion_explainer import generate_morale_ideas
 from services.story_engine import generate_story_ideas
 from services.trends import discover_viral_videos
@@ -45,6 +48,11 @@ def get_morale_ideas(category: str = Query(default="all")):
 @router.get("/api/story/ideas")
 def get_story_ideas(category: str = Query(default="all")):
     return {"ideas": generate_story_ideas(category=category)}
+
+
+@router.get("/api/meme/ideas")
+def get_meme_ideas(category: str = Query(default="all")):
+    return {"ideas": generate_meme_ideas(category=category)}
 
 
 @router.get("/api/trends")
@@ -264,6 +272,33 @@ def create_reportage_series_job(req: CreateReportageSeriesRequest):
     )
     threading.Thread(
         target=run_reportage_series_pipeline, args=(job_id, req), daemon=True
+    ).start()
+    return {"job_id": job_id}
+
+
+@router.post("/api/jobs/meme")
+def create_meme_job(req: CreateMemeJobRequest):
+    if shutil.which("ffmpeg") is None:
+        raise HTTPException(status_code=503, detail="ffmpeg non installé.")
+    if not req.media_1_id.strip() and not req.youtube_url_1.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Ajoute au moins une photo, une vidéo ou un lien YouTube pour créer ton mème.",
+        )
+
+    job_id = uuid.uuid4().hex[:12]
+    register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label="Initialisation du Studio Mème POV / Drôle...",
+            clips=[],
+        ),
+    )
+    threading.Thread(
+        target=run_meme_pov_pipeline, args=(job_id, req), daemon=True
     ).start()
     return {"job_id": job_id}
 

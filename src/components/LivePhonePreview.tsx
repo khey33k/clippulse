@@ -13,6 +13,7 @@ import {
   CaptionStyle,
   ClipGenerationConfig,
   FramingMode,
+  MemePovConfig,
   MontageMode,
 } from "@/types/clip";
 
@@ -35,6 +36,7 @@ interface LivePhonePreviewProps {
   reportageShowNextCta?: boolean;
   showProgressBar?: boolean;
   showFollowCta?: boolean;
+  memeConfig?: MemePovConfig;
 }
 
 const DEMO_WORDS = ["CE", "MOMENT", "VA", "PERCER", "LES", "POUR TOI"];
@@ -58,8 +60,10 @@ export function LivePhonePreview({
   reportageShowNextCta = true,
   showProgressBar = false,
   showFollowCta = false,
+  memeConfig,
 }: LivePhonePreviewProps) {
   const [activeWordIdx, setActiveWordIdx] = useState(0);
+  const [memeDropped, setMemeDropped] = useState(false);
   const [showSafeZone, setShowSafeZone] = useState(true);
 
   useEffect(() => {
@@ -68,6 +72,17 @@ export function LivePhonePreview({
     }, Math.round(620 / config.pacingSpeed));
     return () => window.clearInterval(id);
   }, [config.pacingSpeed]);
+
+  useEffect(() => {
+    if (montageMode !== "meme_pov" || memeConfig?.effectStyle === "classic") {
+      setMemeDropped(false);
+      return;
+    }
+    const id = window.setInterval(() => {
+      setMemeDropped((d) => !d);
+    }, 2200);
+    return () => window.clearInterval(id);
+  }, [montageMode, memeConfig?.effectStyle]);
 
   const effectiveUrl = overrideYoutubeUrl ?? config.youtubeUrl;
   const youtubeId = useMemo(() => extractYoutubeId(effectiveUrl), [effectiveUrl]);
@@ -153,7 +168,156 @@ export function LivePhonePreview({
         </div>
 
         <div className="relative aspect-[9/19.5] w-full overflow-hidden rounded-[2.35rem] bg-black">
-          {montageMode === "motion_2d" ? (
+          {montageMode === "meme_pov" && memeConfig ? (() => {
+            const yt1 = extractYoutubeId(memeConfig.youtubeUrl1);
+            const yt2 = extractYoutubeId(memeConfig.youtubeUrl2);
+            const fallbackImg1 =
+              "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=720&auto=format&fit=crop&q=80";
+            const fallbackImg2 =
+              "https://images.unsplash.com/photo-1531384441138-2736e62e0919?w=720&auto=format&fit=crop&q=80";
+            const src1 =
+              memeConfig.media1PreviewUrl ||
+              (yt1 ? `https://img.youtube.com/vi/${yt1}/hqdefault.jpg` : fallbackImg1);
+            const src2 =
+              memeConfig.media2PreviewUrl ||
+              (yt2 ? `https://img.youtube.com/vi/${yt2}/hqdefault.jpg` : src1 || fallbackImg2);
+            const isVideo1 =
+              Boolean(memeConfig.media1PreviewUrl) && memeConfig.media1Kind === "video";
+            const isVideo2 =
+              Boolean(memeConfig.media2PreviewUrl) && memeConfig.media2Kind === "video";
+            const isDrop = memeDropped && memeConfig.effectStyle !== "classic";
+            const applyRed =
+              isDrop &&
+              memeConfig.redRageFilter &&
+              (memeConfig.effectStyle === "drop_rage" ||
+                memeConfig.effectStyle === "split_reaction");
+            const rageStyle = applyRed
+              ? {
+                  filter:
+                    "contrast(2.1) saturate(3.2) sepia(0.85) hue-rotate(-52deg) brightness(1.05)",
+                }
+              : undefined;
+            const posClass =
+              memeConfig.textPosition === "top"
+                ? "top-16"
+                : memeConfig.textPosition === "bottom"
+                ? "bottom-28"
+                : "top-1/2 -translate-y-1/2";
+            const captionDisplay =
+              memeConfig.captionText.trim() ||
+              "ta eu le malheur de reveiller ta mere en plein milieu de la nuit";
+
+            return (
+              <div className="relative h-full w-full overflow-hidden bg-black">
+                {isDrop && memeConfig.effectStyle === "split_reaction" ? (
+                  <div className="flex h-full w-full flex-col" style={rageStyle}>
+                    <div className="h-1/2 w-full overflow-hidden border-b border-white/25">
+                      {isVideo1 ? (
+                        <video
+                          src={src1}
+                          muted
+                          loop
+                          autoPlay
+                          playsInline
+                          className="h-full w-full scale-110 object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={src1}
+                          alt="Réaction haut"
+                          className="h-full w-full scale-110 object-cover"
+                        />
+                      )}
+                    </div>
+                    <div className="h-1/2 w-full overflow-hidden">
+                      {isVideo2 ? (
+                        <video
+                          src={src2}
+                          muted
+                          loop
+                          autoPlay
+                          playsInline
+                          className="h-full w-full scale-110 object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={src2}
+                          alt="Réaction bas"
+                          className="h-full w-full scale-110 object-cover"
+                        />
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="h-full w-full" style={rageStyle}>
+                    {isDrop ? (
+                      isVideo2 ? (
+                        <video
+                          src={src2}
+                          muted
+                          loop
+                          autoPlay
+                          playsInline
+                          className="h-full w-full scale-110 object-cover transition-transform duration-300"
+                        />
+                      ) : (
+                        <img
+                          src={src2}
+                          alt="Drop"
+                          className="h-full w-full scale-110 object-cover transition-transform duration-300"
+                        />
+                      )
+                    ) : isVideo1 ? (
+                      <video
+                        src={src1}
+                        muted
+                        loop
+                        autoPlay
+                        playsInline
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <img
+                        src={src1}
+                        alt="Setup"
+                        className="h-full w-full object-cover"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* Phase indicator badge */}
+                {memeConfig.effectStyle !== "classic" && (
+                  <div className="absolute left-3 top-9 z-20 rounded-full border border-white/20 bg-black/70 px-2 py-0.5 text-[8px] font-black uppercase tracking-wider text-white backdrop-blur">
+                    {isDrop ? "🔥 AU DROP" : "AVANT"}
+                  </div>
+                )}
+
+                {/* Meme Caption Overlay */}
+                <div
+                  className={`pointer-events-none absolute inset-x-3 z-20 flex justify-center text-center ${posClass}`}
+                >
+                  {memeConfig.textStyle === "white_box" ? (
+                    <span className="inline-block rounded-lg bg-white/95 px-2.5 py-1 text-[12px] font-extrabold leading-snug text-zinc-950 shadow-lg">
+                      {captionDisplay}
+                    </span>
+                  ) : (
+                    <p
+                      className={`text-[13px] font-black leading-snug text-white ${
+                        memeConfig.textStyle === "impact" ? "uppercase" : ""
+                      }`}
+                      style={{
+                        textShadow:
+                          "-1.5px -1.5px 0 #000, 1.5px -1.5px 0 #000, -1.5px 1.5px 0 #000, 1.5px 1.5px 0 #000, 0 2px 4px rgba(0,0,0,0.95)",
+                      }}
+                    >
+                      {captionDisplay}
+                    </p>
+                  )}
+                </div>
+              </div>
+            );
+          })() : montageMode === "motion_2d" ? (
             <div
               className="relative h-full w-full"
               style={{
@@ -302,7 +466,7 @@ export function LivePhonePreview({
             </>
           )}
 
-          {montageMode === "satisfying_ball" ? null : montageMode === "reportage_series" ? (
+          {montageMode === "satisfying_ball" || montageMode === "meme_pov" ? null : montageMode === "reportage_series" ? (
             <div className="absolute inset-x-4 top-10 z-20 flex flex-col items-center gap-1.5">
               {reportageShowPartBadge && (
                 <div className="flex items-center gap-1.5 rounded-full border border-pulse-pink bg-zinc-950/90 px-3 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-neonPink">
@@ -349,6 +513,7 @@ export function LivePhonePreview({
 
           {montageMode !== "motion_2d" &&
             montageMode !== "satisfying_ball" &&
+            montageMode !== "meme_pov" &&
             effectiveCaptionStyle !== "none" && (
             <div className="absolute inset-x-4 bottom-24 z-20 flex flex-wrap items-center justify-center gap-1.5 px-2 text-center">
               {visibleTriplet.map((word, idx) => {

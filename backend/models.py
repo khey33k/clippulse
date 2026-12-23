@@ -38,7 +38,11 @@ MontageMode = Literal[
     "music_breakdown",
     "motion_2d",
     "satisfying_ball",
+    "meme_pov",
 ]
+MemeEffectStyle = Literal["drop_rage", "split_reaction", "flash_shake", "classic"]
+MemeTextPosition = Literal["center", "top", "bottom"]
+MemeTextStyle = Literal["tiktok_classic", "white_box", "impact"]
 ReportageArcMode = Literal["auto_ai", "topic_focus", "manual_start"]
 SatisfyingPalette = Literal[
     "lecomparo",
@@ -285,6 +289,33 @@ class CreateSatisfyingJobRequest(BaseModel):
     @field_validator("music_youtube_url")
     @classmethod
     def _validate_music_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=False)
+
+
+class CreateMemeJobRequest(BaseModel):
+    caption_text: str = Field(..., min_length=2, max_length=240)
+    media_1_id: str = ""
+    media_2_id: str = ""
+    youtube_url_1: str = ""
+    youtube_start_1: float = Field(default=0.0, ge=0.0, le=14400.0)
+    youtube_url_2: str = ""
+    youtube_start_2: float = Field(default=0.0, ge=0.0, le=14400.0)
+    effect_style: MemeEffectStyle = "drop_rage"
+    text_position: MemeTextPosition = "center"
+    text_style: MemeTextStyle = "tiktok_classic"
+    target_duration: float = Field(default=8.0, ge=4.0, le=20.0)
+    drop_ratio: float = Field(default=0.42, ge=0.2, le=0.75)
+    red_rage_filter: bool = True
+    bass_boost_drop: bool = True
+    music_preset: MusicPreset = "phonk_drive"
+    music_youtube_url: str = ""
+    audio_start_sec: float = Field(default=0.0, ge=0.0, le=600.0)
+    music_volume: float = Field(default=0.75, ge=0.0, le=1.0)
+    watermark_text: str = "@clip.rd54"
+
+    @field_validator("youtube_url_1", "youtube_url_2", "music_youtube_url")
+    @classmethod
+    def _validate_optional_yt(cls, value: str) -> str:
         return _check_youtube(value, required=False)
 
 

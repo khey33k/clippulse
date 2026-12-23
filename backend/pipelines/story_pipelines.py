@@ -16,6 +16,7 @@ from core.state import (
 )
 from models import (
     ClipModel,
+    CreateMemeJobRequest,
     CreateMoraleJobRequest,
     CreateSatisfyingJobRequest,
     CreateSeriesJobRequest,
@@ -538,6 +539,144 @@ def run_satisfying_pipeline(job_id: str, req: CreateSatisfyingJobRequest) -> Non
             status="failed",
             progress=100,
             step_label="Échec du rendu Balle Satisfaisante",
+            error=str(exc),
+        )
+    finally:
+        shutil.rmtree(job_work_dir, ignore_errors=True)
+
+
+def run_meme_pov_pipeline(job_id: str, req: CreateMemeJobRequest) -> None:
+    """Renders a viral funny POV / reaction meme 9:16 video from photos/videos or YouTube."""
+    from core.state import STORAGE_DIR, ensure_clip_cover
+    from services.meme_renderer import render_meme_pov_video, resolve_meme_media_path
+
+    job_work_dir = WORK_DIR / f"meme_{job_id}"
+    job_work_dir.mkdir(parents=True, exist_ok=True)
+    meme_media_dir = STORAGE_DIR / "meme_media"
+
+    try:
+        update_job(
+            job_id,
+            status="analyzing",
+            progress=12,
+            step_label="Préparation des médias de réaction...",
+        )
+
+        media_1: Optional[Path] = resolve_meme_media_path(meme_media_dir, req.media_1_id)
+        if media_1 is None and req.youtube_url_1.strip():
+            update_job(
+                job_id,
+                status="downloading",
+                progress=18,
+                step_label="Téléchargement du média 1 depuis YouTube...",
+            )
+            dl1 = download_youtube_video(req.youtube_url_1.strip(), CACHE_DIR)
+            media_1 = dl1.video_path
+
+        if media_1 is None or not media_1.exists():
+            raise RuntimeError(
+                "Ajoute au moins une photo, une vidéo ou un lien YouTube pour créer ton mème."
+            )
+
+        media_2: Optional[Path] = resolve_meme_media_path(meme_media_dir, req.media_2_id)
+        if media_2 is None and req.youtube_url_2.strip():
+            update_job(
+                job_id,
+                status="downloading",
+                progress=24,
+                step_label="Téléchargement du média 2 (Drop) depuis YouTube...",
+            )
+            dl2 = download_youtube_video(req.youtube_url_2.strip(), CACHE_DIR)
+            media_2 = dl2.video_path
+
+        custom_audio: Optional[Path] = None
+        if req.music_youtube_url.strip():
+            update_job(
+                job_id,
+                status="downloading",
+                progress=30,
+                step_label="Extraction du son TikTok depuis YouTube...",
+            )
+            custom_audio = download_youtube_audio(req.music_youtube_url.strip(), CACHE_DIR)
+
+        clip_id = f"meme-{uuid.uuid4().hex[:10]}"
+        out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
+        out_thumb = THUMBS_DIR / f"{clip_id}.jpg"
+
+        def _prog(pct: int, msg: str) -> None:
+            update_job(job_id, status="rendering", progress=pct, step_label=msg)
+
+        render_meme_pov_video(
+            caption_text=req.caption_text.strip(),
+            media_1=media_1,
+            media_2=media_2,
+            output_mp4=out_mp4,
+            work_dir=job_work_dir,
+            effect_style=req.effect_style,
+            text_position=req.text_position,
+            text_style=req.text_style,
+            target_duration=req.target_duration,
+            drop_ratio=req.drop_ratio,
+            red_rage_filter=req.red_rage_filter,
+            bass_boost_drop=req.bass_boost_drop,
+            music_preset=req.music_preset,
+            custom_audio_path=custom_audio,
+            audio_start_sec=req.audio_start_sec,
+            music_volume=req.music_volume,
+            watermark_text=req.watermark_text,
+            start_1=req.youtube_start_1,
+            start_2=req.youtube_start_2,
+            on_progress=_prog,
+        )
+
+        # Extract crisp thumbnail near the drop/punchline
+        thumb_ts = min(max(0.5, req.target_duration * 0.6), max(0.5, req.target_duration - 0.5))
+        generate_thumbnail(out_mp4, out_thumb, at_sec=thumb_ts)
+
+        short_title = req.caption_text.strip()
+        if len(short_title) > 58:
+            short_title = short_title[:55].rstrip() + "..."
+
+        clip_item = ClipModel(
+            id=clip_id,
+            title=short_title,
+            hook_text=short_title.upper()[:48],
+            start_time=0.0,
+            end_time=float(req.target_duration),
+            duration=float(req.target_duration),
+            viral_score=96,
+            score_breakdown=ScoreBreakdown(hook=97, retention=96, emotion=98, pacing=95),
+            video_url=f"/media/clips/{clip_id}.mp4",
+            thumbnail_url=f"/media/thumbs/{clip_id}.jpg",
+            source_title="Mème POV / Réaction",
+            source_url=req.youtube_url_1.strip() or req.music_youtube_url.strip() or "",
+            caption_text=f"{req.caption_text.strip()} 😭💀",
+            hashtags=["#pov", "#humour", "#meme", "#relatable", "#pourtoi", "#fyp"],
+            reason="Format Mème POV court (relecture en boucle + drop réaction).",
+            transcript_excerpt=req.caption_text.strip(),
+            caption_style="none",
+            framing_mode="split_screen" if req.effect_style == "split_reaction" else "auto_9_16",
+            music_preset=req.music_preset,
+            watermark_text=req.watermark_text,
+            title_overlay_mode="none",
+            montage_mode="meme_pov",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        ensure_clip_cover(clip_item, style="impact")
+        append_clips([clip_item])
+        update_job(
+            job_id,
+            status="completed",
+            progress=100,
+            step_label="Ton Mème POV viral est prêt !",
+            clips=[clip_item],
+        )
+    except Exception as exc:
+        update_job(
+            job_id,
+            status="failed",
+            progress=100,
+            step_label="Échec du rendu Mème POV",
             error=str(exc),
         )
     finally:

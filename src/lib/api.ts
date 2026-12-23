@@ -17,6 +17,8 @@ import {
   FactoryQueueItem,
   FactoryQueueSnapshot,
   JobStatus,
+  MemeIdea,
+  MemePovConfig,
   MoraleGenerationConfig,
   MoraleIdea,
   MusicBreakdownConfig,
@@ -1639,4 +1641,78 @@ export async function checkAutopilotNow(): Promise<AutopilotSnapshot> {
   });
   if (!res.ok) throw new Error("Vérification impossible");
   return mapAutopilotSnapshot(await res.json());
+}
+
+export async function uploadMemeMedia(file: File): Promise<{
+  id: string;
+  filename: string;
+  kind: "image" | "video";
+  sizeMb: number;
+}> {
+  const form = new FormData();
+  form.append("file", file);
+  const res = await apiFetch(buildApiUrl("/api/assets/meme-media"), {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Upload photo/vidéo impossible."));
+  }
+  const data = await res.json();
+  return {
+    id: data.id,
+    filename: data.filename,
+    kind: data.kind === "video" ? "video" : "image",
+    sizeMb: Number(data.size_mb ?? 0),
+  };
+}
+
+export async function fetchMemeIdeas(category = "all"): Promise<MemeIdea[]> {
+  try {
+    const res = await apiFetch(
+      buildApiUrl(`/api/meme/ideas?category=${encodeURIComponent(category)}`)
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.ideas) ? data.ideas : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function startMemePovJob(
+  config: MemePovConfig
+): Promise<{ jobId: string }> {
+  const res = await apiFetch(buildApiUrl("/api/jobs/meme"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      caption_text: config.captionText.trim(),
+      media_1_id: config.media1Id,
+      media_2_id: config.media2Id,
+      youtube_url_1: config.youtubeUrl1.trim(),
+      youtube_start_1: config.youtubeStart1,
+      youtube_url_2: config.youtubeUrl2.trim(),
+      youtube_start_2: config.youtubeStart2,
+      effect_style: config.effectStyle,
+      text_position: config.textPosition,
+      text_style: config.textStyle,
+      target_duration: config.targetDuration,
+      drop_ratio: config.dropRatio,
+      red_rage_filter: config.redRageFilter,
+      bass_boost_drop: config.bassBoostDrop,
+      music_preset: config.musicPreset,
+      music_youtube_url: config.musicYoutubeUrl.trim(),
+      audio_start_sec: config.audioStartSec,
+      music_volume: config.musicVolume,
+      watermark_text: config.watermarkText.trim(),
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Impossible de lancer le mème."));
+  }
+  const data = await res.json();
+  return { jobId: data.job_id };
 }

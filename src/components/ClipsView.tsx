@@ -60,6 +60,7 @@ const MODE_FILTER_PILLS: Array<{ id: "all" | MontageMode; label: string }> = [
   { id: "reportage_series", label: "Série Reportage" },
   { id: "edit_core", label: "Edit / Core" },
   { id: "satisfying_ball", label: "Balle" },
+  { id: "meme_pov", label: "Mème POV" },
   { id: "story_voiceover", label: "Histoire" },
   { id: "motion_2d", label: "Morale 2D" },
   { id: "music_breakdown", label: "Décryptage" },
@@ -792,6 +793,11 @@ export function ClipsView({
                       {clip.montageMode === "satisfying_ball" && (
                         <span className="rounded-full bg-cyan-500/25 px-2 py-0.5 text-[9px] font-bold text-cyan-200">
                           Balle Satisfaisante
+                        </span>
+                      )}
+                      {clip.montageMode === "meme_pov" && (
+                        <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-[9px] font-bold text-amber-200">
+                          Mème POV 💀
                         </span>
                       )}
                     </div>

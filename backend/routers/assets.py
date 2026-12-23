@@ -1,14 +1,17 @@
 """Custom user audio (music presets & Edit/Core MP3) and split-screen retention video uploads."""
 
 from pathlib import Path
+import uuid
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 
-from core.state import ALLOWED_MUSIC_PRESETS
+from core.state import ALLOWED_MUSIC_PRESETS, STORAGE_DIR
 from services.core_editor import CUSTOM_CORE_STEM, get_custom_core_audio_path
 from services.music import ASSETS_MUSIC_DIR
 from services.retention_bg import get_custom_retention_path
 from services.security import read_upload_limited
+
+MEME_MEDIA_DIR = STORAGE_DIR / "meme_media"
 
 router = APIRouter(tags=["assets"])
 
@@ -130,6 +133,45 @@ async def upload_core_audio(file: UploadFile = File(...)):
     dest = ASSETS_MUSIC_DIR / f"{CUSTOM_CORE_STEM}{ext}"
     dest.write_bytes(data)
     return get_core_audio_status()
+
+
+@router.post("/api/assets/meme-media")
+async def upload_meme_media(file: UploadFile = File(...)):
+    ext = Path(file.filename or "media.jpg").suffix.lower()
+    image_exts = {".jpg", ".jpeg", ".png", ".webp"}
+    video_exts = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+    if ext not in image_exts and ext not in video_exts:
+        raise HTTPException(
+            status_code=400,
+            detail="Format accepté : JPG, PNG, WEBP, MP4, MOV ou WEBM.",
+        )
+    try:
+        data = await read_upload_limited(file, 80 * 1024 * 1024)
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail="Fichier trop lourd (max 80 Mo)."
+        )
+    if len(data) < 512:
+        raise HTTPException(status_code=400, detail="Fichier invalide ou vide.")
+
+    MEME_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+    # Keep storage tidy: prune oldest files beyond 60 uploads
+    existing = sorted(
+        (p for p in MEME_MEDIA_DIR.iterdir() if p.is_file()),
+        key=lambda p: p.stat().st_mtime,
+    )
+    for old in existing[:-60]:
+        old.unlink(missing_ok=True)
+
+    media_id = f"mm-{uuid.uuid4().hex[:12]}"
+    dest = MEME_MEDIA_DIR / f"{media_id}{ext}"
+    dest.write_bytes(data)
+    return {
+        "id": media_id,
+        "filename": Path(file.filename or dest.name).name,
+        "kind": "image" if ext in image_exts else "video",
+        "size_mb": round(len(data) / (1024**2), 2),
+    }
 
 
 @router.delete("/api/assets/core-audio")

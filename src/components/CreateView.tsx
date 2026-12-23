@@ -6,6 +6,7 @@ import {
   Eye,
   Factory,
   Film,
+  Laugh,
   Layers,
   Loader2,
   Orbit,
@@ -18,6 +19,7 @@ import { BestMomentsPanel } from "@/components/BestMomentsPanel";
 import { EditCorePanel } from "@/components/EditCorePanel";
 import { FactoryQueueModal } from "@/components/FactoryQueueModal";
 import { LivePhonePreview } from "@/components/LivePhonePreview";
+import { MemePovPanel } from "@/components/MemePovPanel";
 import { MoraleStudioPanel } from "@/components/MoraleStudioPanel";
 import { MusicBreakdownPanel } from "@/components/MusicBreakdownPanel";
 import { ReportageSeriesPanel } from "@/components/ReportageSeriesPanel";
@@ -28,6 +30,7 @@ import {
   ClipGenerationConfig,
   EditCoreConfig,
   JobStatus,
+  MemePovConfig,
   MontageMode,
   MoraleGenerationConfig,
   MusicBreakdownConfig,
@@ -48,6 +51,8 @@ interface CreateViewProps {
   onChangeEditCoreConfig: (next: EditCoreConfig) => void;
   satisfyingConfig: SatisfyingConfig;
   onChangeSatisfyingConfig: (next: SatisfyingConfig) => void;
+  memeConfig: MemePovConfig;
+  onChangeMemeConfig: (next: MemePovConfig) => void;
   storyConfig: StoryGenerationConfig;
   onChangeStoryConfig: (next: StoryGenerationConfig) => void;
   breakdownConfig: MusicBreakdownConfig;
@@ -95,6 +100,13 @@ const STUDIO_MODES = [
     badge: "Viral ASMR",
   },
   {
+    id: "meme_pov" as const,
+    title: "Mème POV / Drôle",
+    subtitle: "Phrase + Photo/Vidéo Drop",
+    icon: Laugh,
+    badge: "Humour 💀",
+  },
+  {
     id: "motion_2d" as const,
     title: "Morale 2D Animée",
     subtitle: "Style MoraleCachée 30fps",
@@ -128,6 +140,8 @@ export function CreateView({
   onChangeEditCoreConfig,
   satisfyingConfig,
   onChangeSatisfyingConfig,
+  memeConfig,
+  onChangeMemeConfig,
   storyConfig,
   onChangeStoryConfig,
   breakdownConfig,
@@ -205,6 +219,13 @@ export function CreateView({
     (reportageConfig.arcMode !== "topic_focus" ||
       Boolean(reportageConfig.focusTopic.trim()));
 
+  const memeReady =
+    Boolean(memeConfig.captionText.trim()) &&
+    (Boolean(memeConfig.media1Id) || Boolean(extractYoutubeId(memeConfig.youtubeUrl1))) &&
+    (!memeConfig.youtubeUrl2.trim() || Boolean(extractYoutubeId(memeConfig.youtubeUrl2))) &&
+    (!memeConfig.musicYoutubeUrl.trim() ||
+      Boolean(extractYoutubeId(memeConfig.musicYoutubeUrl)));
+
   const canGenerate =
     montageMode === "best_moments"
       ? Boolean(youtubeId) && retentionUrlOk
@@ -214,6 +235,8 @@ export function CreateView({
       ? editCoreReady
       : montageMode === "satisfying_ball"
       ? satisfyingReady
+      : montageMode === "meme_pov"
+      ? memeReady
       : montageMode === "story_voiceover"
       ? storyReady
       : montageMode === "motion_2d"
@@ -229,6 +252,8 @@ export function CreateView({
       ? `Créer l'Edit / Core (${editCoreConfig.clipCount} plans • ~${editCoreConfig.targetDuration}s)`
       : montageMode === "satisfying_ball"
       ? `Créer la Spirale (${satisfyingConfig.ringCount} anneaux • ${satisfyingConfig.targetDuration}s)`
+      : montageMode === "meme_pov"
+      ? `Créer le Mème POV (${memeConfig.targetDuration}s)`
       : montageMode === "story_voiceover"
       ? `Créer l'Histoire Animée (${storyConfig.targetDuration}s)`
       : montageMode === "motion_2d"
@@ -267,6 +292,8 @@ export function CreateView({
         ? editCoreConfig.watermarkText
         : montageMode === "satisfying_ball"
         ? satisfyingConfig.watermarkText
+        : montageMode === "meme_pov"
+        ? memeConfig.watermarkText
         : montageMode === "story_voiceover"
         ? storyConfig.watermarkText
         : montageMode === "motion_2d"
@@ -281,6 +308,8 @@ export function CreateView({
         ? editCoreConfig.targetDuration
         : montageMode === "satisfying_ball"
         ? satisfyingConfig.targetDuration
+        : montageMode === "meme_pov"
+        ? memeConfig.targetDuration
         : montageMode === "story_voiceover"
         ? storyConfig.targetDuration
         : montageMode === "motion_2d"
@@ -314,6 +343,7 @@ export function CreateView({
         : montageMode === "best_moments"
         ? config.followCta
         : false,
+    memeConfig,
   };
 
   const renderGenerateButton = () => (
@@ -517,6 +547,15 @@ export function CreateView({
             <SatisfyingStudioPanel
               config={satisfyingConfig}
               onChange={onChangeSatisfyingConfig}
+            />
+          )}
+
+          {montageMode === "meme_pov" && (
+            <MemePovPanel
+              config={memeConfig}
+              onChange={onChangeMemeConfig}
+              isBackendOnline={isBackendOnline}
+              onNotify={onNotify}
             />
           )}
 

@@ -65,6 +65,7 @@ MODE_LABELS_FR: Dict[str, str] = {
     "story_voiceover": "Histoire Voix-Off",
     "music_breakdown": "Décryptage Clip",
     "motion_2d": "Morale 2D",
+    "meme_pov": "Mème POV / Drôle",
 }
 
 

@@ -20,6 +20,7 @@ import {
   scheduleClipOnServer,
   startClipJob,
   startEditCoreJob,
+  startMemePovJob,
   startMoraleJob,
   startMusicBreakdownJob,
   startReportageSeriesJob,
@@ -36,6 +37,7 @@ import {
   EditClipPayload,
   EditCoreConfig,
   JobStatus,
+  MemePovConfig,
   MontageMode,
   MoraleGenerationConfig,
   MusicBreakdownConfig,
@@ -162,6 +164,34 @@ const DEFAULT_SATISFYING_CONFIG: SatisfyingConfig = {
   watermarkText: "@clip.rd",
 };
 
+const DEFAULT_MEME_CONFIG: MemePovConfig = {
+  captionText: "ta eu le malheur de reveiller ta mere en plein milieu de la nuit",
+  media1Id: "",
+  media1Name: "",
+  media1Kind: "",
+  media1PreviewUrl: "",
+  media2Id: "",
+  media2Name: "",
+  media2Kind: "",
+  media2PreviewUrl: "",
+  youtubeUrl1: "",
+  youtubeStart1: 0,
+  youtubeUrl2: "",
+  youtubeStart2: 0,
+  effectStyle: "split_reaction",
+  textPosition: "center",
+  textStyle: "tiktok_classic",
+  targetDuration: 8,
+  dropRatio: 0.42,
+  redRageFilter: true,
+  bassBoostDrop: true,
+  musicPreset: "phonk_drive",
+  musicYoutubeUrl: "",
+  audioStartSec: 0,
+  musicVolume: 0.75,
+  watermarkText: "@clip.rd54",
+};
+
 const DEFAULT_REPORTAGE_CONFIG: ReportageSeriesConfig = {
   youtubeUrl: "",
   partCount: 5,
@@ -210,6 +240,9 @@ export default function App() {
   );
   const [satisfyingConfig, setSatisfyingConfig] = useState<SatisfyingConfig>(
     DEFAULT_SATISFYING_CONFIG
+  );
+  const [memeConfig, setMemeConfig] = useState<MemePovConfig>(
+    DEFAULT_MEME_CONFIG
   );
   const [storyConfig, setStoryConfig] = useState<StoryGenerationConfig>(
     DEFAULT_STORY_CONFIG
@@ -435,6 +468,8 @@ export default function App() {
       const modeTitle =
         montageMode === "edit_core"
           ? editCoreConfig.coreTitle.trim() || "Edit / Core — Aperçu Démo"
+          : montageMode === "meme_pov"
+          ? memeConfig.captionText.trim() || "Mème POV — Aperçu Démo"
           : montageMode === "story_voiceover"
           ? storyConfig.topic.trim() || "Histoire Animée — Aperçu Démo"
           : montageMode === "motion_2d"
@@ -443,6 +478,8 @@ export default function App() {
       const modeDur =
         montageMode === "edit_core"
           ? editCoreConfig.targetDuration
+          : montageMode === "meme_pov"
+          ? memeConfig.targetDuration
           : montageMode === "story_voiceover"
           ? storyConfig.targetDuration
           : montageMode === "motion_2d"
@@ -510,6 +547,8 @@ export default function App() {
           ? await startEditCoreJob(editCoreConfig)
           : activeMode === "satisfying_ball"
           ? await startSatisfyingJob(satisfyingConfig)
+          : activeMode === "meme_pov"
+          ? await startMemePovJob(memeConfig)
           : activeMode === "story_voiceover"
           ? await startStoryJob(storyConfig)
           : activeMode === "motion_2d"
@@ -545,6 +584,8 @@ export default function App() {
                 ? "Ton Edit / Core viral est prêt !"
                 : activeMode === "satisfying_ball"
                 ? "Ta vidéo Balle Satisfaisante est prête !"
+                : activeMode === "meme_pov"
+                ? "Ton Mème POV viral est prêt !"
                 : activeMode === "story_voiceover"
                 ? "Ton histoire animée + voix off est prête !"
                 : activeMode === "motion_2d"
@@ -861,6 +902,8 @@ export default function App() {
                 onChangeEditCoreConfig={setEditCoreConfig}
                 satisfyingConfig={satisfyingConfig}
                 onChangeSatisfyingConfig={setSatisfyingConfig}
+                memeConfig={memeConfig}
+                onChangeMemeConfig={setMemeConfig}
                 storyConfig={storyConfig}
                 onChangeStoryConfig={setStoryConfig}
                 breakdownConfig={breakdownConfig}

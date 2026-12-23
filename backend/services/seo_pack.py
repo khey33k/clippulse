@@ -27,6 +27,7 @@ _MODE_KEYWORDS: Dict[str, List[str]] = {
     "story_voiceover": ["histoire", "storytime", "mystère"],
     "music_breakdown": ["décryptage clip", "analyse clip", "secrets cachés"],
     "motion_2d": ["morale", "mindset", "leçon de vie"],
+    "meme_pov": ["pov", "humour", "mème tiktok", "trop vrai", "drole"],
     "best_moments": ["interview", "moment fort", "clip viral"],
 }
 

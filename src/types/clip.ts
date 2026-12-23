@@ -30,9 +30,54 @@ export type MontageMode =
   | "reportage_series"
   | "edit_core"
   | "satisfying_ball"
+  | "meme_pov"
   | "story_voiceover"
   | "music_breakdown"
   | "motion_2d";
+
+export type MemeEffectStyle =
+  | "drop_rage"
+  | "split_reaction"
+  | "flash_shake"
+  | "classic";
+
+export type MemeTextPosition = "center" | "top" | "bottom";
+export type MemeTextStyle = "tiktok_classic" | "white_box" | "impact";
+
+export interface MemeIdea {
+  category: string;
+  caption: string;
+  hook: string;
+  style: MemeEffectStyle;
+}
+
+export interface MemePovConfig {
+  captionText: string;
+  media1Id: string;
+  media1Name: string;
+  media1Kind: "image" | "video" | "";
+  media1PreviewUrl: string;
+  media2Id: string;
+  media2Name: string;
+  media2Kind: "image" | "video" | "";
+  media2PreviewUrl: string;
+  youtubeUrl1: string;
+  youtubeStart1: number;
+  youtubeUrl2: string;
+  youtubeStart2: number;
+  effectStyle: MemeEffectStyle;
+  textPosition: MemeTextPosition;
+  textStyle: MemeTextStyle;
+  targetDuration: number;
+  dropRatio: number;
+  redRageFilter: boolean;
+  bassBoostDrop: boolean;
+  musicPreset: MusicPreset;
+  musicYoutubeUrl: string;
+  audioStartSec: number;
+  musicVolume: number;
+  watermarkText: string;
+}
 
 export type ReportageArcMode = "auto_ai" | "topic_focus" | "manual_start";
 
