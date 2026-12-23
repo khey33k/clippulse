@@ -1,5 +1,7 @@
 import {
   AbHookOption,
+  AutopilotChannel,
+  AutopilotSnapshot,
   BackendHealth,
   ClipGenerationConfig,
   ClipItem,
@@ -577,6 +579,8 @@ export async function startClipJob(
       subtitle_emojis: config.subtitleEmojis,
       auto_broll: config.autoBroll,
       seamless_loop: config.seamlessLoop,
+      progress_bar: config.progressBar,
+      follow_cta: config.followCta,
       retention_bg: config.retentionBg,
       retention_bg_url: config.retentionBgUrl,
     }),
@@ -1281,6 +1285,8 @@ export async function startReportageSeriesJob(
       subtitle_emojis: config.subtitleEmojis,
       auto_broll: config.autoBroll,
       seamless_loop: config.seamlessLoop,
+      progress_bar: config.progressBar,
+      follow_cta: config.followCta,
       music_preset: config.musicPreset,
       music_volume: config.musicVolume,
       music_auto_duck: config.musicAutoDuck,
@@ -1371,6 +1377,8 @@ function mapFactoryItem(raw: Record<string, any>): FactoryQueueItem {
     progress: Number(raw.progress ?? 0),
     stepLabel: String(raw.step_label || ""),
     clipIds: Array.isArray(raw.clip_ids) ? raw.clip_ids.map(String) : [],
+    scheduledCount: Number(raw.scheduled_count ?? 0),
+    source: raw.source ? String(raw.source) : "manual",
     driveExported: Boolean(raw.drive_exported),
     driveFolderName: String(raw.drive_folder_name || ""),
     driveFolderUrl: String(raw.drive_folder_url || ""),
@@ -1385,6 +1393,7 @@ function mapFactorySnapshot(data: Record<string, any>): FactoryQueueSnapshot {
   return {
     items: Array.isArray(data.items) ? data.items.map(mapFactoryItem) : [],
     running: Boolean(data.running),
+    paused: Boolean(data.paused),
     activeItemId: data.active_item_id ? String(data.active_item_id) : null,
     autoCleanupCacheGb: Number(data.auto_cleanup_cache_gb ?? 1.5),
     minFreeGb: Number(data.min_free_gb ?? 6.0),
@@ -1435,6 +1444,9 @@ export async function enqueueFactoryBatch(
         active_speaker: it.activeSpeaker,
         auto_broll: it.autoBroll,
         seamless_loop: it.seamlessLoop,
+        progress_bar: it.progressBar ?? false,
+        follow_cta: it.followCta ?? false,
+        auto_schedule: it.autoSchedule ?? false,
         auto_export_drive: it.autoExportDrive,
         organize_by_day: it.organizeByDay,
       })),
@@ -1472,6 +1484,31 @@ export async function clearFactoryQueue(): Promise<FactoryQueueSnapshot> {
   return mapFactorySnapshot(data.queue || data);
 }
 
+export async function setFactoryPaused(
+  paused: boolean
+): Promise<FactoryQueueSnapshot> {
+  const res = await apiFetch(buildApiUrl("/api/factory/pause"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ paused }),
+  });
+  if (!res.ok) throw new Error("Impossible de modifier l'état de la file");
+  return mapFactorySnapshot(await res.json());
+}
+
+export async function retryFactoryItem(
+  itemId: string
+): Promise<FactoryQueueSnapshot> {
+  const res = await apiFetch(buildApiUrl(`/api/factory/queue/${itemId}/retry`), {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Relance impossible"));
+  }
+  return mapFactorySnapshot(await res.json());
+}
+
 export async function triggerFactoryDiskGuard(): Promise<{
   freedMb: number;
   queue: FactoryQueueSnapshot;
@@ -1487,4 +1524,119 @@ export async function triggerFactoryDiskGuard(): Promise<{
     freedMb: Number(data.freed_mb ?? 0),
     queue: mapFactorySnapshot(data.queue || data),
   };
+}
+
+function mapAutopilotSnapshot(data: Record<string, any>): AutopilotSnapshot {
+  const channels: AutopilotChannel[] = Array.isArray(data.channels)
+    ? data.channels.map((c: Record<string, any>) => ({
+        id: String(c.id || ""),
+        channelUrl: String(c.channel_url || ""),
+        label: String(c.label || "Chaîne"),
+        mode: (c.mode || "best_moments") as AutopilotChannel["mode"],
+        clipCount: Number(c.clip_count ?? 3),
+        targetDuration: Number(c.target_duration ?? 40),
+        coverStyle: (c.cover_style || "mindset") as CoverStyle,
+        autoSchedule: Boolean(c.auto_schedule),
+        autoExportDrive: Boolean(c.auto_export_drive),
+        minDurationSec: Number(c.min_duration_sec ?? 240),
+        lastVideoId: String(c.last_video_id || ""),
+        lastVideoTitle: String(c.last_video_title || ""),
+        lastChecked: c.last_checked ? String(c.last_checked) : null,
+        lastEnqueuedAt: c.last_enqueued_at ? String(c.last_enqueued_at) : null,
+        lastError: c.last_error ? String(c.last_error) : null,
+      }))
+    : [];
+  return {
+    enabled: Boolean(data.enabled),
+    intervalHours: Number(data.interval_hours ?? 3),
+    maxPerDay: Number(data.max_per_day ?? 2),
+    enqueuedLast24h: Number(data.enqueued_last_24h ?? 0),
+    channels,
+    log: Array.isArray(data.log)
+      ? data.log.map((l: Record<string, any>) => ({
+          ts: String(l.ts || ""),
+          kind: String(l.kind || "info"),
+          text: String(l.text || ""),
+        }))
+      : [],
+  };
+}
+
+export async function fetchAutopilot(): Promise<AutopilotSnapshot | null> {
+  try {
+    const res = await apiFetch(buildApiUrl("/api/autopilot"));
+    if (!res.ok) return null;
+    return mapAutopilotSnapshot(await res.json());
+  } catch {
+    return null;
+  }
+}
+
+export async function updateAutopilotSettings(payload: {
+  enabled?: boolean;
+  intervalHours?: number;
+  maxPerDay?: number;
+}): Promise<AutopilotSnapshot> {
+  const res = await apiFetch(buildApiUrl("/api/autopilot/settings"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      enabled: payload.enabled,
+      interval_hours: payload.intervalHours,
+      max_per_day: payload.maxPerDay,
+    }),
+  });
+  if (!res.ok) throw new Error("Impossible de mettre à jour Autopilot");
+  return mapAutopilotSnapshot(await res.json());
+}
+
+export async function addAutopilotChannel(payload: {
+  url: string;
+  label?: string;
+  mode: AutopilotChannel["mode"];
+  clipCount: number;
+  targetDuration: number;
+  coverStyle: CoverStyle;
+  autoSchedule: boolean;
+  autoExportDrive: boolean;
+  processLatestNow?: boolean;
+}): Promise<AutopilotSnapshot> {
+  const res = await apiFetch(buildApiUrl("/api/autopilot/channels"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: payload.url.trim(),
+      label: payload.label?.trim() || "",
+      mode: payload.mode,
+      clip_count: payload.clipCount,
+      target_duration: payload.targetDuration,
+      cover_style: payload.coverStyle,
+      auto_schedule: payload.autoSchedule,
+      auto_export_drive: payload.autoExportDrive,
+      process_latest_now: payload.processLatestNow ?? false,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Impossible d'ajouter cette chaîne"));
+  }
+  return mapAutopilotSnapshot(await res.json());
+}
+
+export async function removeAutopilotChannel(
+  channelId: string
+): Promise<AutopilotSnapshot> {
+  const res = await apiFetch(buildApiUrl(`/api/autopilot/channels/${channelId}`), {
+    method: "DELETE",
+  });
+  if (!res.ok) throw new Error("Impossible de retirer cette chaîne");
+  return mapAutopilotSnapshot(await res.json());
+}
+
+export async function checkAutopilotNow(): Promise<AutopilotSnapshot> {
+  const res = await apiFetch(buildApiUrl("/api/autopilot/check-now"), {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Vérification impossible");
+  return mapAutopilotSnapshot(await res.json());
 }

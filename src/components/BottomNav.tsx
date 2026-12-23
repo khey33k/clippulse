@@ -38,7 +38,10 @@ export function BottomNav({
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-safe pt-2 lg:hidden">
-      <nav className="pointer-events-auto liquid-dock mx-auto flex max-w-md items-center justify-around rounded-[2rem] border border-white/[0.12] px-1.5 py-2">
+      <nav
+        aria-label="Navigation mobile"
+        className="pointer-events-auto liquid-dock mx-auto flex max-w-md items-center justify-around rounded-[2rem] border border-white/[0.14] px-1.5 py-2"
+      >
         {items.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -47,20 +50,20 @@ export function BottomNav({
               key={item.id}
               type="button"
               onClick={() => onChangeTab(item.id)}
-              className={`relative flex min-h-[46px] min-w-[60px] flex-col items-center justify-center gap-0.5 rounded-[1.35rem] px-2.5 py-1.5 transition-all duration-200 active:scale-95 ${
+              className={`relative flex min-h-[48px] min-w-[60px] flex-col items-center justify-center gap-0.5 rounded-[1.35rem] px-2.5 py-1.5 transition-all duration-200 active:scale-90 ${
                 active
-                  ? "bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
+                  ? "bg-gradient-to-b from-white/[0.14] to-white/[0.06] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_14px_rgba(0,0,0,0.35)]"
                   : "text-zinc-400 hover:text-zinc-200"
               }`}
             >
               <div className="relative flex items-center justify-center">
                 <Icon
-                  className={`h-[19px] w-[19px] transition ${
-                    active ? "text-pulse-cyan" : ""
+                  className={`h-[19px] w-[19px] transition-transform duration-200 ${
+                    active ? "scale-105 text-pulse-cyan drop-shadow-[0_0_8px_rgba(37,244,238,0.5)]" : ""
                   }`}
                 />
                 {item.badge !== undefined && item.badge > 0 && (
-                  <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-pulse-pink px-1 text-[9px] font-black text-white shadow">
+                  <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-gradient-to-r from-pulse-pink to-rose-500 px-1 text-[9px] font-black text-white shadow-[0_0_8px_rgba(254,44,85,0.5)]">
                     {item.badge > 99 ? "99+" : item.badge}
                   </span>
                 )}
@@ -81,6 +84,9 @@ export function BottomNav({
               >
                 {item.label}
               </span>
+              {active && (
+                <span className="absolute bottom-1 h-0.5 w-4 rounded-full bg-gradient-to-r from-pulse-pink to-pulse-cyan" />
+              )}
             </button>
           );
         })}

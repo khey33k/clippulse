@@ -810,7 +810,7 @@ def _build_series_overlays_png(
     outro_png: Optional[Path] = None
     if outro_cta_text.strip():
         clean_o = re.sub(
-            r"[^\w\s/•›>→\-!?.,:'’#À-ÖØ-öø-ÿŒœ]", "", outro_cta_text.strip()
+            r"[^\w\s/•›>→\-!?.,:'’#@À-ÖØ-öø-ÿŒœ]", "", outro_cta_text.strip()
         ).strip().upper()
         if clean_o:
             img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
@@ -877,6 +877,8 @@ def render_tiktok_clip(
     retention_bg_video: Optional[Path] = None,
     series_badge_text: str = "",
     outro_cta_text: str = "",
+    progress_bar: bool = False,
+    follow_cta: bool = False,
 ) -> Tuple[Path, Path, float]:
     """
     Renders a 1080x1920 (9:16) H.264/AAC TikTok-ready MP4 clip with FFmpeg:
@@ -888,6 +890,10 @@ def render_tiktok_clip(
     ffmpeg_bin = resolve_ffmpeg_bin()
     work_dir.mkdir(parents=True, exist_ok=True)
     effective_speed = max(1.0, min(1.25, pacing_speed))
+
+    if follow_cta and not outro_cta_text.strip():
+        wm_handle = re.sub(r"[^\w@._\-]", "", (watermark_text or "").strip())
+        outro_cta_text = f"ABONNE-TOI {wm_handle} ›" if wm_handle else "ABONNE-TOI ›"
 
     active_src = source_video
     active_start = max(0.0, float(start_time))
@@ -1214,6 +1220,19 @@ def render_tiktok_clip(
         outro_cta_input_idx = next_input_idx
         next_input_idx += 1
 
+    progress_input_idx: Optional[int] = None
+    if progress_bar:
+        cmd.extend(
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c=0xFE2C55:s={out_w}x10:r=30:d={final_duration + 1.0:.2f}",
+            ]
+        )
+        progress_input_idx = next_input_idx
+        next_input_idx += 1
+
     filter_parts = [base_filter]
     # Apply B-Roll BEFORE ASS/PIL subtitles so captions & watermark stay 100% crisp over B-roll!
     if broll_inputs:
@@ -1266,6 +1285,13 @@ def render_tiktok_clip(
             f"[{last_label}][scta_v]overlay=0:0:shortest=1:enable='between(t,{cta_start:.2f},{final_duration:.2f})'[v_scta]"
         )
         last_label = "v_scta"
+
+    if progress_input_idx is not None:
+        # Barre de progression TikTok rose qui se remplit sur toute la durée (boost rétention)
+        filter_parts.append(
+            f"[{last_label}][{progress_input_idx}:v]overlay=x='-w+w*t/{max(1.0, final_duration):.3f}':y=H-h-4:shortest=1[v_pbar]"
+        )
+        last_label = "v_pbar"
 
     filter_parts.append(f"[{last_label}]format=yuv420p[vout]")
 

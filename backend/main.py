@@ -21,6 +21,7 @@ from core.state import (
     validate_clip_id as _validate_clip_id,
 )
 from routers.assets import delete_custom_music, router as assets_router
+from routers.autopilot import router as autopilot_router
 from routers.clips import router as clips_router
 from routers.config import router as config_router
 from routers.drive import router as drive_router
@@ -86,6 +87,7 @@ app.include_router(jobs_router)
 app.include_router(clips_router)
 app.include_router(drive_router)
 app.include_router(factory_router)
+app.include_router(autopilot_router)
 app.include_router(schedule_router)
 
 __all__ = [

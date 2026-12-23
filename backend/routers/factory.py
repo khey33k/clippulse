@@ -38,6 +38,9 @@ class FactoryQueueItemInput(BaseModel):
     active_speaker: bool = True
     auto_broll: bool = False
     seamless_loop: bool = False
+    progress_bar: bool = False
+    follow_cta: bool = False
+    auto_schedule: bool = False
     auto_export_drive: bool = True
     organize_by_day: bool = True
 
@@ -89,6 +92,26 @@ def remove_factory_item(item_id: str):
         raise HTTPException(
             status_code=400,
             detail="Élément introuvable ou en cours d'exécution.",
+        )
+    return FACTORY_QUEUE.get_snapshot()
+
+
+class PauseRequest(BaseModel):
+    paused: bool = True
+
+
+@router.post("/api/factory/pause")
+def pause_factory(req: PauseRequest):
+    FACTORY_QUEUE.set_paused(req.paused)
+    return FACTORY_QUEUE.get_snapshot()
+
+
+@router.post("/api/factory/queue/{item_id}/retry")
+def retry_factory_item(item_id: str):
+    if not FACTORY_QUEUE.retry_item(item_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Seules les tâches échouées peuvent être relancées.",
         )
     return FACTORY_QUEUE.get_snapshot()
 

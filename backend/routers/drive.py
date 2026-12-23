@@ -326,7 +326,7 @@ def export_clips_pack_zip(req: ExportPackRequest):
         req.pack_name.strip()
         or (entries[0][0].title if len(entries) == 1 else f"ClipPulse_Pack_{len(entries)}_clips")
     )
-    zip_name, tmp_zip = build_batch_pack_zip_file(entries, pack_name=default_name)
+    zip_name, tmp_zip = build_batch_pack_zip_file(entries, pack_name=default_name, storage_dir=STORAGE_DIR)
     return FileResponse(
         path=str(tmp_zip),
         media_type="application/zip",

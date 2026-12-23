@@ -20,6 +20,7 @@ from core.state import (
     CLIP_SOURCES_DIR,
     COVERS_DIR,
     INDEX_LOCK,
+    STORAGE_DIR,
     THUMBS_DIR,
     WORK_DIR,
     ensure_cached_source,
@@ -211,7 +212,7 @@ def download_clip_pack(clip_id: str):
     if not mp4_path.exists():
         raise HTTPException(status_code=404, detail="Fichier MP4 introuvable")
     cover_path = ensure_clip_cover(clip, force=False)
-    zip_name, tmp_zip = build_clip_pack_zip_file(clip, mp4_path, cover_path)
+    zip_name, tmp_zip = build_clip_pack_zip_file(clip, mp4_path, cover_path, storage_dir=STORAGE_DIR)
     return FileResponse(
         path=str(tmp_zip),
         media_type="application/zip",

@@ -8,6 +8,7 @@ import {
   Clock,
   Eye,
   Film,
+  Gauge,
   Music2,
   Pause,
   Play,
@@ -16,6 +17,7 @@ import {
   Sliders,
   Smile,
   Sparkles,
+  UserPlus,
   Users,
   Volume2,
   Wand2,
@@ -746,6 +748,18 @@ export function BestMomentsPanel({
               icon: Repeat,
               title: "Boucle Infinie",
               desc: "Replay sans coupure",
+            },
+            {
+              key: "progressBar" as const,
+              icon: Gauge,
+              title: "Barre Rétention",
+              desc: "Progression TikTok en bas",
+            },
+            {
+              key: "followCta" as const,
+              icon: UserPlus,
+              title: "CTA Abonne-toi",
+              desc: "Badge fin @clip.rd54 ›",
             },
           ].map((toggle) => {
             const Icon = toggle.icon;

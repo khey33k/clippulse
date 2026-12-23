@@ -227,6 +227,8 @@ def run_best_moments_pipeline(job_id: str, req: CreateJobRequest) -> None:
                 subtitle_emojis=req.subtitle_emojis,
                 auto_broll=req.auto_broll,
                 seamless_loop=req.seamless_loop,
+                progress_bar=req.progress_bar,
+                follow_cta=req.follow_cta,
                 retention_bg_video=retention_bg_path,
             )
 
@@ -921,6 +923,8 @@ def run_reportage_series_pipeline(
                 subtitle_emojis=req.subtitle_emojis,
                 auto_broll=req.auto_broll,
                 seamless_loop=req.seamless_loop,
+                progress_bar=req.progress_bar,
+                follow_cta=req.follow_cta,
                 retention_bg_video=retention_bg_path,
                 series_badge_text=ep["part_badge"],
                 outro_cta_text=ep["outro_cta"],

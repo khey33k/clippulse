@@ -33,6 +33,8 @@ interface LivePhonePreviewProps {
   reportagePartCount?: number;
   reportageShowPartBadge?: boolean;
   reportageShowNextCta?: boolean;
+  showProgressBar?: boolean;
+  showFollowCta?: boolean;
 }
 
 const DEMO_WORDS = ["CE", "MOMENT", "VA", "PERCER", "LES", "POUR TOI"];
@@ -54,6 +56,8 @@ export function LivePhonePreview({
   reportagePartCount = 5,
   reportageShowPartBadge = true,
   reportageShowNextCta = true,
+  showProgressBar = false,
+  showFollowCta = false,
 }: LivePhonePreviewProps) {
   const [activeWordIdx, setActiveWordIdx] = useState(0);
   const [showSafeZone, setShowSafeZone] = useState(true);
@@ -371,12 +375,29 @@ export function LivePhonePreview({
             </div>
           )}
 
+          {showFollowCta && !(montageMode === "reportage_series" && reportageShowNextCta) && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-[4.35rem] z-20 flex justify-center">
+              <span className="rounded-full border border-pulse-pink/80 bg-zinc-950/90 px-2.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-white shadow-neonPink">
+                ABONNE-TOI {(effectiveWatermark || "@clip.rd54").trim()} ›
+              </span>
+            </div>
+          )}
+
           {/* Small Bottom-Center Watermark (@clip.rd) */}
           {effectiveWatermark.trim() && (
             <div className="pointer-events-none absolute inset-x-0 bottom-14 z-20 flex justify-center">
               <span className="text-[9px] font-bold tracking-wide text-white/80 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
                 {effectiveWatermark}
               </span>
+            </div>
+          )}
+
+          {showProgressBar && (
+            <div className="pointer-events-none absolute inset-x-2 bottom-2.5 z-30 h-1 overflow-hidden rounded-full bg-white/20">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-pulse-pink to-rose-400 transition-all duration-500"
+                style={{ width: `${35 + activeWordIdx * 24}%` }}
+              />
             </div>
           )}
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles, Wifi, WifiOff } from "lucide-react";
+import { Sparkles, Wifi, WifiOff, X } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { ClipsView } from "@/components/ClipsView";
 import { CreateView } from "@/components/CreateView";
@@ -73,6 +73,8 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
   subtitleEmojis: true,
   autoBroll: false,
   seamlessLoop: false,
+  progressBar: false,
+  followCta: false,
   retentionBg: "none",
   retentionBgUrl: "",
 };
@@ -183,6 +185,8 @@ const DEFAULT_REPORTAGE_CONFIG: ReportageSeriesConfig = {
   subtitleEmojis: true,
   autoBroll: false,
   seamlessLoop: false,
+  progressBar: false,
+  followCta: false,
   musicPreset: "none",
   musicVolume: 0.14,
   musicAutoDuck: true,
@@ -286,9 +290,35 @@ export default function App() {
       setRoutePath(window.location.pathname.replace(/\/+$/, "") || "/");
     };
     window.addEventListener("popstate", onPopState);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const tabByKey: Record<string, AppTab> = {
+        "1": "create",
+        "2": "clips",
+        "3": "schedule",
+        "4": "trends",
+        "5": "settings",
+      };
+      const next = tabByKey[e.key];
+      if (next) {
+        setActiveTab(next);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       isMountedRef.current = false;
       window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("keydown", onKeyDown);
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
       }
@@ -818,81 +848,95 @@ export default function App() {
         <main className="mx-auto max-w-2xl px-4 pb-28 pt-4 sm:px-6 lg:max-w-7xl lg:px-8 lg:pb-12 lg:pt-8">
           <IphoneInstallBanner />
 
-          {activeTab === "create" && (
-            <CreateView
-              montageMode={montageMode}
-              onChangeMontageMode={setMontageMode}
-              config={config}
-              onChangeConfig={setConfig}
-              reportageConfig={reportageConfig}
-              onChangeReportageConfig={setReportageConfig}
-              editCoreConfig={editCoreConfig}
-              onChangeEditCoreConfig={setEditCoreConfig}
-              satisfyingConfig={satisfyingConfig}
-              onChangeSatisfyingConfig={setSatisfyingConfig}
-              storyConfig={storyConfig}
-              onChangeStoryConfig={setStoryConfig}
-              breakdownConfig={breakdownConfig}
-              onChangeBreakdownConfig={setBreakdownConfig}
-              moraleConfig={moraleConfig}
-              onChangeMoraleConfig={setMoraleConfig}
-              onGenerate={handleGenerate}
-              onStartSeries={handleStartSeries}
-              activeJob={activeJob}
-              isGenerating={isGenerating}
-              isBackendOnline={health.status === "ok"}
-              onOpenTrends={() => setActiveTab("trends")}
-              onClipsChanged={syncFromBackend}
-              onOpenSettings={() => setActiveTab("settings")}
-              onNotify={showToast}
-            />
-          )}
+          <div key={activeTab} className="animate-fade-up">
+            {activeTab === "create" && (
+              <CreateView
+                montageMode={montageMode}
+                onChangeMontageMode={setMontageMode}
+                config={config}
+                onChangeConfig={setConfig}
+                reportageConfig={reportageConfig}
+                onChangeReportageConfig={setReportageConfig}
+                editCoreConfig={editCoreConfig}
+                onChangeEditCoreConfig={setEditCoreConfig}
+                satisfyingConfig={satisfyingConfig}
+                onChangeSatisfyingConfig={setSatisfyingConfig}
+                storyConfig={storyConfig}
+                onChangeStoryConfig={setStoryConfig}
+                breakdownConfig={breakdownConfig}
+                onChangeBreakdownConfig={setBreakdownConfig}
+                moraleConfig={moraleConfig}
+                onChangeMoraleConfig={setMoraleConfig}
+                onGenerate={handleGenerate}
+                onStartSeries={handleStartSeries}
+                activeJob={activeJob}
+                isGenerating={isGenerating}
+                isBackendOnline={health.status === "ok"}
+                onOpenTrends={() => setActiveTab("trends")}
+                onClipsChanged={syncFromBackend}
+                onOpenSettings={() => setActiveTab("settings")}
+                onNotify={showToast}
+              />
+            )}
 
-          {activeTab === "clips" && (
-            <ClipsView
-              clips={clips}
-              onDeleteClip={handleDeleteClip}
-              onEditClip={handleEditClip}
-              onScheduleClip={handleScheduleClip}
-              onGoCreate={() => setActiveTab("create")}
-              onClipUpdated={(updated) =>
-                setClips((prev) =>
-                  prev.map((c) => (c.id === updated.id ? updated : c))
-                )
-              }
-              onClipsChanged={syncFromBackend}
-              onOpenSettings={() => setActiveTab("settings")}
-              onNotify={showToast}
-            />
-          )}
+            {activeTab === "clips" && (
+              <ClipsView
+                clips={clips}
+                onDeleteClip={handleDeleteClip}
+                onEditClip={handleEditClip}
+                onScheduleClip={handleScheduleClip}
+                onGoCreate={() => setActiveTab("create")}
+                onClipUpdated={(updated) =>
+                  setClips((prev) =>
+                    prev.map((c) => (c.id === updated.id ? updated : c))
+                  )
+                }
+                onClipsChanged={syncFromBackend}
+                onOpenSettings={() => setActiveTab("settings")}
+                onNotify={showToast}
+              />
+            )}
 
-          {activeTab === "schedule" && (
-            <ScheduleView
-              clips={clips}
-              isBackendOnline={health.status === "ok"}
-              onScheduleCountChange={setScheduledCount}
-              onNotify={showToast}
-            />
-          )}
+            {activeTab === "schedule" && (
+              <ScheduleView
+                clips={clips}
+                isBackendOnline={health.status === "ok"}
+                onScheduleCountChange={setScheduledCount}
+                onNotify={showToast}
+              />
+            )}
 
-          {activeTab === "trends" && (
-            <TrendsView onSelectVideo={handlePickTrendVideo} />
-          )}
+            {activeTab === "trends" && (
+              <TrendsView onSelectVideo={handlePickTrendVideo} />
+            )}
 
-          {activeTab === "settings" && (
-            <SettingsView
-              health={health}
-              onHealthUpdated={handleHealthUpdated}
-              onClipsChanged={syncFromBackend}
-            />
-          )}
+            {activeTab === "settings" && (
+              <SettingsView
+                health={health}
+                onHealthUpdated={handleHealthUpdated}
+                onClipsChanged={syncFromBackend}
+              />
+            )}
+          </div>
         </main>
       </div>
 
       {/* Floating Toast Notification */}
       {toast && (
-        <div className="fixed left-1/2 top-20 z-50 w-[90%] max-w-sm -translate-x-1/2 rounded-2xl border border-pulse-cyan/40 bg-[#12121D]/95 px-4 py-3 text-center text-xs font-bold text-white shadow-2xl backdrop-blur-xl lg:left-auto lg:right-6 lg:top-6 lg:translate-x-0">
-          {toast}
+        <div
+          role="status"
+          className="animate-toast-in fixed left-1/2 top-20 z-50 flex w-[90%] max-w-sm -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-pulse-cyan/40 bg-[#12121D]/95 px-4 py-3 text-xs font-bold text-white shadow-[0_16px_48px_rgba(0,0,0,0.65),0_0_24px_rgba(37,244,238,0.16)] backdrop-blur-2xl lg:left-auto lg:right-6 lg:top-6 lg:translate-x-0"
+        >
+          <span className="h-2 w-2 shrink-0 rounded-full bg-pulse-cyan shadow-[0_0_10px_#25F4EE]" />
+          <span className="flex-1 text-left leading-snug">{toast}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Fermer la notification"
+            className="rounded-lg p-1 text-zinc-400 transition hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 

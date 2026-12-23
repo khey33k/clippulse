@@ -302,6 +302,18 @@ export function CreateView({
     reportagePartCount: reportageConfig.partCount,
     reportageShowPartBadge: reportageConfig.showPartBadge,
     reportageShowNextCta: reportageConfig.showNextPartCta,
+    showProgressBar:
+      montageMode === "reportage_series"
+        ? reportageConfig.progressBar
+        : montageMode === "best_moments"
+        ? config.progressBar
+        : false,
+    showFollowCta:
+      montageMode === "reportage_series"
+        ? reportageConfig.followCta
+        : montageMode === "best_moments"
+        ? config.followCta
+        : false,
   };
 
   const renderGenerateButton = () => (

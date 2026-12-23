@@ -106,6 +106,8 @@ class CreateJobRequest(BaseModel):
     subtitle_emojis: bool = True
     auto_broll: bool = False
     seamless_loop: bool = False
+    progress_bar: bool = False
+    follow_cta: bool = False
     retention_bg: RetentionBgPreset = "none"
     retention_bg_url: str = ""
 
@@ -245,6 +247,8 @@ class CreateReportageSeriesRequest(BaseModel):
     subtitle_emojis: bool = True
     auto_broll: bool = False
     seamless_loop: bool = False
+    progress_bar: bool = False
+    follow_cta: bool = False
     music_preset: MusicPreset = "none"
     music_volume: float = Field(default=0.14, ge=0.05, le=0.5)
     music_auto_duck: bool = True

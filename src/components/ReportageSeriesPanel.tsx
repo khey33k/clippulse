@@ -519,6 +519,40 @@ export function ReportageSeriesPanel({
             />
           </label>
 
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/35 px-3.5 py-2.5">
+            <div>
+              <p className="text-xs font-bold text-white">Barre Rétention TikTok</p>
+              <p className="text-[10px] text-zinc-400">
+                Barre de progression animée en bas
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={config.progressBar}
+              onChange={(e) =>
+                onChange({ ...config, progressBar: e.target.checked })
+              }
+              className="h-4 w-4 accent-pulse-pink"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/35 px-3.5 py-2.5">
+            <div>
+              <p className="text-xs font-bold text-white">CTA « Abonne-toi » fin</p>
+              <p className="text-[10px] text-zinc-400">
+                Pastille animée les 3 dernières secondes
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={config.followCta}
+              onChange={(e) =>
+                onChange({ ...config, followCta: e.target.checked })
+              }
+              className="h-4 w-4 accent-pulse-cyan"
+            />
+          </label>
+
           <label className="flex cursor-pointer items-center justify-between gap-2 rounded-2xl border border-pulse-violet/35 bg-pulse-violet/10 px-3.5 py-2.5">
             <div className="flex items-center gap-2">
               <CalendarClock className="h-4 w-4 shrink-0 text-pulse-cyan" />

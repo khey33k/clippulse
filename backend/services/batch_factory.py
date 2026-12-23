@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import threading
 import time
+import unicodedata
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import httpx
+
 from core.state import (
     CACHE_DIR,
     CLIPS_DIR,
     INDEX_LOCK,
+    SCHEDULER,
     STORAGE_DIR,
     WORK_DIR,
     dir_size_bytes,
@@ -46,6 +51,37 @@ from services.drive_export import (
 FR_DAYS = ("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche")
 
 
+def _ascii_header(text: str, max_len: int = 80) -> str:
+    s = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"[\r\n]+", " ", s).strip()
+    return s[:max_len] or "ClipPulse"
+
+
+def notify_phone(title: str, message: str, click: str = "") -> bool:
+    """Sends an iPhone push through the user's ntfy topic (if configured). Never raises."""
+    try:
+        cfg = SCHEDULER.load_config()
+        topic = (cfg.ntfy_topic or "").strip().lstrip("/")
+        if not topic:
+            return False
+        headers = {
+            "Title": _ascii_header(title),
+            "Priority": "default",
+            "Tags": "clapper,white_check_mark",
+        }
+        if click.startswith("https://"):
+            headers["Click"] = click
+        with httpx.Client(timeout=10.0) as client:
+            res = client.post(
+                f"https://ntfy.sh/{topic}",
+                headers=headers,
+                content=message.encode("utf-8"),
+            )
+            return res.status_code < 400
+    except Exception:
+        return False
+
+
 class FactoryQueueManager:
     """
     Single-worker background factory queue:
@@ -62,6 +98,7 @@ class FactoryQueueManager:
         self._wake = threading.Event()
         self._worker_started = False
         self._running_item_id: Optional[str] = None
+        self.paused: bool = False
         self.auto_cleanup_cache_gb: float = 1.5
         self.min_free_gb: float = 6.0
         self.last_cleanup: Optional[Dict[str, Any]] = None
@@ -76,6 +113,7 @@ class FactoryQueueManager:
             if isinstance(raw, dict):
                 self.auto_cleanup_cache_gb = float(raw.get("auto_cleanup_cache_gb", 1.5))
                 self.min_free_gb = float(raw.get("min_free_gb", 6.0))
+                self.paused = bool(raw.get("paused", False))
                 self.last_cleanup = raw.get("last_cleanup")
                 loaded_items = raw.get("items") or []
                 for it in loaded_items:
@@ -92,6 +130,7 @@ class FactoryQueueManager:
             payload = {
                 "auto_cleanup_cache_gb": self.auto_cleanup_cache_gb,
                 "min_free_gb": self.min_free_gb,
+                "paused": self.paused,
                 "last_cleanup": self.last_cleanup,
                 "items": self.items[-50:],
             }
@@ -189,6 +228,11 @@ class FactoryQueueManager:
                     "active_speaker": bool(spec.get("active_speaker", True)),
                     "auto_broll": bool(spec.get("auto_broll", False)),
                     "seamless_loop": bool(spec.get("seamless_loop", False)),
+                    "progress_bar": bool(spec.get("progress_bar", False)),
+                    "follow_cta": bool(spec.get("follow_cta", False)),
+                    "auto_schedule": bool(spec.get("auto_schedule", False)),
+                    "scheduled_count": 0,
+                    "source": spec.get("source") or "manual",
                     "auto_export_drive": bool(spec.get("auto_export_drive", True)),
                     "organize_by_day": bool(spec.get("organize_by_day", True)),
                     "day_label": day_label,
@@ -221,6 +265,30 @@ class FactoryQueueManager:
                     return True
         return False
 
+    def set_paused(self, paused: bool) -> None:
+        with self._lock:
+            self.paused = bool(paused)
+            self._save()
+        if not paused:
+            self._wake.set()
+
+    def retry_item(self, item_id: str) -> bool:
+        with self._lock:
+            for it in self.items:
+                if it["id"] == item_id and it.get("status") == "failed":
+                    it.update(
+                        status="queued",
+                        progress=0.0,
+                        step_label="Nouvelle tentative en file...",
+                        error=None,
+                        finished_at=None,
+                        job_id=None,
+                    )
+                    self._save()
+                    self._wake.set()
+                    return True
+        return False
+
     def clear_finished(self) -> int:
         with self._lock:
             before = len(self.items)
@@ -248,6 +316,7 @@ class FactoryQueueManager:
             return {
                 "items": list(reversed(enriched_items)),
                 "running": self._running_item_id is not None,
+                "paused": self.paused,
                 "active_item_id": self._running_item_id,
                 "auto_cleanup_cache_gb": self.auto_cleanup_cache_gb,
                 "min_free_gb": self.min_free_gb,
@@ -271,15 +340,16 @@ class FactoryQueueManager:
         while True:
             next_item = None
             with self._lock:
-                for it in self.items:
-                    if it.get("status") == "queued":
-                        next_item = dict(it)
-                        it["status"] = "running"
-                        it["progress"] = 5.0
-                        it["step_label"] = "Vérification disque Mac & démarrage..."
-                        self._running_item_id = it["id"]
-                        self._save()
-                        break
+                if not self.paused:
+                    for it in self.items:
+                        if it.get("status") == "queued":
+                            next_item = dict(it)
+                            it["status"] = "running"
+                            it["progress"] = 5.0
+                            it["step_label"] = "Vérification disque Mac & démarrage..."
+                            self._running_item_id = it["id"]
+                            self._save()
+                            break
 
             if next_item is None:
                 with self._lock:
@@ -334,6 +404,8 @@ class FactoryQueueManager:
                 active_speaker=bool(item.get("active_speaker", True)),
                 auto_broll=bool(item.get("auto_broll", False)),
                 seamless_loop=bool(item.get("seamless_loop", False)),
+                progress_bar=bool(item.get("progress_bar", False)),
+                follow_cta=bool(item.get("follow_cta", False)),
             )
             run_reportage_series_pipeline(job_id, req)
         elif mode == "edit_core":
@@ -372,6 +444,8 @@ class FactoryQueueManager:
                 active_speaker=bool(item.get("active_speaker", True)),
                 auto_broll=bool(item.get("auto_broll", False)),
                 seamless_loop=bool(item.get("seamless_loop", False)),
+                progress_bar=bool(item.get("progress_bar", False)),
+                follow_cta=bool(item.get("follow_cta", False)),
             )
             run_best_moments_pipeline(job_id, req_bm)
 
@@ -442,6 +516,16 @@ class FactoryQueueManager:
             else:
                 step_msg = f"✓ {len(clip_ids)} clip(s) prêts (Drive non connecté → télécharge le ZIP)"
 
+        scheduled_count = 0
+        if item.get("auto_schedule") and clip_ids:
+            try:
+                created_posts = SCHEDULER.auto_queue_clips(clip_ids)
+                scheduled_count = len(created_posts)
+                if scheduled_count:
+                    step_msg += f" • {scheduled_count} planifié(s) aux pics TikTok"
+            except Exception:
+                pass
+
         self._update_item(
             item_id,
             status="completed",
@@ -449,10 +533,16 @@ class FactoryQueueManager:
             label=label[:64],
             step_label=step_msg,
             clip_ids=clip_ids,
+            scheduled_count=scheduled_count,
             drive_exported=drive_exported,
             drive_folder_name=drive_folder_name,
             drive_folder_url=drive_folder_url,
             finished_at=datetime.now().isoformat(timespec="seconds"),
+        )
+        notify_phone(
+            f"ClipPulse : {len(clip_ids)} clip(s) prêts",
+            f"{label[:80]}\n{step_msg}",
+            click=drive_folder_url,
         )
 
 

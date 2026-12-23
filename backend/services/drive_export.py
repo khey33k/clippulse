@@ -107,13 +107,25 @@ def _default_first_comment(clip: ClipModel) -> str:
     return "Honnêtement, tu aurais réagi comment à sa place ? Dis-le en commentaire 👇"
 
 
-def build_clip_description_txt(clip: ClipModel) -> str:
-    """Formats a ready-to-paste TikTok / Reels / Shorts publication sheet."""
+def build_clip_description_txt(
+    clip: ClipModel,
+    seo: Optional[Dict[str, Any]] = None,
+    storage_dir: Optional[Path] = None,
+) -> str:
+    """Formats a ready-to-paste TikTok / Reels / Shorts publication sheet (with SEO pack when available)."""
+    if seo is None and storage_dir is not None:
+        try:
+            from services.seo_pack import get_seo_pack
+
+            seo = get_seo_pack(clip, storage_dir)
+        except Exception:
+            seo = None
     mode_label = MODE_LABELS_FR.get(clip.montage_mode, clip.montage_mode)
     hashtags_line = " ".join(tag.strip() for tag in (clip.hashtags or []) if tag.strip())
     caption_body = (clip.caption_text or clip.title or "").strip()
     full_caption = f"{caption_body}\n\n{hashtags_line}".strip() if hashtags_line else caption_body
-    first_comment = _default_first_comment(clip)
+    pinned = list((seo or {}).get("pinned_comments") or [])
+    first_comment = pinned[0] if pinned else _default_first_comment(clip)
     sb = clip.score_breakdown
     dur_s = max(1, int(round(clip.duration or 0)))
 
@@ -146,6 +158,46 @@ def build_clip_description_txt(clip: ClipModel) -> str:
             "--------------------------------------------------------------------",
             first_comment,
             "",
+        ]
+    )
+
+    if seo:
+        titles = list(seo.get("title_variants") or [])
+        kws = list(seo.get("search_keywords") or [])
+        lines.extend(
+            [
+                "--------------------------------------------------------------------",
+                "VARIANTES DE TITRE À TESTER (A/B)",
+                "--------------------------------------------------------------------",
+            ]
+        )
+        for i, t in enumerate(titles[:2], start=1):
+            lines.append(f"{'AB'[i - 1]}. {t}")
+        if kws:
+            lines.extend(
+                [
+                    "",
+                    "--------------------------------------------------------------------",
+                    "MOTS-CLÉS SEO (barre de recherche TikTok — à glisser dans la légende)",
+                    "--------------------------------------------------------------------",
+                    ", ".join(kws),
+                ]
+            )
+        if len(pinned) > 1:
+            lines.extend(
+                [
+                    "",
+                    "--------------------------------------------------------------------",
+                    "AUTRES COMMENTAIRES À ÉPINGLER (alterne d'un jour à l'autre)",
+                    "--------------------------------------------------------------------",
+                ]
+            )
+            for c in pinned[1:3]:
+                lines.append(f"• {c}")
+        lines.append("")
+
+    lines.extend(
+        [
             "--------------------------------------------------------------------",
             "FICHIERS INCLUS DANS CE DOSSIER",
             "--------------------------------------------------------------------",
@@ -162,6 +214,7 @@ def build_clip_pack_zip_file(
     clip: ClipModel,
     mp4_path: Path,
     cover_path: Path,
+    storage_dir: Optional[Path] = None,
 ) -> Tuple[str, Path]:
     """
     Creates a temporary ZIP archive containing one folder `<slug>/` with:
@@ -182,7 +235,7 @@ def build_clip_pack_zip_file(
                 zf.write(mp4_path, arcname=f"{folder_slug}/video.mp4", compress_type=zipfile.ZIP_STORED)
             if cover_path.exists():
                 zf.write(cover_path, arcname=f"{folder_slug}/miniature.jpg", compress_type=zipfile.ZIP_STORED)
-            desc_bytes = build_clip_description_txt(clip).encode("utf-8")
+            desc_bytes = build_clip_description_txt(clip, storage_dir=storage_dir).encode("utf-8")
             zf.writestr(
                 f"{folder_slug}/description.txt",
                 desc_bytes,
@@ -198,6 +251,7 @@ def build_clip_pack_zip_file(
 def build_batch_pack_zip_file(
     entries: List[Tuple[ClipModel, Path, Path]],
     pack_name: str = "ClipPulse_Dossier_Drive",
+    storage_dir: Optional[Path] = None,
 ) -> Tuple[str, Path]:
     """
     Creates a temporary ZIP archive containing a root folder with:
@@ -223,7 +277,7 @@ def build_batch_pack_zip_file(
         with zipfile.ZipFile(tmp_path, mode="w") as zf:
             for idx, (clip, mp4_path, cover_path) in enumerate(entries, start=1):
                 sub_slug = f"{idx:02d}_{slugify_folder_name(clip.title or clip.id, max_len=46)}"
-                desc_txt = build_clip_description_txt(clip)
+                desc_txt = build_clip_description_txt(clip, storage_dir=storage_dir)
                 if mp4_path.exists():
                     zf.write(
                         mp4_path,
@@ -573,7 +627,7 @@ def export_clips_to_drive(
                         client, headers, sub_name, parent_id=batch_folder_id
                     )
 
-                desc_txt = build_clip_description_txt(clip)
+                desc_txt = build_clip_description_txt(clip, storage_dir=storage_dir)
                 if mp4_path.exists():
                     _gdrive_upload_file_resumable(
                         client,
@@ -643,7 +697,7 @@ def export_clips_to_drive(
                     / f"{idx:02d}_{slugify_folder_name(clip.title or clip.id, max_len=46)}"
                 )
                 clip_dir.mkdir(parents=True, exist_ok=True)
-                desc_txt = build_clip_description_txt(clip)
+                desc_txt = build_clip_description_txt(clip, storage_dir=storage_dir)
                 if mp4_path.exists():
                     shutil.copy2(mp4_path, clip_dir / "video.mp4")
                     files_written += 1
@@ -742,7 +796,7 @@ def export_clips_to_drive(
             else target_root / f"{idx:02d}_{slugify_folder_name(clip.title or clip.id, max_len=46)}"
         )
         clip_dir.mkdir(parents=True, exist_ok=True)
-        desc_txt = build_clip_description_txt(clip)
+        desc_txt = build_clip_description_txt(clip, storage_dir=storage_dir)
         if mp4_path.exists():
             shutil.copy2(mp4_path, clip_dir / "video.mp4")
             files_written += 1

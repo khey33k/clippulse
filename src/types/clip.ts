@@ -59,6 +59,8 @@ export interface ReportageSeriesConfig {
   subtitleEmojis: boolean;
   autoBroll: boolean;
   seamlessLoop: boolean;
+  progressBar: boolean;
+  followCta: boolean;
   musicPreset: MusicPreset;
   musicVolume: number;
   musicAutoDuck: boolean;
@@ -295,6 +297,8 @@ export interface ClipGenerationConfig {
   subtitleEmojis: boolean;
   autoBroll: boolean;
   seamlessLoop: boolean;
+  progressBar: boolean;
+  followCta: boolean;
   retentionBg: RetentionBgPreset;
   retentionBgUrl: string;
 }
@@ -374,6 +378,9 @@ export interface FactoryEnqueueItem {
   activeSpeaker: boolean;
   autoBroll: boolean;
   seamlessLoop: boolean;
+  progressBar?: boolean;
+  followCta?: boolean;
+  autoSchedule?: boolean;
   autoExportDrive: boolean;
   organizeByDay: boolean;
 }
@@ -391,6 +398,8 @@ export interface FactoryQueueItem {
   progress: number;
   stepLabel: string;
   clipIds: string[];
+  scheduledCount?: number;
+  source?: string;
   driveExported: boolean;
   driveFolderName: string;
   driveFolderUrl: string;
@@ -402,6 +411,7 @@ export interface FactoryQueueItem {
 export interface FactoryQueueSnapshot {
   items: FactoryQueueItem[];
   running: boolean;
+  paused?: boolean;
   activeItemId: string | null;
   autoCleanupCacheGb: number;
   minFreeGb: number;
@@ -415,6 +425,33 @@ export interface FactoryQueueSnapshot {
   driveReady: boolean;
   driveFolderName: string;
   driveMode: string;
+}
+
+export interface AutopilotChannel {
+  id: string;
+  channelUrl: string;
+  label: string;
+  mode: "best_moments" | "reportage_series" | "edit_core";
+  clipCount: number;
+  targetDuration: number;
+  coverStyle: CoverStyle;
+  autoSchedule: boolean;
+  autoExportDrive: boolean;
+  minDurationSec: number;
+  lastVideoId: string;
+  lastVideoTitle: string;
+  lastChecked: string | null;
+  lastEnqueuedAt: string | null;
+  lastError: string | null;
+}
+
+export interface AutopilotSnapshot {
+  enabled: boolean;
+  intervalHours: number;
+  maxPerDay: number;
+  enqueuedLast24h: number;
+  channels: AutopilotChannel[];
+  log: { ts: string; kind: string; text: string }[];
 }
 
 export interface DetectedCloudDir {
