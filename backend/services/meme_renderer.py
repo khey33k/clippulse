@@ -811,7 +811,7 @@ def _plan_meme_search_queries(caption_text: str, effect_style: str) -> Dict[str,
 def _download_valid_image(url: str, dest_dir: Path, tag: str) -> Optional[Path]:
     try:
         with httpx.Client(
-            timeout=10.0,
+            timeout=22.0,
             follow_redirects=True,
             headers={"User-Agent": "ClipPulseStudio/3.0 (TikTok Meme Builder)"},
         ) as client:
@@ -987,6 +987,78 @@ def _fetch_youtube_reaction_clip(
     return None
 
 
+def _fetch_pollinations_reaction_photo(
+    query: str,
+    dest_dir: Path,
+    tag: str,
+) -> Optional[Path]:
+    """Generates a custom 9:16 expressive candid reaction photo matching the exact POV joke (0 €)."""
+    from urllib.parse import quote
+
+    seed = random.randint(100, 999999)
+    prompt = (
+        f"candid close-up reaction photo, {query}, expressive face, realistic photography, "
+        "viral funny TikTok meme aesthetic, crisp lighting, no text, no watermark"
+    )
+    url = (
+        f"https://image.pollinations.ai/prompt/{quote(prompt)}"
+        f"?width=720&height=1280&seed={seed}&nologo=true"
+    )
+    return _download_valid_image(url, dest_dir, tag)
+
+
+def _fetch_youtube_reaction_thumb(
+    query: str,
+    dest_dir: Path,
+    used_ids: Set[str],
+    tag: str,
+) -> Optional[Path]:
+    """Fast fallback: grabs a real viral meme reaction thumbnail from YouTube search."""
+    from services.youtube import _ytdlp_cookie_args, _ytdlp_js_args
+
+    try:
+        res = subprocess.run(
+            [
+                "yt-dlp",
+                *_ytdlp_js_args(),
+                *_ytdlp_cookie_args(),
+                "--extractor-args",
+                "youtube:player_client=default,-visionos",
+                "--flat-playlist",
+                "--dump-json",
+                "--no-warnings",
+                f"ytsearch5:{query} meme reaction",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        vids = []
+        for ln in (res.stdout or "").splitlines():
+            ln = ln.strip()
+            if not ln.startswith("{"):
+                continue
+            try:
+                vid = str(json.loads(ln).get("id") or "").strip()
+                if vid and vid not in used_ids:
+                    vids.append(vid)
+            except Exception:
+                continue
+        random.shuffle(vids)
+        for vid in vids[:3]:
+            for thumb_name in ("maxresdefault.jpg", "hqdefault.jpg"):
+                saved = _download_valid_image(
+                    f"https://i.ytimg.com/vi/{vid}/{thumb_name}", dest_dir, tag
+                )
+                if saved is not None:
+                    used_ids.add(vid)
+                    return saved
+    except Exception:
+        pass
+    return None
+
+
 def auto_find_meme_media(
     caption_text: str,
     media_dir: Path,
@@ -1007,13 +1079,14 @@ def auto_find_meme_media(
             path = _fetch_youtube_reaction_clip(video_q, media_dir, used_yt_ids, slot_tag)
             used_q = video_q
         if path is None:
-            path = _fetch_openverse_photo(photo_q, media_dir, used_urls, slot_tag)
+            path = _fetch_pollinations_reaction_photo(photo_q, media_dir, slot_tag)
             used_q = photo_q
         if path is None:
-            # Ultimate broad reaction fallback
-            path = _fetch_openverse_photo(
-                "surprised reaction face portrait", media_dir, used_urls, slot_tag
-            )
+            path = _fetch_youtube_reaction_thumb(photo_q, media_dir, used_yt_ids, slot_tag)
+            used_q = photo_q
+        if path is None:
+            path = _fetch_openverse_photo(photo_q, media_dir, used_urls, slot_tag)
+            used_q = photo_q
         if path is None:
             return None
         kind = "video" if path.suffix.lower() in _VIDEO_EXTS else "image"
