@@ -1681,6 +1681,59 @@ export async function fetchMemeIdeas(category = "all"): Promise<MemeIdea[]> {
   }
 }
 
+export async function autoFindMemeMedia(payload: {
+  captionText: string;
+  preferKind: "image" | "video";
+  effectStyle: MemePovConfig["effectStyle"];
+}): Promise<{
+  media1: {
+    id: string;
+    filename: string;
+    kind: "image" | "video";
+    previewUrl: string;
+    query: string;
+  } | null;
+  media2: {
+    id: string;
+    filename: string;
+    kind: "image" | "video";
+    previewUrl: string;
+    query: string;
+  } | null;
+}> {
+  const res = await apiFetch(buildApiUrl("/api/meme/auto-media"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      caption_text: payload.captionText.trim(),
+      prefer_kind: payload.preferKind,
+      effect_style: payload.effectStyle,
+      need_second: payload.effectStyle !== "classic",
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(
+      extractErrorMessage(err, "Impossible de trouver des visuels automatiquement.")
+    );
+  }
+  const data = await res.json();
+  const mapSlot = (raw: any) =>
+    raw && raw.id
+      ? {
+          id: String(raw.id),
+          filename: String(raw.filename || raw.id),
+          kind: raw.kind === "video" ? ("video" as const) : ("image" as const),
+          previewUrl: buildApiUrl(String(raw.preview_url || "")),
+          query: String(raw.query || ""),
+        }
+      : null;
+  return {
+    media1: mapSlot(data.media_1),
+    media2: mapSlot(data.media_2),
+  };
+}
+
 export async function startMemePovJob(
   config: MemePovConfig
 ): Promise<{ jobId: string }> {
@@ -1689,6 +1742,8 @@ export async function startMemePovJob(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       caption_text: config.captionText.trim(),
+      auto_find_media: config.autoFindMedia,
+      auto_media_kind: config.autoMediaKind,
       media_1_id: config.media1Id,
       media_2_id: config.media2Id,
       youtube_url_1: config.youtubeUrl1.trim(),

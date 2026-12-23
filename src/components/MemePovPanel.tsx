@@ -15,7 +15,7 @@ import {
   Youtube,
   Zap,
 } from "lucide-react";
-import { fetchMemeIdeas, uploadMemeMedia } from "@/lib/api";
+import { autoFindMemeMedia, fetchMemeIdeas, uploadMemeMedia } from "@/lib/api";
 import {
   MemeEffectStyle,
   MemeIdea,
@@ -122,6 +122,7 @@ export function MemePovPanel({
     },
   ]);
   const [loadingIdeas, setLoadingIdeas] = useState(false);
+  const [findingAutoMedia, setFindingAutoMedia] = useState(false);
   const [ideaCat, setIdeaCat] = useState("all");
   const [uploadingSlot, setUploadingSlot] = useState<1 | 2 | null>(null);
   const [slot1Mode, setSlot1Mode] = useState<"upload" | "youtube">("upload");
@@ -138,6 +139,62 @@ export function MemePovPanel({
       if (res.length > 0) setIdeas(res);
     } finally {
       setLoadingIdeas(false);
+    }
+  };
+
+  const handleAutoFindMedia = async (
+    overrideCaption?: string,
+    overrideKind?: "image" | "video",
+    overrideStyle?: MemeEffectStyle
+  ) => {
+    const caption = (overrideCaption ?? config.captionText).trim();
+    if (!caption) {
+      onNotify?.("Écris d'abord ta phrase drôle !");
+      return;
+    }
+    if (!isBackendOnline) {
+      onNotify?.("Connecte le moteur backend local pour la recherche auto IA.");
+      return;
+    }
+    const kind = overrideKind ?? config.autoMediaKind;
+    const style = overrideStyle ?? config.effectStyle;
+    setFindingAutoMedia(true);
+    try {
+      const found = await autoFindMemeMedia({
+        captionText: caption,
+        preferKind: kind,
+        effectStyle: style,
+      });
+      onChange({
+        ...config,
+        captionText: caption,
+        autoFindMedia: true,
+        autoMediaKind: kind,
+        effectStyle: style,
+        media1Id: found.media1?.id ?? config.media1Id,
+        media1Name: found.media1
+          ? `IA Auto (${found.media1.query})`
+          : config.media1Name,
+        media1Kind: found.media1?.kind ?? config.media1Kind,
+        media1PreviewUrl: found.media1?.previewUrl ?? config.media1PreviewUrl,
+        media2Id: found.media2?.id ?? "",
+        media2Name: found.media2 ? `IA Auto (${found.media2.query})` : "",
+        media2Kind: found.media2?.kind ?? "",
+        media2PreviewUrl: found.media2?.previewUrl ?? "",
+      });
+      onNotify?.(
+        found.media2
+          ? `2 ${kind === "video" ? "vidéos" : "photos"} de réaction trouvées par l'IA !`
+          : `Visuel de réaction trouvé par l'IA !`
+      );
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error
+          ? err.message
+          : "Impossible de trouver un média automatiquement."
+      );
+    } finally {
+      setFindingAutoMedia(false);
     }
   };
 
@@ -356,17 +413,81 @@ export function MemePovPanel({
 
       {/* 2. Photo(s) ou Vidéo(s) de la situation */}
       <section className="studio-card space-y-3.5 rounded-3xl p-4 sm:p-5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-pulse-cyan/15 text-pulse-cyan ring-1 ring-pulse-cyan/25">
-            <ImagePlus className="h-4 w-4" />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-pulse-cyan/15 text-pulse-cyan ring-1 ring-pulse-cyan/25">
+              <ImagePlus className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-black text-white">
+                2. Photo(s) ou Vidéo(s) de réaction
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                L&apos;IA les trouve automatiquement pour ta phrase — ou importe les tiennes
+              </p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-sm font-black text-white">
-              2. Photo(s) ou Vidéo(s) de réaction
-            </h3>
-            <p className="text-[11px] text-zinc-400">
-              Importe 1 média (ou 2 médias pour l&apos;effet Avant → Drop / Split-Screen) ou colle un lien YouTube
+        </div>
+
+        {/* 1-Click AI Auto-Finder Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-pulse-cyan/35 bg-gradient-to-r from-pulse-cyan/10 via-pulse-violet/10 to-pulse-pink/10 p-3">
+          <div className="min-w-0 flex-1">
+            <p className="flex items-center gap-1.5 text-xs font-black text-white">
+              <Sparkles className="h-3.5 w-3.5 text-pulse-cyan" />
+              Recherche Auto IA selon ta phrase
             </p>
+            <p className="text-[10px] text-zinc-300">
+              {config.media1Id
+                ? "Pas convaincu ? Relance pour piocher d'autres réactions."
+                : "Même sans rien importer, l'IA choisira automatiquement les visuels au clic sur Créer."}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex rounded-xl border border-white/15 bg-black/50 p-0.5 text-[10px]">
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({ ...config, autoMediaKind: "image", autoFindMedia: true })
+                }
+                className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                  config.autoMediaKind === "image"
+                    ? "bg-pulse-cyan text-black"
+                    : "text-zinc-300 hover:text-white"
+                }`}
+              >
+                Photos
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({ ...config, autoMediaKind: "video", autoFindMedia: true })
+                }
+                className={`rounded-lg px-2.5 py-1 font-bold transition ${
+                  config.autoMediaKind === "video"
+                    ? "bg-pulse-pink text-white"
+                    : "text-zinc-300 hover:text-white"
+                }`}
+              >
+                Vidéos YT
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={findingAutoMedia || !config.captionText.trim()}
+              onClick={() => handleAutoFindMedia()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-[11px] font-black text-black shadow transition hover:bg-pulse-cyan disabled:opacity-50"
+            >
+              {findingAutoMedia ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              {findingAutoMedia
+                ? "Recherche..."
+                : config.media1Id
+                ? "Changer (IA)"
+                : "Trouver (IA)"}
+            </button>
           </div>
         </div>
 

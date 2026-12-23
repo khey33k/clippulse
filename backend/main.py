@@ -75,11 +75,14 @@ app.add_middleware(
 )
 
 
-# Seuls les clips, miniatures et covers sont servis publiquement. Le reste de STORAGE_DIR
+# Seuls les clips, miniatures, covers et médias mèmes sont servis publiquement. Le reste de STORAGE_DIR
 # (youtube_cookies.txt, publish_config.json, drive_config.json, index, cache…) n'est JAMAIS exposé.
+MEME_MEDIA_DIR = STORAGE_DIR / "meme_media"
+MEME_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/media/clips", StaticFiles(directory=str(CLIPS_DIR)), name="media_clips")
 app.mount("/media/thumbs", StaticFiles(directory=str(THUMBS_DIR)), name="media_thumbs")
 app.mount("/media/covers", StaticFiles(directory=str(COVERS_DIR)), name="media_covers")
+app.mount("/media/meme-media", StaticFiles(directory=str(MEME_MEDIA_DIR)), name="media_meme_media")
 
 app.include_router(config_router)
 app.include_router(assets_router)

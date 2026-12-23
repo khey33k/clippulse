@@ -166,6 +166,8 @@ const DEFAULT_SATISFYING_CONFIG: SatisfyingConfig = {
 
 const DEFAULT_MEME_CONFIG: MemePovConfig = {
   captionText: "ta eu le malheur de reveiller ta mere en plein milieu de la nuit",
+  autoFindMedia: true,
+  autoMediaKind: "image",
   media1Id: "",
   media1Name: "",
   media1Kind: "",

@@ -32,7 +32,7 @@ from pipelines.video_pipelines import (
     run_music_breakdown_pipeline,
     run_reportage_series_pipeline,
 )
-from services.meme_renderer import generate_meme_ideas
+from services.meme_renderer import auto_find_meme_media, generate_meme_ideas
 from services.motion_explainer import generate_morale_ideas
 from services.story_engine import generate_story_ideas
 from services.trends import discover_viral_videos
@@ -53,6 +53,33 @@ def get_story_ideas(category: str = Query(default="all")):
 @router.get("/api/meme/ideas")
 def get_meme_ideas(category: str = Query(default="all")):
     return {"ideas": generate_meme_ideas(category=category)}
+
+
+@router.post("/api/meme/auto-media")
+def find_meme_auto_media(payload: dict):
+    from core.state import STORAGE_DIR
+
+    caption = str(payload.get("caption_text") or "").strip()
+    if len(caption) < 2:
+        raise HTTPException(
+            status_code=400, detail="Écris d'abord une phrase drôle pour chercher les médias."
+        )
+    prefer_kind = "video" if payload.get("prefer_kind") == "video" else "image"
+    effect_style = str(payload.get("effect_style") or "split_reaction")
+    need_second = bool(payload.get("need_second", effect_style != "classic"))
+    result = auto_find_meme_media(
+        caption_text=caption,
+        media_dir=STORAGE_DIR / "meme_media",
+        prefer_kind=prefer_kind,
+        need_second=need_second,
+        effect_style=effect_style,
+    )
+    if not result.get("media_1"):
+        raise HTTPException(
+            status_code=502,
+            detail="Impossible de trouver un visuel en ligne pour le moment. Réessaie ou importe ta propre photo/vidéo.",
+        )
+    return result
 
 
 @router.get("/api/trends")
@@ -280,10 +307,10 @@ def create_reportage_series_job(req: CreateReportageSeriesRequest):
 def create_meme_job(req: CreateMemeJobRequest):
     if shutil.which("ffmpeg") is None:
         raise HTTPException(status_code=503, detail="ffmpeg non installé.")
-    if not req.media_1_id.strip() and not req.youtube_url_1.strip():
+    if not req.caption_text.strip():
         raise HTTPException(
             status_code=400,
-            detail="Ajoute au moins une photo, une vidéo ou un lien YouTube pour créer ton mème.",
+            detail="Écris une phrase drôle ou clique une idée IA.",
         )
 
     job_id = uuid.uuid4().hex[:12]

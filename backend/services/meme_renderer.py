@@ -17,13 +17,15 @@ from __future__ import annotations
 import json
 import math
 import os
+import random
 import re
 import struct
 import subprocess
 import textwrap
+import uuid
 import wave
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 import httpx
 from PIL import Image, ImageDraw, ImageFont
@@ -706,3 +708,331 @@ def render_meme_pov_video(
     if on_progress:
         on_progress(95, "Finalisation & miniature 9:16...")
     return output_mp4
+
+
+# ---------------------------------------------------------------------------
+# AI Auto-Finder: automatically finds matching reaction photos or short clips
+# ---------------------------------------------------------------------------
+
+def _heuristic_meme_queries(caption_text: str) -> Dict[str, str]:
+    low = (caption_text or "").lower()
+    if any(k in low for k in ("mere", "mère", "maman", "parents", "poulet", "congel")):
+        return {
+            "setup_photo": "person quiet nervous face portrait",
+            "drop_photo": "shocked screaming angry face reaction",
+            "setup_video": "calm nervous person reaction meme",
+            "drop_video": "shocked screaming face meme reaction",
+        }
+    if any(k in low for k in ("prof", "ecole", "école", "controle", "contrôle", "cours", "exam")):
+        return {
+            "setup_photo": "student classroom bored face portrait",
+            "drop_photo": "shocked panic face reaction man",
+            "setup_video": "student classroom reaction meme",
+            "drop_video": "shocked panic reaction meme short",
+        }
+    if any(k in low for k in ("foot", "but", "match", "equipe", "équipe", "arbitre")):
+        return {
+            "setup_photo": "football fan watching stadium tense",
+            "drop_photo": "shocked screaming fan disbelief reaction",
+            "setup_video": "football fan reaction meme",
+            "drop_video": "football shocked screaming reaction meme",
+        }
+    if any(k in low for k in ("nuit", "3h", "mat", "dormir", "reveil", "réveil")):
+        return {
+            "setup_photo": "person awake night bed tired portrait",
+            "drop_photo": "wide eyes shocked horror face",
+            "setup_video": "3am staring ceiling meme",
+            "drop_video": "shocked wide eyes reaction meme",
+        }
+    if any(k in low for k in ("pote", "ami", "rire", "rigole", "serieux", "sérieux")):
+        return {
+            "setup_photo": "holding back laughter serious face portrait",
+            "drop_photo": "laughing hysterically shocked face reaction",
+            "setup_video": "trying not to laugh reaction meme",
+            "drop_video": "funny shocked reaction meme short",
+        }
+    if any(k in low for k in ("travail", "reunion", "réunion", "boss", "collegue", "collègue")):
+        return {
+            "setup_photo": "office worker tired laptop portrait",
+            "drop_photo": "angry frustrated shocked face reaction",
+            "setup_video": "office tired reaction meme",
+            "drop_video": "angry shocked face meme reaction",
+        }
+    return {
+        "setup_photo": "serious calm man eyes closed portrait",
+        "drop_photo": "shocked screaming surprised face reaction",
+        "setup_video": "calm before storm reaction meme",
+        "drop_video": "shocked screaming reaction meme short",
+    }
+
+
+def _plan_meme_search_queries(caption_text: str, effect_style: str) -> Dict[str, str]:
+    fallback = _heuristic_meme_queries(caption_text)
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return fallback
+    try:
+        prompt = (
+            f'Tu es un monteur TikTok expert en mèmes POV. Phrase drôle : "{caption_text}" (style : {effect_style}). '
+            "Donne des requêtes de recherche COURTES en ANGLAIS (3 à 5 mots max) pour trouver :\n"
+            "1. setup_photo : une photo expressive pour l'AVANT (calme / tension / situation)\n"
+            "2. drop_photo : une photo expressive pour le DROP (choc / cri / panique / colère / fou rire)\n"
+            "3. setup_video : un court clip réaction YouTube pour l'AVANT\n"
+            "4. drop_video : un court clip réaction YouTube pour le DROP\n"
+            'Réponds UNIQUEMENT en JSON : {"setup_photo":"...","drop_photo":"...","setup_video":"...","drop_video":"..."}'
+        )
+        with httpx.Client(timeout=8.0) as client:
+            r = client.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "temperature": 0.7,
+                        "responseMimeType": "application/json",
+                    },
+                },
+            )
+        if r.status_code == 200:
+            raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            m = re.search(r"\{.*\}", raw, re.DOTALL)
+            if m:
+                data = json.loads(m.group(0))
+                out = dict(fallback)
+                for k in ("setup_photo", "drop_photo", "setup_video", "drop_video"):
+                    v = str(data.get(k) or "").strip()[:60]
+                    if v:
+                        out[k] = v
+                return out
+    except Exception:
+        pass
+    return fallback
+
+
+def _download_valid_image(url: str, dest_dir: Path, tag: str) -> Optional[Path]:
+    try:
+        with httpx.Client(
+            timeout=10.0,
+            follow_redirects=True,
+            headers={"User-Agent": "ClipPulseStudio/3.0 (TikTok Meme Builder)"},
+        ) as client:
+            r = client.get(url)
+        if r.status_code != 200 or len(r.content) < 6000 or len(r.content) > 15 * 1024 * 1024:
+            return None
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        media_id = f"mm-{tag}-{uuid.uuid4().hex[:8]}"
+        tmp = dest_dir / f"{media_id}.tmp"
+        tmp.write_bytes(r.content)
+        try:
+            with Image.open(tmp) as im:
+                if im.width < 320 or im.height < 320:
+                    tmp.unlink(missing_ok=True)
+                    return None
+                rgb = im.convert("RGB")
+                out_jpg = dest_dir / f"{media_id}.jpg"
+                rgb.save(out_jpg, format="JPEG", quality=92)
+            tmp.unlink(missing_ok=True)
+            return out_jpg
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            return None
+    except Exception:
+        return None
+
+
+def _fetch_openverse_photo(
+    query: str,
+    dest_dir: Path,
+    used_urls: Set[str],
+    tag: str,
+) -> Optional[Path]:
+    """Fetches a real expressive CC photo from Openverse (0 €, no API key)."""
+    try:
+        with httpx.Client(
+            timeout=10.0,
+            headers={"User-Agent": "ClipPulseStudio/3.0"},
+        ) as client:
+            r = client.get(
+                "https://api.openverse.org/v1/images/",
+                params={"q": query, "page_size": 14},
+            )
+        if r.status_code == 200:
+            results = r.json().get("results") or []
+            candidates = [
+                item
+                for item in results
+                if item.get("url")
+                and item["url"] not in used_urls
+                and (item.get("width") or 600) >= 400
+                and (item.get("height") or 600) >= 400
+            ]
+            random.shuffle(candidates)
+            for item in candidates[:5]:
+                u = str(item["url"])
+                saved = _download_valid_image(u, dest_dir, tag)
+                if saved is not None:
+                    used_urls.add(u)
+                    return saved
+    except Exception:
+        pass
+
+    # Fallback: Wikimedia Commons image search (0 €, no API key)
+    try:
+        with httpx.Client(
+            timeout=10.0,
+            headers={"User-Agent": "ClipPulseStudio/3.0"},
+        ) as client:
+            r = client.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrnamespace": 6,
+                    "gsrsearch": query,
+                    "gsrlimit": 10,
+                    "prop": "imageinfo",
+                    "iiprop": "url|size",
+                    "iiurlwidth": 1080,
+                    "format": "json",
+                },
+            )
+        if r.status_code == 200:
+            pages = list((r.json().get("query", {}).get("pages") or {}).values())
+            random.shuffle(pages)
+            for pg in pages[:5]:
+                info = (pg.get("imageinfo") or [{}])[0]
+                u = str(info.get("thumburl") or info.get("url") or "")
+                if not u or u in used_urls:
+                    continue
+                saved = _download_valid_image(u, dest_dir, tag)
+                if saved is not None:
+                    used_urls.add(u)
+                    return saved
+    except Exception:
+        pass
+    return None
+
+
+def _fetch_youtube_reaction_clip(
+    query: str,
+    dest_dir: Path,
+    used_ids: Set[str],
+    tag: str,
+) -> Optional[Path]:
+    """Searches YouTube for a short viral reaction clip (3s-45s) and downloads it."""
+    from services.youtube import _ytdlp_cookie_args, _ytdlp_js_args
+
+    try:
+        search_cmd = [
+            "yt-dlp",
+            *_ytdlp_js_args(),
+            *_ytdlp_cookie_args(),
+            "--extractor-args",
+            "youtube:player_client=default,-visionos",
+            "--flat-playlist",
+            "--dump-json",
+            "--no-warnings",
+            f"ytsearch6:{query}",
+        ]
+        res = subprocess.run(
+            search_cmd, capture_output=True, text=True, check=False, timeout=22
+        )
+        candidates = []
+        for ln in (res.stdout or "").splitlines():
+            ln = ln.strip()
+            if not ln.startswith("{"):
+                continue
+            try:
+                it = json.loads(ln)
+            except Exception:
+                continue
+            vid = str(it.get("id") or "").strip()
+            dur = float(it.get("duration") or 0)
+            if not vid or vid in used_ids:
+                continue
+            if 2.0 <= dur <= 60.0:
+                candidates.append(vid)
+        if not candidates:
+            return None
+
+        random.shuffle(candidates)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for vid in candidates[:2]:
+            media_id = f"mm-{tag}-{uuid.uuid4().hex[:8]}"
+            out_mp4 = dest_dir / f"{media_id}.mp4"
+            dl_cmd = [
+                "yt-dlp",
+                *_ytdlp_js_args(),
+                *_ytdlp_cookie_args(),
+                "--extractor-args",
+                "youtube:player_client=default,-visionos",
+                "-f",
+                "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]",
+                "--merge-output-format",
+                "mp4",
+                "--no-playlist",
+                "--no-warnings",
+                "-o",
+                str(out_mp4),
+                f"https://www.youtube.com/watch?v={vid}",
+            ]
+            dl = subprocess.run(
+                dl_cmd, capture_output=True, text=True, check=False, timeout=35
+            )
+            if dl.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 20000:
+                used_ids.add(vid)
+                return out_mp4
+            out_mp4.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return None
+
+
+def auto_find_meme_media(
+    caption_text: str,
+    media_dir: Path,
+    *,
+    prefer_kind: str = "image",
+    need_second: bool = True,
+    effect_style: str = "split_reaction",
+) -> Dict[str, Any]:
+    """Finds 1 or 2 matching reaction photos or short videos automatically for a POV caption."""
+    queries = _plan_meme_search_queries(caption_text, effect_style)
+    used_urls: Set[str] = set()
+    used_yt_ids: Set[str] = set()
+
+    def _pick(slot_tag: str, photo_q: str, video_q: str) -> Optional[Dict[str, Any]]:
+        path: Optional[Path] = None
+        used_q = photo_q
+        if prefer_kind == "video":
+            path = _fetch_youtube_reaction_clip(video_q, media_dir, used_yt_ids, slot_tag)
+            used_q = video_q
+        if path is None:
+            path = _fetch_openverse_photo(photo_q, media_dir, used_urls, slot_tag)
+            used_q = photo_q
+        if path is None:
+            # Ultimate broad reaction fallback
+            path = _fetch_openverse_photo(
+                "surprised reaction face portrait", media_dir, used_urls, slot_tag
+            )
+        if path is None:
+            return None
+        kind = "video" if path.suffix.lower() in _VIDEO_EXTS else "image"
+        return {
+            "id": path.stem,
+            "filename": path.name,
+            "kind": kind,
+            "preview_url": f"/media/meme-media/{path.name}",
+            "query": used_q,
+        }
+
+    m1 = _pick("s1", queries["setup_photo"], queries["setup_video"])
+    m2 = (
+        _pick("s2", queries["drop_photo"], queries["drop_video"])
+        if need_second
+        else None
+    )
+    return {
+        "media_1": m1,
+        "media_2": m2,
+        "queries": queries,
+    }

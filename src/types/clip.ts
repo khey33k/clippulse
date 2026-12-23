@@ -53,6 +53,8 @@ export interface MemeIdea {
 
 export interface MemePovConfig {
   captionText: string;
+  autoFindMedia: boolean;
+  autoMediaKind: "image" | "video";
   media1Id: string;
   media1Name: string;
   media1Kind: "image" | "video" | "";

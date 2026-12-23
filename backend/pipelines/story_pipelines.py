@@ -546,9 +546,13 @@ def run_satisfying_pipeline(job_id: str, req: CreateSatisfyingJobRequest) -> Non
 
 
 def run_meme_pov_pipeline(job_id: str, req: CreateMemeJobRequest) -> None:
-    """Renders a viral funny POV / reaction meme 9:16 video from photos/videos or YouTube."""
+    """Renders a viral funny POV / reaction meme 9:16 video from photos/videos, YouTube, or AI auto-found media."""
     from core.state import STORAGE_DIR, ensure_clip_cover
-    from services.meme_renderer import render_meme_pov_video, resolve_meme_media_path
+    from services.meme_renderer import (
+        auto_find_meme_media,
+        render_meme_pov_video,
+        resolve_meme_media_path,
+    )
 
     job_work_dir = WORK_DIR / f"meme_{job_id}"
     job_work_dir.mkdir(parents=True, exist_ok=True)
@@ -573,11 +577,6 @@ def run_meme_pov_pipeline(job_id: str, req: CreateMemeJobRequest) -> None:
             dl1 = download_youtube_video(req.youtube_url_1.strip(), CACHE_DIR)
             media_1 = dl1.video_path
 
-        if media_1 is None or not media_1.exists():
-            raise RuntimeError(
-                "Ajoute au moins une photo, une vidéo ou un lien YouTube pour créer ton mème."
-            )
-
         media_2: Optional[Path] = resolve_meme_media_path(meme_media_dir, req.media_2_id)
         if media_2 is None and req.youtube_url_2.strip():
             update_job(
@@ -588,6 +587,36 @@ def run_meme_pov_pipeline(job_id: str, req: CreateMemeJobRequest) -> None:
             )
             dl2 = download_youtube_video(req.youtube_url_2.strip(), CACHE_DIR)
             media_2 = dl2.video_path
+
+        need_m1 = media_1 is None or not media_1.exists()
+        need_m2 = (
+            (media_2 is None or not media_2.exists())
+            and req.effect_style != "classic"
+            and need_m1
+        )
+        if need_m1 and req.auto_find_media:
+            update_job(
+                job_id,
+                status="analyzing",
+                progress=22,
+                step_label=f"Recherche IA des {'vidéos' if req.auto_media_kind == 'video' else 'photos'} qui matchent ta phrase...",
+            )
+            found = auto_find_meme_media(
+                caption_text=req.caption_text.strip(),
+                media_dir=meme_media_dir,
+                prefer_kind=req.auto_media_kind,
+                need_second=need_m2,
+                effect_style=req.effect_style,
+            )
+            if found.get("media_1"):
+                media_1 = resolve_meme_media_path(meme_media_dir, found["media_1"]["id"])
+            if need_m2 and found.get("media_2"):
+                media_2 = resolve_meme_media_path(meme_media_dir, found["media_2"]["id"])
+
+        if media_1 is None or not media_1.exists():
+            raise RuntimeError(
+                "Impossible de trouver automatiquement un média pour cette phrase. Réessaie ou importe une photo/vidéo."
+            )
 
         custom_audio: Optional[Path] = None
         if req.music_youtube_url.strip():

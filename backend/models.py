@@ -296,6 +296,8 @@ class CreateMemeJobRequest(BaseModel):
     caption_text: str = Field(..., min_length=2, max_length=240)
     media_1_id: str = ""
     media_2_id: str = ""
+    auto_find_media: bool = True
+    auto_media_kind: Literal["image", "video"] = "image"
     youtube_url_1: str = ""
     youtube_start_1: float = Field(default=0.0, ge=0.0, le=14400.0)
     youtube_url_2: str = ""

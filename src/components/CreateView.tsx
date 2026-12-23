@@ -221,7 +221,9 @@ export function CreateView({
 
   const memeReady =
     Boolean(memeConfig.captionText.trim()) &&
-    (Boolean(memeConfig.media1Id) || Boolean(extractYoutubeId(memeConfig.youtubeUrl1))) &&
+    (memeConfig.autoFindMedia ||
+      Boolean(memeConfig.media1Id) ||
+      Boolean(extractYoutubeId(memeConfig.youtubeUrl1))) &&
     (!memeConfig.youtubeUrl2.trim() || Boolean(extractYoutubeId(memeConfig.youtubeUrl2))) &&
     (!memeConfig.musicYoutubeUrl.trim() ||
       Boolean(extractYoutubeId(memeConfig.musicYoutubeUrl)));
