@@ -50,8 +50,17 @@ SatisfyingPalette = Literal[
     "gold_ember",
     "neon_emerald",
     "rainbow_prism",
+    "obsidian_violet",
+    "ice_crimson",
 ]
-SatisfyingSpiralStyle = Literal["zigzag_vortex", "double_helix", "pulse_rings"]
+SatisfyingSpiralStyle = Literal[
+    "zigzag_vortex",
+    "double_helix",
+    "pulse_rings",
+    "neon_hexagon",
+    "twin_balls",
+    "gravity_grow",
+]
 CoreVibe = Literal["nostalgie_core", "hard_edit", "funny_core", "dark_street"]
 CoreColorGrade = Literal["auto", "nostalgie_35mm", "dark_cinema", "vhs_retro", "clean_vibrant"]
 CoreAudioMix = Literal["core_blend", "edit_drop", "music_only"]

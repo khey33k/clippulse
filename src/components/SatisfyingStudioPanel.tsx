@@ -89,6 +89,54 @@ const SAT_TEMPLATES: Array<{
     },
   },
   {
+    id: "twin_duel",
+    label: "⚡ Duel 2 Balles (Or vs Cyan)",
+    badge: "Course double balle • 1200 anneaux",
+    patch: {
+      ringCount: 1200,
+      targetDuration: 25,
+      palette: "ice_crimson",
+      spiralStyle: "twin_balls",
+      revealSymbol: "?",
+      revealText: "TEAM OR OU CYAN ?",
+      hookText: "LAQUELLE SORT EN 1ER ?",
+      musicStyle: "youtube_sound",
+      bounceSfx: false,
+    },
+  },
+  {
+    id: "neon_hex",
+    label: "⬡ Hexagones Néon",
+    badge: "Polygones rotatifs • 900 anneaux",
+    patch: {
+      ringCount: 900,
+      targetDuration: 25,
+      palette: "obsidian_violet",
+      spiralStyle: "neon_hexagon",
+      revealSymbol: "?",
+      revealText: "DEVINE LE SON ?",
+      hookText: "",
+      musicStyle: "youtube_sound",
+      bounceSfx: false,
+    },
+  },
+  {
+    id: "grow_escape",
+    label: "🔮 Balle Grossissante",
+    badge: "Grossit à chaque rebond • 800 anneaux",
+    patch: {
+      ringCount: 800,
+      targetDuration: 25,
+      palette: "gold_ember",
+      spiralStyle: "gravity_grow",
+      revealSymbol: "!",
+      revealText: "ELLE VA EXPLOSER",
+      hookText: "ELLE GROSSIT À CHAQUE REBOND",
+      musicStyle: "phonk_drive",
+      bounceSfx: false,
+    },
+  },
+  {
     id: "asmr_zen",
     label: "✨ ASMR Zen & Clics",
     badge: "Émeraude • Notes cristallines",
@@ -122,6 +170,16 @@ const PALETTES: Array<{
     swatches: ["#25F4EE", "#A855F7", "#FE2C55", "#E0ECFF"],
   },
   {
+    id: "obsidian_violet",
+    label: "Obsidienne Violet",
+    swatches: ["#C084FC", "#F472B6", "#38BDF8", "#F8FAFC"],
+  },
+  {
+    id: "ice_crimson",
+    label: "Glace & Crimson",
+    swatches: ["#FE2C55", "#25F4EE", "#FFFFFF", "#FF8243"],
+  },
+  {
     id: "gold_ember",
     label: "Or & Feu",
     swatches: ["#FFC436", "#FF662A", "#EB2D4E", "#FFF2CD"],
@@ -142,23 +200,105 @@ const SPIRAL_STYLES: Array<{
   id: SatisfyingSpiralStyle;
   label: string;
   desc: string;
+  badge?: string;
 }> = [
   {
     id: "zigzag_vortex",
     label: "Anneaux Zigzag",
-    desc: "Anneaux concentriques @lecomparo",
+    desc: "Ondes néon concentriques @lecomparo",
+    badge: "Original",
   },
   {
     id: "pulse_rings",
-    label: "Anneaux Classiques",
-    desc: "Vrais cercles néon nets (1 ouverture)",
+    label: "Arcs Néon Pro",
+    desc: "Tubes néon 3 couches + embouts brillants",
+    badge: "HD",
   },
   {
     id: "double_helix",
     label: "Double Hélice",
-    desc: "Anneaux circulaires rotation croisée",
+    desc: "Arcs en rotation alternée croisée",
+  },
+  {
+    id: "neon_hexagon",
+    label: "Hexagones Néon",
+    desc: "Polygones 6 côtés rotatifs ultra-nets",
+    badge: "Nouveau",
+  },
+  {
+    id: "twin_balls",
+    label: "Duel 2 Balles",
+    desc: "2 comètes (Or vs Cyan) en course",
+    badge: "Viral",
+  },
+  {
+    id: "gravity_grow",
+    label: "Balle Grossissante",
+    desc: "La balle grandit à chaque rebond !",
+    badge: "Nouveau",
   },
 ];
+
+function VariantGlyph({ id, active }: { id: SatisfyingSpiralStyle; active: boolean }) {
+  const stroke1 = active ? "#25F4EE" : "#9CA3AF";
+  const stroke2 = active ? "#FE2C55" : "#6B7280";
+  const gold = active ? "#FBBF24" : "#D1D5DB";
+
+  if (id === "neon_hexagon") {
+    return (
+      <svg viewBox="0 0 40 40" className="h-9 w-9 shrink-0">
+        <polygon points="20,4 34,12 34,28 20,36 6,28 6,12" fill="none" stroke={stroke1} strokeWidth="2" strokeDasharray="72 16" strokeLinecap="round" />
+        <polygon points="20,10 29,15 29,25 20,30 11,25 11,15" fill="none" stroke={stroke2} strokeWidth="2" strokeDasharray="46 12" strokeLinecap="round" />
+        <circle cx="22" cy="18" r="2.8" fill={gold} />
+      </svg>
+    );
+  }
+  if (id === "twin_balls") {
+    return (
+      <svg viewBox="0 0 40 40" className="h-9 w-9 shrink-0">
+        <circle cx="20" cy="20" r="15" fill="none" stroke={stroke1} strokeWidth="2" strokeDasharray="68 26" strokeLinecap="round" />
+        <circle cx="20" cy="20" r="10" fill="none" stroke={stroke2} strokeWidth="2" strokeDasharray="46 18" strokeLinecap="round" />
+        <circle cx="15" cy="17" r="2.8" fill={gold} />
+        <circle cx="25" cy="23" r="2.8" fill="#25F4EE" />
+      </svg>
+    );
+  }
+  if (id === "gravity_grow") {
+    return (
+      <svg viewBox="0 0 40 40" className="h-9 w-9 shrink-0">
+        <circle cx="20" cy="20" r="15" fill="none" stroke={stroke2} strokeWidth="2.2" strokeDasharray="70 24" strokeLinecap="round" />
+        <circle cx="20" cy="20" r="10" fill="none" stroke={stroke1} strokeWidth="2" strokeDasharray="44 18" strokeLinecap="round" />
+        <circle cx="20" cy="20" r="5.2" fill={gold} opacity="0.9" />
+      </svg>
+    );
+  }
+  if (id === "double_helix") {
+    return (
+      <svg viewBox="0 0 40 40" className="h-9 w-9 shrink-0">
+        <circle cx="20" cy="20" r="15" fill="none" stroke={stroke1} strokeWidth="2" strokeDasharray="34 13" strokeLinecap="round" />
+        <circle cx="20" cy="20" r="10.5" fill="none" stroke={stroke2} strokeWidth="2" strokeDasharray="24 10" strokeDashoffset="8" strokeLinecap="round" />
+        <circle cx="24" cy="17" r="2.5" fill={gold} />
+      </svg>
+    );
+  }
+  if (id === "pulse_rings") {
+    return (
+      <svg viewBox="0 0 40 40" className="h-9 w-9 shrink-0">
+        <circle cx="20" cy="20" r="15" fill="none" stroke={stroke1} strokeWidth="2.6" strokeDasharray="72 22" strokeLinecap="round" />
+        <circle cx="20" cy="20" r="9.5" fill="none" stroke={stroke2} strokeWidth="2.4" strokeDasharray="44 16" strokeLinecap="round" />
+        <circle cx="22" cy="22" r="2.6" fill={gold} />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 40 40" className="h-9 w-9 shrink-0">
+      <circle cx="20" cy="20" r="15" fill="none" stroke={stroke1} strokeWidth="1.8" strokeDasharray="4 2" />
+      <circle cx="20" cy="20" r="11" fill="none" stroke={stroke2} strokeWidth="1.8" strokeDasharray="4 2" />
+      <circle cx="20" cy="20" r="7" fill="none" stroke={gold} strokeWidth="1.6" strokeDasharray="18 8" />
+      <circle cx="21" cy="18" r="2.3" fill="#FFFFFF" />
+    </svg>
+  );
+}
 
 const MUSIC_CHOICES: Array<{
   id: CoreMusicStyle;
@@ -602,28 +742,52 @@ export function SatisfyingStudioPanel({
           </div>
         </div>
 
-        {/* Spiral Geometry */}
-        <div className="mt-4 grid grid-cols-3 gap-2">
-          {SPIRAL_STYLES.map((st) => {
-            const active = config.spiralStyle === st.id;
-            return (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => onChange({ ...config, spiralStyle: st.id })}
-                className={`rounded-2xl border p-2.5 text-left transition ${
-                  active
-                    ? "border-pulse-pink/70 bg-pulse-pink/10"
-                    : "border-white/10 bg-white/[0.03] hover:border-white/20"
-                }`}
-              >
-                <p className="text-xs font-bold text-white">{st.label}</p>
-                <p className="mt-0.5 text-[10px] leading-tight text-zinc-400">
-                  {st.desc}
-                </p>
-              </button>
-            );
-          })}
+        {/* Spiral & Variant Geometry (6 Pro Variants with Visual Glyphs) */}
+        <div className="mt-4">
+          <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-zinc-300">
+            <Sparkles className="h-3.5 w-3.5 text-pulse-pink" />
+            Variante &amp; Géométrie des Arcs (6 styles viraux)
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+            {SPIRAL_STYLES.map((st) => {
+              const active = config.spiralStyle === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onChange({ ...config, spiralStyle: st.id })}
+                  className={`group relative flex items-center gap-2.5 rounded-2xl border p-3 text-left transition active:scale-[0.98] ${
+                    active
+                      ? "border-pulse-pink/80 bg-gradient-to-br from-pulse-pink/15 via-pulse-violet/10 to-pulse-cyan/10 shadow-[0_0_20px_rgba(254,44,85,0.16)]"
+                      : "border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
+                  }`}
+                >
+                  <VariantGlyph id={st.id} active={active} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-xs font-extrabold text-white">
+                        {st.label}
+                      </p>
+                      {st.badge && (
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[8px] font-black uppercase ${
+                            active
+                              ? "bg-pulse-cyan text-black"
+                              : "bg-white/10 text-zinc-300"
+                          }`}
+                        >
+                          {st.badge}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-zinc-400">
+                      {st.desc}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 

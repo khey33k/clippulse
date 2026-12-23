@@ -121,12 +121,17 @@ export type SatisfyingPalette =
   | "cyber_pnl"
   | "gold_ember"
   | "neon_emerald"
-  | "rainbow_prism";
+  | "rainbow_prism"
+  | "obsidian_violet"
+  | "ice_crimson";
 
 export type SatisfyingSpiralStyle =
   | "zigzag_vortex"
   | "double_helix"
-  | "pulse_rings";
+  | "pulse_rings"
+  | "neon_hexagon"
+  | "twin_balls"
+  | "gravity_grow";
 
 export interface SatisfyingConfig {
   ringCount: number;

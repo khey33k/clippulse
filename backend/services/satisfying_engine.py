@@ -61,6 +61,18 @@ SATISFYING_PALETTES: Dict[str, List[Tuple[int, int, int]]] = {
         (158, 96, 255),   # Violet
         (238, 242, 250),  # White
     ],
+    "obsidian_violet": [
+        (192, 132, 252),  # Electric Lavender
+        (244, 114, 182),  # Hot Rose
+        (56, 189, 248),   # Sky Cyan
+        (248, 250, 252),  # Pure Diamond
+    ],
+    "ice_crimson": [
+        (254, 44, 85),    # TikTok Crimson
+        (37, 244, 238),   # Ice Cyan
+        (255, 255, 255),  # Pure White
+        (255, 130, 67),   # Molten Coral
+    ],
 }
 
 
@@ -470,49 +482,59 @@ def _draw_open_ring_arc_rgb(
     zigzag_phase: float = 0.0,
     glow_halo: bool = False,
     draw_caps: bool = False,
+    polygon_sides: int = 0,
+    core_highlight: bool = False,
 ) -> None:
     """
-    Draws a REAL, razor-sharp anti-aliased individual concentric C-shaped neon ring arc
-    (from `start_rad` to `end_rad`, leaving the open gap genuinely black & crisp!).
-    - When `zigzag_amp <= 0.1`: ultra-clean circular OpenCV neon ring (`cv2.ellipse`)
-    - When `zigzag_amp > 0.1`: crisp discrete zigzag neon ring (`cv2.polylines`) with clear
-      separation from neighbor rings (ZERO carpet/moiré blurring!).
+    Draws a razor-sharp anti-aliased multi-layer neon tube arc (circular, zigzag, or polygon/hexagon!)
+    from `start_rad` to `end_rad`, leaving the open gap crisp and clean:
+    - 3-pass neon tube glow on active/inner arcs (wide ambient bloom + vivid body + hot specular core)
+    - Supports `polygon_sides=6` for the Neon Hexagon variant!
     """
     span = end_rad - start_rad
     if radius < 8.0 or span <= 0.04:
         return
     r_int = int(round(radius))
-    if zigzag_amp <= 0.12:
+
+    hot_core_col = (
+        min(255, int(color_rgb[0] * 0.45 + 140)),
+        min(255, int(color_rgb[1] * 0.45 + 140)),
+        min(255, int(color_rgb[2] * 0.45 + 140)),
+    )
+
+    if polygon_sides >= 3:
+        # Geometric Neon Polygon (e.g. Hexagon) sampled smoothly along the open arc
+        n_pts = max(48, int(span * 42.0))
+        angles = np.linspace(start_rad, end_rad, n_pts, dtype=np.float32)
+        sector = (2.0 * np.pi) / float(polygon_sides)
+        local_a = ((angles - zigzag_phase) % sector) - (sector * 0.5)
+        poly_r = radius * math.cos(sector * 0.5) / np.maximum(0.35, np.cos(local_a))
+        xs = np.round(cx + poly_r * np.cos(angles)).astype(np.int32)
+        ys = np.round(cy + poly_r * np.sin(angles)).astype(np.int32)
+        pts = np.stack([xs, ys], axis=1).reshape((-1, 1, 2))
+        if glow_halo:
+            wide_col = (int(color_rgb[0] * 0.22), int(color_rgb[1] * 0.22), int(color_rgb[2] * 0.22))
+            mid_col = (int(color_rgb[0] * 0.44), int(color_rgb[1] * 0.44), int(color_rgb[2] * 0.44))
+            cv2.polylines(frame, [pts], False, wide_col, max(thickness + 7, int(thickness * 3.4)), cv2.LINE_AA)
+            cv2.polylines(frame, [pts], False, mid_col, max(thickness + 3, int(thickness * 2.0)), cv2.LINE_AA)
+        cv2.polylines(frame, [pts], False, color_rgb, thickness, cv2.LINE_AA)
+        if core_highlight:
+            cv2.polylines(frame, [pts], False, hot_core_col, max(1, thickness // 2), cv2.LINE_AA)
+        end_r0 = float(poly_r[0])
+        end_r1 = float(poly_r[-1])
+    elif zigzag_amp <= 0.12:
         deg0 = math.degrees(start_rad)
         deg1 = math.degrees(end_rad)
         if glow_halo:
-            halo_col = (
-                int(color_rgb[0] * 0.34),
-                int(color_rgb[1] * 0.34),
-                int(color_rgb[2] * 0.34),
-            )
-            cv2.ellipse(
-                frame,
-                (cx, cy),
-                (r_int, r_int),
-                0.0,
-                deg0,
-                deg1,
-                halo_col,
-                max(thickness + 4, int(thickness * 2.4)),
-                cv2.LINE_AA,
-            )
-        cv2.ellipse(
-            frame,
-            (cx, cy),
-            (r_int, r_int),
-            0.0,
-            deg0,
-            deg1,
-            color_rgb,
-            thickness,
-            cv2.LINE_AA,
-        )
+            wide_col = (int(color_rgb[0] * 0.22), int(color_rgb[1] * 0.22), int(color_rgb[2] * 0.22))
+            mid_col = (int(color_rgb[0] * 0.44), int(color_rgb[1] * 0.44), int(color_rgb[2] * 0.44))
+            cv2.ellipse(frame, (cx, cy), (r_int, r_int), 0.0, deg0, deg1, wide_col, max(thickness + 8, int(thickness * 3.5)), cv2.LINE_AA)
+            cv2.ellipse(frame, (cx, cy), (r_int, r_int), 0.0, deg0, deg1, mid_col, max(thickness + 3, int(thickness * 2.1)), cv2.LINE_AA)
+        cv2.ellipse(frame, (cx, cy), (r_int, r_int), 0.0, deg0, deg1, color_rgb, thickness, cv2.LINE_AA)
+        if core_highlight:
+            cv2.ellipse(frame, (cx, cy), (r_int, r_int), 0.0, deg0, deg1, hot_core_col, max(1, thickness // 2), cv2.LINE_AA)
+        end_r0 = radius
+        end_r1 = radius
     else:
         n_pts = max(48, int(span * max(36.0, zigzag_freq * 0.72)))
         angles = np.linspace(start_rad, end_rad, n_pts, dtype=np.float32)
@@ -522,38 +544,29 @@ def _draw_open_ring_arc_rgb(
         ys = np.round(cy + rs * np.sin(angles)).astype(np.int32)
         pts = np.stack([xs, ys], axis=1).reshape((-1, 1, 2))
         if glow_halo:
-            halo_col = (
-                int(color_rgb[0] * 0.36),
-                int(color_rgb[1] * 0.36),
-                int(color_rgb[2] * 0.36),
-            )
-            cv2.polylines(
-                frame,
-                [pts],
-                isClosed=False,
-                color=halo_col,
-                thickness=max(thickness + 3, int(thickness * 2.2)),
-                lineType=cv2.LINE_AA,
-            )
-        cv2.polylines(
-            frame,
-            [pts],
-            isClosed=False,
-            color=color_rgb,
-            thickness=thickness,
-            lineType=cv2.LINE_AA,
-        )
+            wide_col = (int(color_rgb[0] * 0.22), int(color_rgb[1] * 0.22), int(color_rgb[2] * 0.22))
+            mid_col = (int(color_rgb[0] * 0.44), int(color_rgb[1] * 0.44), int(color_rgb[2] * 0.44))
+            cv2.polylines(frame, [pts], False, wide_col, max(thickness + 6, int(thickness * 3.0)), cv2.LINE_AA)
+            cv2.polylines(frame, [pts], False, mid_col, max(thickness + 2, int(thickness * 1.9)), cv2.LINE_AA)
+        cv2.polylines(frame, [pts], False, color_rgb, thickness, cv2.LINE_AA)
+        if core_highlight:
+            cv2.polylines(frame, [pts], False, hot_core_col, max(1, thickness // 2), cv2.LINE_AA)
+        end_r0 = float(rs[0])
+        end_r1 = float(rs[-1])
 
     if draw_caps:
-        cap_r = max(2, int(round(thickness * 0.72)))
+        cap_r = max(2, int(round(thickness * 0.82)))
+        halo_cap_r = max(4, int(round(thickness * 1.8)))
+        halo_cap_col = (int(color_rgb[0] * 0.35), int(color_rgb[1] * 0.35), int(color_rgb[2] * 0.35))
         cap_col = (
-            min(255, int(color_rgb[0] * 0.65 + 95)),
-            min(255, int(color_rgb[1] * 0.65 + 95)),
-            min(255, int(color_rgb[2] * 0.65 + 95)),
+            min(255, int(color_rgb[0] * 0.55 + 115)),
+            min(255, int(color_rgb[1] * 0.55 + 115)),
+            min(255, int(color_rgb[2] * 0.55 + 115)),
         )
-        for ang in (start_rad, end_rad):
-            px = int(round(cx + radius * math.cos(ang)))
-            py = int(round(cy + radius * math.sin(ang)))
+        for ang, er in ((start_rad, end_r0), (end_rad, end_r1)):
+            px = int(round(cx + er * math.cos(ang)))
+            py = int(round(cy + er * math.sin(ang)))
+            cv2.circle(frame, (px, py), halo_cap_r, halo_cap_col, -1, cv2.LINE_AA)
             cv2.circle(frame, (px, py), cap_r, cap_col, -1, cv2.LINE_AA)
 
 
@@ -890,12 +903,13 @@ def render_satisfying_ring_video(
     r_arena = float(W) * 0.215
     max_screen_r = math.hypot(float(W) * 0.52, float(H) * 0.52)
 
+    polygon_sides = 0
     if spiral_style == "pulse_rings":
         # Classic ultra-clean circular neon rings with generous dark spacing & thick bright arcs!
         ring_step = 13.5 * scale
         zig_amp_base = 0.0
         zig_freq = 0
-        ring_base_thick = max(2, int(round(3.1 * scale)))
+        ring_base_thick = max(2, int(round(3.4 * scale)))
         n_arms = 1
         base_gap_arc = 1.25
         twist_base = 0.065
@@ -905,17 +919,48 @@ def render_satisfying_ring_video(
         ring_step = 10.5 * scale
         zig_amp_base = 0.0
         zig_freq = 0
-        ring_base_thick = max(2, int(round(2.5 * scale)))
+        ring_base_thick = max(2, int(round(2.7 * scale)))
         n_arms = 2
         base_gap_arc = 1.05
         twist_base = 0.055
         base_omega = 1.38
+    elif spiral_style == "neon_hexagon":
+        # Geometric glowing neon hexagons rotating with 1 open side!
+        ring_step = 14.2 * scale
+        zig_amp_base = 0.0
+        zig_freq = 0
+        polygon_sides = 6
+        ring_base_thick = max(2, int(round(3.2 * scale)))
+        n_arms = 1
+        base_gap_arc = 1.18
+        twist_base = 0.075
+        base_omega = 1.35
+    elif spiral_style == "twin_balls":
+        # 2 glowing comet balls (Cyan vs Gold) racing through crisp neon rings!
+        ring_step = 12.2 * scale
+        zig_amp_base = 0.0
+        zig_freq = 0
+        ring_base_thick = max(2, int(round(3.0 * scale)))
+        n_arms = 2
+        base_gap_arc = 1.12
+        twist_base = 0.058
+        base_omega = 1.42
+    elif spiral_style == "gravity_grow":
+        # Ball grows larger on every bounce inside thick crisp neon rings!
+        ring_step = 14.0 * scale
+        zig_amp_base = 0.0
+        zig_freq = 0
+        ring_base_thick = max(2, int(round(3.4 * scale)))
+        n_arms = 1
+        base_gap_arc = 1.32
+        twist_base = 0.062
+        base_omega = 1.36
     else:
         # @lecomparo crisp individual concentric zigzag rings — amp < 22% of ring_step so EVERY ring is distinct!
-        ring_step = 8.4 * scale
+        ring_step = 8.8 * scale
         zig_amp_base = 1.75 * scale
         zig_freq = 72
-        ring_base_thick = max(1, int(round(1.65 * scale)))
+        ring_base_thick = max(2, int(round(1.9 * scale)))
         n_arms = 2
         base_gap_arc = 1.08
         twist_base = 0.048
@@ -945,20 +990,30 @@ def render_satisfying_ring_video(
     finale_rgba = _prerender_finale_overlay(W, H, reveal_symbol or "?", eff_reveal, finale_accent)
     counter_font, _ = _prerender_counter_digits(scale)
 
-    # Precompute small reusable radial glow sprite for the comet ball (fast additive blend!)
-    glow_r = int(42 * scale)
+    # Precompute small reusable radial glow sprites for the comet ball(s) (fast additive blend!)
+    glow_r = int(46 * scale)
     gy, gx = np.mgrid[-glow_r : glow_r + 1, -glow_r : glow_r + 1].astype(np.float32)
     gd = np.sqrt(gx * gx + gy * gy) / float(glow_r)
-    ball_glow_rgb = np.zeros((2 * glow_r + 1, 2 * glow_r + 1, 3), dtype=np.float32)
-    outer_g = np.exp(-gd * gd * 5.2)
-    core_g = np.exp(-gd * gd * 38.0)
-    ball_glow_rgb[:, :, 0] = np.clip(outer_g * 255.0 + core_g * 255.0, 0, 255)
-    ball_glow_rgb[:, :, 1] = np.clip(outer_g * 165.0 + core_g * 255.0, 0, 255)
-    ball_glow_rgb[:, :, 2] = np.clip(outer_g * 55.0 + core_g * 255.0, 0, 255)
+    outer_g = np.exp(-gd * gd * 4.8)
+    core_g = np.exp(-gd * gd * 36.0)
+
+    def _make_glow_sprite(tint: Tuple[int, int, int]) -> np.ndarray:
+        sp = np.zeros((2 * glow_r + 1, 2 * glow_r + 1, 3), dtype=np.float32)
+        sp[:, :, 0] = np.clip(outer_g * tint[0] + core_g * 255.0, 0, 255)
+        sp[:, :, 1] = np.clip(outer_g * tint[1] + core_g * 255.0, 0, 255)
+        sp[:, :, 2] = np.clip(outer_g * tint[2] + core_g * 255.0, 0, 255)
+        return sp
+
+    ball_glow_rgb = _make_glow_sprite((255, 170, 58))
+    ball2_glow_rgb = _make_glow_sprite((42, 232, 255))
+
+    # Subtle radial studio vignette background mask (computed once -> zero per-frame cost!)
+    bg_y, bg_x = np.mgrid[0:H, 0:W].astype(np.float32)
+    bg_dist = np.sqrt(((bg_x - cx) / (W * 0.65)) ** 2 + ((bg_y - cy) / (H * 0.42)) ** 2)
+    bg_radial_mask = np.exp(-bg_dist * bg_dist * 1.9).astype(np.float32)[:, :, None]
 
     # 3. 100% Honest Individual-Ring Physics + Multi-Band Audio Clarity Gate!
     rng = np.random.default_rng(2026)
-    # Subtle per-ring angular jitter for zigzag_vortex -> creates the organic stepped opening edge of @lecomparo!
     ring_jitter = (
         rng.uniform(-0.075, 0.075, size=total_rings + 4).astype(np.float32)
         if spiral_style == "zigzag_vortex"
@@ -977,6 +1032,17 @@ def render_satisfying_ring_video(
     vx, vy = 340.0 * scale, -190.0 * scale
     gravity = 960.0 * scale
     trail: List[Tuple[float, float]] = []
+
+    # Second comet ball state for the `twin_balls` Duel variant!
+    is_twin = spiral_style == "twin_balls"
+    bx2, by2 = float(cx) - 24.0 * scale, float(cy) + 34.0 * scale
+    vx2, vy2 = -325.0 * scale, -210.0 * scale
+    trail2: List[Tuple[float, float]] = []
+
+    # Growing ball state for the `gravity_grow` variant!
+    is_grow = spiral_style == "gravity_grow"
+    grow_bounces = 0
+    impact_ripples: List[List[float]] = []  # [x, y, radius, alpha, r, g, b]
 
     broken_rings = 0
     broken_smooth = 0.0
@@ -1074,7 +1140,14 @@ def render_satisfying_ring_video(
             high = float(high_env[fi])
             is_beat = float(bass_beats[fi]) > 0.5
             hit_flash = max(0.0, hit_flash - dt * 6.5)
-            frame = np.zeros((H, W, 3), dtype=np.uint8)
+            # Subtle deep obsidian radial studio glow tinted by active ring color & bass!
+            amb_c = ring_colors[min(total_rings - 1, broken_rings)]
+            amb_strength = 0.07 + 0.06 * bass
+            frame = np.clip(
+                bg_radial_mask * np.array([amb_c[0], amb_c[1], amb_c[2]], dtype=np.float32) * amb_strength,
+                0,
+                38,
+            ).astype(np.uint8)
 
             if not finale_triggered and fi < action_frames and broken_rings < total_rings:
                 # --- ACTIVE AUDIO-REACTIVE INDIVIDUAL RING-BREAKER PHASE ---
@@ -1214,6 +1287,14 @@ def render_satisfying_ring_video(
                                 broken_rings = int(broken_frac)
 
                             active_col = ring_colors[min(total_rings - 1, broken_rings)]
+                            if is_grow:
+                                grow_bounces += 1
+                                ball_r = min(cur_r_arena * 0.44, (10.5 + grow_bounces * 0.42) * scale)
+                            if len(impact_ripples) < 12:
+                                impact_ripples.append([
+                                    bx, by, ball_r * 1.1, 0.85,
+                                    float(active_col[0]), float(active_col[1]), float(active_col[2]),
+                                ])
                             tick_events.append((t, 0.42 + 0.28 * bass, tick_counter))
                             tick_counter += 1
                             n_sp = 5 + int(high * 5 + bass * 4)
@@ -1228,6 +1309,46 @@ def render_satisfying_ring_video(
                                     float(active_col[1] * 0.65 + 75),
                                     float(active_col[2] * 0.65 + 45),
                                 ])
+
+                    if is_twin:
+                        vy2 += gravity * sub_dt
+                        bx2 += vx2 * sub_dt
+                        by2 += vy2 * sub_dt
+                        rx2, ry2 = bx2 - cx, by2 - cy
+                        dist2 = math.hypot(rx2, ry2)
+                        if dist2 >= cur_r_arena - ball_r and dist2 > 1e-4:
+                            nx2, ny2 = rx2 / dist2, ry2 / dist2
+                            hit_t2 = math.atan2(ry2, rx2) % (2.0 * np.pi)
+                            w_rot2 = _ring_base_angle(broken_rings, rot_angle, cur_twist)
+                            in_gap2 = ((hit_t2 - w_rot2) % arm_span) < cur_gap_arc
+                            if in_gap2:
+                                frame_in_hole = True
+                                if dist2 >= max_hole_reach:
+                                    bx2 = cx + nx2 * max_hole_reach
+                                    by2 = cy + ny2 * max_hole_reach
+                                    vn2 = vx2 * nx2 + vy2 * ny2
+                                    if vn2 > 0.0:
+                                        vx2 -= 1.85 * vn2 * nx2
+                                        vy2 -= 1.85 * vn2 * ny2
+                            else:
+                                bx2 = cx + nx2 * (cur_r_arena - ball_r)
+                                by2 = cy + ny2 * (cur_r_arena - ball_r)
+                                vn2 = vx2 * nx2 + vy2 * ny2
+                                if vn2 > 0.0:
+                                    vx2 -= (1.98 + 0.12 * bass) * vn2 * nx2
+                                    vy2 -= (1.98 + 0.12 * bass) * vn2 * ny2
+                                    tang2 = float(rng.uniform(-60.0, 60.0)) * scale
+                                    vx2 += -ny2 * tang2
+                                    vy2 += nx2 * tang2
+                                spd2 = math.hypot(vx2, vy2)
+                                min_s2 = (410.0 + 130.0 * bass) * scale
+                                max_s2 = (780.0 + 180.0 * prog) * scale
+                                if spd2 < min_s2 and spd2 > 1e-3:
+                                    vx2 *= min_s2 / spd2
+                                    vy2 *= min_s2 / spd2
+                                elif spd2 > max_s2:
+                                    vx2 *= max_s2 / spd2
+                                    vy2 *= max_s2 / spd2
 
                 # Spawn real shattering glowing ring-arc shards whenever rings break!
                 if broken_rings > prev_broken_frame and len(shatter_arcs) < 28:
@@ -1319,9 +1440,11 @@ def render_satisfying_ring_video(
                             thickness=thk,
                             zigzag_amp=z_amp,
                             zigzag_freq=zig_freq,
-                            zigzag_phase=z_phase,
+                            zigzag_phase=r_base_ang if polygon_sides >= 3 else z_phase,
                             glow_halo=is_inner_active or (spiral_style != "zigzag_vortex" and is_near_inner),
                             draw_caps=is_inner_active or (spiral_style != "zigzag_vortex" and depth < 6.0),
+                            polygon_sides=polygon_sides,
+                            core_highlight=is_inner_active or depth < 2.2,
                         )
 
                 # Update & draw flying shattered ring-arc shards!
@@ -1377,38 +1500,62 @@ def render_satisfying_ring_video(
                     alive_sparks.append(sp)
                 sparks = alive_sparks
 
+                # Update & draw impact shockwave ripples on solid hits
+                alive_ripples: List[List[float]] = []
+                for rp in impact_ripples:
+                    rp[2] += 135.0 * scale * dt
+                    rp[3] -= dt * 3.1
+                    if rp[3] > 0.03:
+                        r_col = (int(rp[4] * rp[3]), int(rp[5] * rp[3]), int(rp[6] * rp[3]))
+                        cv2.circle(frame, (int(rp[0]), int(rp[1])), max(2, int(rp[2])), r_col, max(1, int(1.6 * scale)), cv2.LINE_AA)
+                        alive_ripples.append(rp)
+                impact_ripples = alive_ripples
+
                 # Draw Central Glowing Countdown Number
                 cnt_rgba = get_counter_rgba(remaining, inner_col)
                 ch, cw = cnt_rgba.shape[:2]
                 y0, x0 = cy - ch // 2, cx - cw // 2
                 _alpha_blit_rgb(frame[y0 : y0 + ch, x0 : x0 + cw], cnt_rgba, 1.0)
 
-                # Draw Silky Glowing Comet Tail (grows brighter on voice & bass!)
-                trail.append((bx, by))
-                if len(trail) > 14:
-                    trail.pop(0)
-                tail_mul = 0.85 + 0.25 * vocal + (0.20 if frame_in_hole else 0.0)
-                for ti in range(1, len(trail)):
-                    frac = ti / float(len(trail))
-                    p0 = (int(trail[ti - 1][0]), int(trail[ti - 1][1]))
-                    p1 = (int(trail[ti][0]), int(trail[ti][1]))
-                    t_col = (
-                        min(255, int(255 * frac * tail_mul)),
-                        min(255, int(192 * frac * tail_mul)),
-                        min(255, int(105 * frac * tail_mul)),
-                    )
-                    cv2.line(frame, p0, p1, t_col, max(1, int(ball_r * 1.18 * frac)), cv2.LINE_AA)
+                # Helper to draw a high-precision glowing comet ball + tapered ribbon trail
+                def _draw_comet(
+                    px: float,
+                    py: float,
+                    tr: List[Tuple[float, float]],
+                    glow_spr: np.ndarray,
+                    trail_rgb: Tuple[int, int, int],
+                    radius_px: float,
+                ) -> None:
+                    tr.append((px, py))
+                    if len(tr) > 18:
+                        tr.pop(0)
+                    tail_mul = 0.85 + 0.25 * vocal + (0.20 if frame_in_hole else 0.0)
+                    for ti in range(1, len(tr)):
+                        frac = ti / float(len(tr))
+                        p0 = (int(tr[ti - 1][0]), int(tr[ti - 1][1]))
+                        p1 = (int(tr[ti][0]), int(tr[ti][1]))
+                        t_col = (
+                            min(255, int(trail_rgb[0] * frac * tail_mul)),
+                            min(255, int(trail_rgb[1] * frac * tail_mul)),
+                            min(255, int(trail_rgb[2] * frac * tail_mul)),
+                        )
+                        cv2.line(frame, p0, p1, t_col, max(1, int(radius_px * 1.15 * frac)), cv2.LINE_AA)
+                    ibx, iby = int(round(px)), int(round(py))
+                    x_s, y_s = max(0, ibx - glow_r), max(0, iby - glow_r)
+                    x_e, y_e = min(W, ibx + glow_r + 1), min(H, iby + glow_r + 1)
+                    gx_s, gy_s = x_s - (ibx - glow_r), y_s - (iby - glow_r)
+                    gx_e, gy_e = gx_s + (x_e - x_s), gy_s + (y_e - y_s)
+                    if x_e > x_s and y_e > y_s:
+                        flare = (1.38 if frame_in_hole else 0.92) + 0.28 * bass + 0.24 * vocal
+                        patch = frame[y_s:y_e, x_s:x_e].astype(np.float32) + glow_spr[gy_s:gy_e, gx_s:gx_e] * flare
+                        frame[y_s:y_e, x_s:x_e] = np.clip(patch, 0, 255).astype(np.uint8)
+                    # Razor-sharp glowing orb core (scales smoothly in gravity_grow mode!)
+                    cv2.circle(frame, (ibx, iby), max(4, int(round(radius_px))), (255, 252, 245), -1, cv2.LINE_AA)
+                    cv2.circle(frame, (ibx, iby), max(4, int(round(radius_px))), trail_rgb, max(1, int(1.6 * scale)), cv2.LINE_AA)
 
-                # Additive Neon Halo + Blazing White Comet Core (reacts to HOLE + VOICE + BASS!)
-                ibx, iby = int(round(bx)), int(round(by))
-                x_s, y_s = max(0, ibx - glow_r), max(0, iby - glow_r)
-                x_e, y_e = min(W, ibx + glow_r + 1), min(H, iby + glow_r + 1)
-                gx_s, gy_s = x_s - (ibx - glow_r), y_s - (iby - glow_r)
-                gx_e, gy_e = gx_s + (x_e - x_s), gy_s + (y_e - y_s)
-                if x_e > x_s and y_e > y_s:
-                    flare = (1.36 if frame_in_hole else 0.90) + 0.28 * bass + 0.24 * vocal
-                    patch = frame[y_s:y_e, x_s:x_e].astype(np.float32) + ball_glow_rgb[gy_s:gy_e, gx_s:gx_e] * flare
-                    frame[y_s:y_e, x_s:x_e] = np.clip(patch, 0, 255).astype(np.uint8)
+                _draw_comet(bx, by, trail, ball_glow_rgb, (255, 192, 105), ball_r)
+                if is_twin:
+                    _draw_comet(bx2, by2, trail2, ball2_glow_rgb, (42, 238, 255), ball_r)
 
                 # Trigger Finale the instant remaining hits 0!
                 if remaining <= 0 or fi >= action_frames - 1:
@@ -1563,7 +1710,7 @@ def render_satisfying_ring_video(
             af = (
                 f"{bgm_filter}"
                 f"[2:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.30[tk];"
-                f"[bgm][tk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+                f"[bgm][tk]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]"
             )
             mux_cmd.extend(["-filter_complex", af, "-map", "0:v:0", "-map", "[aout]"])
         elif bgm_already_trimmed:
@@ -1571,7 +1718,7 @@ def render_satisfying_ring_video(
         else:
             af = (
                 f"[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.92,"
-                f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_st:.2f}:d=0.85,alimiter=limit=0.95[aout]"
+                f"afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_st:.2f}:d=0.85[aout]"
             )
             mux_cmd.extend(["-filter_complex", af, "-map", "0:v:0", "-map", "[aout]"])
         mux_cmd.extend(["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])

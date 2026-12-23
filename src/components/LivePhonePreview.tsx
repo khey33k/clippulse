@@ -15,6 +15,7 @@ import {
   FramingMode,
   MemePovConfig,
   MontageMode,
+  SatisfyingConfig,
 } from "@/types/clip";
 
 interface LivePhonePreviewProps {
@@ -37,6 +38,7 @@ interface LivePhonePreviewProps {
   showProgressBar?: boolean;
   showFollowCta?: boolean;
   memeConfig?: MemePovConfig;
+  satisfyingConfig?: SatisfyingConfig;
 }
 
 const DEMO_WORDS = ["CE", "MOMENT", "VA", "PERCER", "LES", "POUR TOI"];
@@ -61,6 +63,7 @@ export function LivePhonePreview({
   showProgressBar = false,
   showFollowCta = false,
   memeConfig,
+  satisfyingConfig,
 }: LivePhonePreviewProps) {
   const [activeWordIdx, setActiveWordIdx] = useState(0);
   const [memeDropped, setMemeDropped] = useState(false);
@@ -375,34 +378,115 @@ export function LivePhonePreview({
               {/* Floor strip */}
               <div className="absolute inset-x-0 bottom-0 h-20 bg-[#46291e]" />
             </div>
-          ) : montageMode === "satisfying_ball" ? (
-            <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black">
-              {/* Rotating Neon Spiral Preview */}
+          ) : montageMode === "satisfying_ball" ? (() => {
+            const satPalMap: Record<string, [string, string, string]> = {
+              lecomparo: ["#ECA22E", "#2ECEE0", "#D64092"],
+              cyber_pnl: ["#25F4EE", "#A855F7", "#FE2C55"],
+              obsidian_violet: ["#C084FC", "#F472B6", "#38BDF8"],
+              ice_crimson: ["#FE2C55", "#25F4EE", "#FFFFFF"],
+              gold_ember: ["#FFC436", "#FF662A", "#EB2D4E"],
+              neon_emerald: ["#24EB98", "#26D6F2", "#F6C438"],
+              rainbow_prism: ["#FF4876", "#4AEB86", "#2AD4F8"],
+            };
+            const [c1, c2, c3] =
+              satPalMap[satisfyingConfig?.palette || "lecomparo"] ||
+              satPalMap.lecomparo;
+            const styleId = satisfyingConfig?.spiralStyle || "zigzag_vortex";
+            const isHex = styleId === "neon_hexagon";
+            const isTwin = styleId === "twin_balls";
+            const isGrow = styleId === "gravity_grow";
+            const ballSize = isGrow ? 12 + activeWordIdx * 3 : 10;
+
+            return (
               <div
-                className="absolute h-80 w-80 animate-[spin_9s_linear_infinite] rounded-full opacity-80"
+                className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black"
                 style={{
-                  background:
-                    "repeating-radial-gradient(circle, transparent 0 3px, rgba(46,206,224,0.65) 3px 4.5px, transparent 4.5px 7px, rgba(214,64,146,0.55) 7px 8.5px)",
-                  maskImage:
-                    "conic-gradient(from 0deg, black 0deg 115deg, transparent 115deg 180deg, black 180deg 295deg, transparent 295deg 360deg)",
-                  WebkitMaskImage:
-                    "conic-gradient(from 0deg, black 0deg 115deg, transparent 115deg 180deg, black 180deg 295deg, transparent 295deg 360deg)",
+                  backgroundImage: `radial-gradient(circle at center, ${c1}22 0%, #040407 62%)`,
                 }}
-              />
-              {/* Dark Inner Arena + Glowing Counter + Comet Ball */}
-              <div className="relative z-10 flex h-28 w-28 items-center justify-center rounded-full bg-black shadow-[0_0_24px_rgba(236,162,46,0.35)]">
-                <span className="text-2xl font-black tabular-nums tracking-tight text-white drop-shadow-[0_0_12px_rgba(46,206,224,0.85)]">
-                  {Math.max(1, satisfyingCount - activeWordIdx * 17)}
-                </span>
-                <span className="absolute right-3 top-6 h-2.5 w-2.5 rounded-full bg-white shadow-[0_0_14px_5px_rgba(255,175,65,0.95)]" />
-              </div>
-              {satisfyingReveal && (
-                <div className="absolute bottom-24 z-10 text-[9px] font-bold uppercase tracking-[0.25em] text-amber-200/80">
-                  → {satisfyingReveal}
+              >
+                {/* Crisp Rotating Neon Arcs / Hexagons Preview */}
+                <svg
+                  viewBox="0 0 260 260"
+                  className="absolute h-72 w-72 animate-[spin_9s_linear_infinite]"
+                >
+                  {[118, 102, 86, 70, 56].map((r, idx) => {
+                    const col = idx % 3 === 0 ? c1 : idx % 3 === 1 ? c2 : c3;
+                    if (isHex) {
+                      const pts = Array.from({ length: 6 })
+                        .map((_, k) => {
+                          const a = (k * Math.PI) / 3 + idx * 0.14;
+                          return `${130 + r * Math.cos(a)},${130 + r * Math.sin(a)}`;
+                        })
+                        .join(" ");
+                      return (
+                        <polygon
+                          key={r}
+                          points={pts}
+                          fill="none"
+                          stroke={col}
+                          strokeWidth={idx === 4 ? 3.5 : 2.2}
+                          strokeDasharray={`${r * 4.5} ${r * 1.4}`}
+                          strokeLinecap="round"
+                          opacity={0.55 + idx * 0.11}
+                        />
+                      );
+                    }
+                    return (
+                      <circle
+                        key={r}
+                        cx="130"
+                        cy="130"
+                        r={r}
+                        fill="none"
+                        stroke={col}
+                        strokeWidth={idx === 4 ? 3.6 : 2.2}
+                        strokeDasharray={
+                          styleId === "double_helix"
+                            ? `${r * 2.1} ${r * 0.9}`
+                            : `${r * 4.7} ${r * 1.5}`
+                        }
+                        strokeDashoffset={idx * 18}
+                        strokeLinecap="round"
+                        opacity={0.55 + idx * 0.11}
+                      />
+                    );
+                  })}
+                </svg>
+
+                {/* Dark Inner Arena + Glowing Counter + Comet Ball(s) */}
+                <div
+                  className="relative z-10 flex h-28 w-28 items-center justify-center rounded-full bg-black/90"
+                  style={{ boxShadow: `0 0 28px ${c1}44` }}
+                >
+                  <span
+                    className="text-2xl font-black tabular-nums tracking-tight text-white"
+                    style={{ textShadow: `0 0 14px ${c2}` }}
+                  >
+                    {Math.max(1, satisfyingCount - activeWordIdx * 17)}
+                  </span>
+                  <span
+                    className="absolute right-3 top-6 rounded-full bg-white transition-all duration-300"
+                    style={{
+                      width: `${ballSize}px`,
+                      height: `${ballSize}px`,
+                      boxShadow: `0 0 14px 4px ${c1}`,
+                    }}
+                  />
+                  {isTwin && (
+                    <span
+                      className="absolute bottom-6 left-3 h-2.5 w-2.5 rounded-full bg-white"
+                      style={{ boxShadow: `0 0 14px 4px ${c2}` }}
+                    />
+                  )}
                 </div>
-              )}
-            </div>
-          ) : (montageMode === "best_moments" || montageMode === "reportage_series") &&
+                {satisfyingReveal && (
+                  <div className="absolute bottom-24 z-10 text-[9px] font-bold uppercase tracking-[0.25em] text-amber-200/85">
+                    → {satisfyingReveal}
+                  </div>
+                )}
+              </div>
+            );
+          })() : (montageMode === "best_moments" || montageMode === "reportage_series") &&
             effectiveFraming === "blur_cinema" ? (
             <>
               <img

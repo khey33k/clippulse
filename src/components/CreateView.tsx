@@ -346,6 +346,7 @@ export function CreateView({
         ? config.followCta
         : false,
     memeConfig,
+    satisfyingConfig,
   };
 
   const renderGenerateButton = () => (
