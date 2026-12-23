@@ -4,6 +4,7 @@ import {
   Brain,
   Disc3,
   Eye,
+  Factory,
   Film,
   Layers,
   Loader2,
@@ -15,6 +16,7 @@ import {
 import { BatchSeriesPanel } from "@/components/BatchSeriesPanel";
 import { BestMomentsPanel } from "@/components/BestMomentsPanel";
 import { EditCorePanel } from "@/components/EditCorePanel";
+import { FactoryQueueModal } from "@/components/FactoryQueueModal";
 import { LivePhonePreview } from "@/components/LivePhonePreview";
 import { MoraleStudioPanel } from "@/components/MoraleStudioPanel";
 import { MusicBreakdownPanel } from "@/components/MusicBreakdownPanel";
@@ -58,6 +60,9 @@ interface CreateViewProps {
   isGenerating: boolean;
   isBackendOnline: boolean;
   onOpenTrends: () => void;
+  onClipsChanged?: () => void;
+  onOpenSettings?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 const STUDIO_MODES = [
@@ -135,8 +140,12 @@ export function CreateView({
   isGenerating,
   isBackendOnline,
   onOpenTrends,
+  onClipsChanged,
+  onOpenSettings,
+  onNotify,
 }: CreateViewProps) {
   const [showMobilePreview, setShowMobilePreview] = useState(false);
+  const [showFactoryModal, setShowFactoryModal] = useState(false);
 
   const youtubeId = useMemo(
     () => extractYoutubeId(config.youtubeUrl),
@@ -367,15 +376,36 @@ export function CreateView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowMobilePreview((v) => !v)}
-          className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-white transition active:scale-95 lg:hidden"
-        >
-          <Eye className="h-3.5 w-3.5 text-pulse-cyan" />
-          {showMobilePreview ? "Masquer aperçu" : "Aperçu 9:16"}
-        </button>
+        <div className="flex items-center gap-2">
+          {isBackendOnline && (
+            <button
+              type="button"
+              onClick={() => setShowFactoryModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-extrabold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-95"
+            >
+              <Factory className="h-3.5 w-3.5" />
+              Usine Auto → Drive
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowMobilePreview((v) => !v)}
+            className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-white transition active:scale-95 lg:hidden"
+          >
+            <Eye className="h-3.5 w-3.5 text-pulse-cyan" />
+            {showMobilePreview ? "Masquer aperçu" : "Aperçu 9:16"}
+          </button>
+        </div>
       </div>
+
+      {showFactoryModal && (
+        <FactoryQueueModal
+          onClose={() => setShowFactoryModal(false)}
+          onClipsChanged={onClipsChanged}
+          onOpenSettings={onOpenSettings}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* Collapsible Live iPhone 18 Pro Preview on Mobile */}
       {showMobilePreview && (

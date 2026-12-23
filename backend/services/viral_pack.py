@@ -73,6 +73,177 @@ def _score_cover_candidate(img: Image.Image) -> float:
     return brightness_score + contrast_score + sharpness_score + color_score
 
 
+def _probe_video_duration(video_path: Path) -> float:
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return 0.0
+    try:
+        pr = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=8,
+        )
+        return max(0.0, float((pr.stdout or "0").strip()))
+    except Exception:
+        return 0.0
+
+
+def extract_cover_frame_at_pct(
+    video_path: Optional[Path],
+    frame_pct: float,
+) -> Optional[Image.Image]:
+    """Extracts a single clean hero frame at `frame_pct` (0.0..1.0) of the video."""
+    if not video_path or not video_path.exists() or video_path.stat().st_size < 20000:
+        return None
+    duration = _probe_video_duration(video_path)
+    if duration <= 1.0:
+        return None
+    pct = max(0.03, min(0.96, float(frame_pct)))
+    ts = max(0.2, duration * pct)
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    tmp_dir = Path(tempfile.mkdtemp(prefix="cp_cov_pct_"))
+    try:
+        out_f = tmp_dir / "frame.jpg"
+        res = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-ss",
+                f"{ts:.2f}",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-q:v",
+                "2",
+                str(out_f),
+            ],
+            capture_output=True,
+            check=False,
+            timeout=12,
+        )
+        if res.returncode == 0 and out_f.exists() and out_f.stat().st_size > 2000:
+            with Image.open(out_f) as raw:
+                return raw.convert("RGB")
+    except Exception:
+        return None
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    return None
+
+
+def extract_cover_candidate_frames(
+    video_path: Optional[Path],
+    fallback_thumb: Optional[Path],
+    out_dir: Path,
+    count: int = 6,
+) -> List[Dict[str, Any]]:
+    """
+    Extracts `count` (default 6) evenly-spaced vertical 9:16 preview frames along
+    the clip timeline so the user can visually pick the exact hero frame for their miniature.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pcts = [0.08, 0.24, 0.40, 0.56, 0.72, 0.88][: max(1, min(8, count))]
+    duration = _probe_video_duration(video_path) if (video_path and video_path.exists()) else 0.0
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    candidates: List[Dict[str, Any]] = []
+
+    if video_path and video_path.exists() and duration > 1.2:
+        tmp_dir = Path(tempfile.mkdtemp(prefix="cp_cands_"))
+        try:
+            for idx, pct in enumerate(pcts):
+                ts = max(0.2, min(duration - 0.2, duration * pct))
+                raw_jpg = tmp_dir / f"raw_{idx}.jpg"
+                res = subprocess.run(
+                    [
+                        ffmpeg_bin,
+                        "-y",
+                        "-ss",
+                        f"{ts:.2f}",
+                        "-i",
+                        str(video_path),
+                        "-frames:v",
+                        "1",
+                        "-q:v",
+                        "3",
+                        str(raw_jpg),
+                    ],
+                    capture_output=True,
+                    check=False,
+                    timeout=12,
+                )
+                if res.returncode != 0 or not raw_jpg.exists() or raw_jpg.stat().st_size < 1500:
+                    continue
+                try:
+                    with Image.open(raw_jpg) as raw_im:
+                        rgb = raw_im.convert("RGB")
+                        sc = _score_cover_candidate(rgb)
+                        # Crop/resize clean 9:16 preview tile (320x568)
+                        pw, ph = 320, 568
+                        scale = max(pw / rgb.width, ph / rgb.height)
+                        nw, nh = int(rgb.width * scale), int(rgb.height * scale)
+                        tile = rgb.resize((nw, nh), Image.Resampling.LANCZOS)
+                        x0, y0 = (nw - pw) // 2, (nh - ph) // 2
+                        tile = tile.crop((x0, y0, x0 + pw, y0 + ph))
+                        fname = f"f{idx}.jpg"
+                        tile.save(out_dir / fname, format="JPEG", quality=86, optimize=True)
+                        candidates.append(
+                            {
+                                "index": idx,
+                                "pct": round(pct, 3),
+                                "time_sec": round(ts, 1),
+                                "filename": fname,
+                                "score": round(max(0.0, sc), 1),
+                                "is_best": False,
+                            }
+                        )
+                except Exception:
+                    continue
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    if not candidates and fallback_thumb and fallback_thumb.exists():
+        try:
+            with Image.open(fallback_thumb) as raw_im:
+                rgb = raw_im.convert("RGB")
+                pw, ph = 320, 568
+                scale = max(pw / rgb.width, ph / rgb.height)
+                nw, nh = int(rgb.width * scale), int(rgb.height * scale)
+                tile = rgb.resize((nw, nh), Image.Resampling.LANCZOS)
+                x0, y0 = (nw - pw) // 2, (nh - ph) // 2
+                tile = tile.crop((x0, y0, x0 + pw, y0 + ph))
+                fname = "f0.jpg"
+                tile.save(out_dir / fname, format="JPEG", quality=86, optimize=True)
+                candidates.append(
+                    {
+                        "index": 0,
+                        "pct": 0.44,
+                        "time_sec": 0.0,
+                        "filename": fname,
+                        "score": 80.0,
+                        "is_best": True,
+                    }
+                )
+        except Exception:
+            pass
+
+    if candidates:
+        best_i = max(range(len(candidates)), key=lambda i: candidates[i]["score"])
+        candidates[best_i]["is_best"] = True
+    return candidates
+
+
 def extract_best_cover_frame(
     video_path: Optional[Path],
     fallback_thumb: Optional[Path],
@@ -98,29 +269,7 @@ def extract_best_cover_frame(
         return best_img
 
     ffmpeg_bin = resolve_ffmpeg_bin()
-    ffprobe_bin = shutil.which("ffprobe")
-    duration = 0.0
-    if ffprobe_bin:
-        try:
-            pr = subprocess.run(
-                [
-                    ffprobe_bin,
-                    "-v",
-                    "error",
-                    "-show_entries",
-                    "format=duration",
-                    "-of",
-                    "default=noprint_wrappers=1:nokey=1",
-                    str(video_path),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=8,
-            )
-            duration = max(0.0, float((pr.stdout or "0").strip()))
-        except Exception:
-            duration = 0.0
+    duration = _probe_video_duration(video_path)
 
     if duration <= 2.0:
         return best_img
@@ -195,6 +344,99 @@ def _mode_badge_and_accent(
     return (f"TOP MOMENT • {score_val}/100", (254, 44, 85), (250, 204, 21))
 
 
+COVER_THEME_PRESETS: Dict[str, Dict[str, Any]] = {
+    "cinema": {
+        "contrast": 1.13,
+        "color": 1.18,
+        "sharpness": 1.15,
+        "base_floor": 16.0,
+        "top_peak": 160.0,
+        "bot_peak": 224.0,
+        "glow_alpha": 58,
+        "font_size": 86,
+        "stroke_w": 8,
+    },
+    "impact": {
+        "contrast": 1.20,
+        "color": 1.26,
+        "sharpness": 1.22,
+        "base_floor": 24.0,
+        "top_peak": 182.0,
+        "bot_peak": 236.0,
+        "glow_alpha": 78,
+        "font_size": 94,
+        "stroke_w": 10,
+    },
+    "clean": {
+        "contrast": 1.08,
+        "color": 1.10,
+        "sharpness": 1.12,
+        "base_floor": 12.0,
+        "top_peak": 135.0,
+        "bot_peak": 205.0,
+        "glow_alpha": 28,
+        "font_size": 78,
+        "stroke_w": 6,
+    },
+    "reportage": {
+        "contrast": 1.16,
+        "color": 1.12,
+        "sharpness": 1.18,
+        "base_floor": 20.0,
+        "top_peak": 175.0,
+        "bot_peak": 235.0,
+        "glow_alpha": 72,
+        "font_size": 88,
+        "stroke_w": 9,
+        "accent": (220, 38, 38),
+        "highlight": (250, 204, 21),
+        "badge_fallback": "REPORTAGE CHOC",
+    },
+    "mindset": {
+        "contrast": 1.18,
+        "color": 0.92,
+        "sharpness": 1.16,
+        "base_floor": 28.0,
+        "top_peak": 185.0,
+        "bot_peak": 240.0,
+        "glow_alpha": 54,
+        "font_size": 82,
+        "stroke_w": 7,
+        "accent": (234, 179, 8),
+        "highlight": (253, 224, 71),
+        "badge_fallback": "MINDSET • ELITE",
+    },
+    "foot_neon": {
+        "contrast": 1.20,
+        "color": 1.28,
+        "sharpness": 1.24,
+        "base_floor": 16.0,
+        "top_peak": 165.0,
+        "bot_peak": 230.0,
+        "glow_alpha": 82,
+        "font_size": 90,
+        "stroke_w": 9,
+        "accent": (16, 185, 129),
+        "highlight": (37, 244, 238),
+        "badge_fallback": "EDIT FOOT • PRO",
+    },
+    "balle_neon": {
+        "contrast": 1.18,
+        "color": 1.32,
+        "sharpness": 1.20,
+        "base_floor": 14.0,
+        "top_peak": 150.0,
+        "bot_peak": 226.0,
+        "glow_alpha": 88,
+        "font_size": 88,
+        "stroke_w": 8,
+        "accent": (168, 85, 247),
+        "highlight": (37, 244, 238),
+        "badge_fallback": "SATISFAISANT 100%",
+    },
+}
+
+
 def generate_clip_cover_jpg(
     thumb_path: Optional[Path],
     title: str,
@@ -207,18 +449,27 @@ def generate_clip_cover_jpg(
     viral_score: int = 92,
     style: str = "cinema",
     custom_text: Optional[str] = None,
+    frame_pct: Optional[float] = None,
 ) -> Path:
     """
     Renders a scroll-stopping 1080x1920 vertical miniature (TikTok / Reels / Shorts cover)
     framed strictly inside TikTok's 3:4 profile grid safe zone so faces remain clear and
     headlines pop even on tiny mobile thumbnails.
+    Supports 7 niche themes (`cinema`, `impact`, `clean`, `reportage`, `mindset`,
+    `foot_neon`, `balle_neon`) and explicit timeline frame selection (`frame_pct`).
     """
     w, h = 1080, 1920
     cover_style = (style or "cinema").strip().lower()
-    if cover_style not in ("cinema", "impact", "clean"):
+    if cover_style not in COVER_THEME_PRESETS:
         cover_style = "cinema"
+    theme = COVER_THEME_PRESETS[cover_style]
 
-    hero = extract_best_cover_frame(video_path=video_path, fallback_thumb=thumb_path)
+    hero = None
+    if frame_pct is not None and video_path is not None:
+        hero = extract_cover_frame_at_pct(video_path=video_path, frame_pct=frame_pct)
+    if hero is None:
+        hero = extract_best_cover_frame(video_path=video_path, fallback_thumb=thumb_path)
+
     if hero is not None:
         scale = max(w / hero.width, h / hero.height)
         nw, nh = int(hero.width * scale), int(hero.height * scale)
@@ -226,19 +477,9 @@ def generate_clip_cover_jpg(
         x0 = (nw - w) // 2
         y0 = (nh - h) // 2
         im = im.crop((x0, y0, x0 + w, y0 + h))
-        # Cinema color / contrast polish so the miniature pops in the feed & profile grid
-        if cover_style == "impact":
-            im = ImageEnhance.Contrast(im).enhance(1.18)
-            im = ImageEnhance.Color(im).enhance(1.24)
-            im = ImageEnhance.Sharpness(im).enhance(1.20)
-        elif cover_style == "clean":
-            im = ImageEnhance.Contrast(im).enhance(1.08)
-            im = ImageEnhance.Color(im).enhance(1.10)
-            im = ImageEnhance.Sharpness(im).enhance(1.12)
-        else:
-            im = ImageEnhance.Contrast(im).enhance(1.13)
-            im = ImageEnhance.Color(im).enhance(1.18)
-            im = ImageEnhance.Sharpness(im).enhance(1.15)
+        im = ImageEnhance.Contrast(im).enhance(theme["contrast"])
+        im = ImageEnhance.Color(im).enhance(theme["color"])
+        im = ImageEnhance.Sharpness(im).enhance(theme["sharpness"])
         base = im.convert("RGBA")
     else:
         base = Image.new("RGBA", (w, h), (10, 12, 22, 255))
@@ -246,6 +487,12 @@ def generate_clip_cover_jpg(
     badge_label, accent_rgb, highlight_rgb = _mode_badge_and_accent(
         montage_mode=montage_mode, title=title, viral_score=viral_score
     )
+    if "accent" in theme:
+        accent_rgb = theme["accent"]
+    if "highlight" in theme:
+        highlight_rgb = theme["highlight"]
+    if "badge_fallback" in theme and not re.search(r"partie\s+\d+\s*/\s*\d+", badge_label, re.I):
+        badge_label = theme["badge_fallback"]
 
     # Silky-smooth continuous top & bottom gradient vignette (zero horizontal seam lines!)
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -255,9 +502,9 @@ def generate_clip_cover_jpg(
         t = max(0.0, min(1.0, (x - edge0) / max(1e-6, edge1 - edge0)))
         return t * t * (3.0 - 2.0 * t)
 
-    base_floor = 12.0 if cover_style == "clean" else (24.0 if cover_style == "impact" else 16.0)
-    top_peak = 135.0 if cover_style == "clean" else (180.0 if cover_style == "impact" else 160.0)
-    bot_peak = 205.0 if cover_style == "clean" else (236.0 if cover_style == "impact" else 224.0)
+    base_floor = float(theme["base_floor"])
+    top_peak = float(theme["top_peak"])
+    bot_peak = float(theme["bot_peak"])
     for y in range(h):
         u = y / float(h)
         top_w = 1.0 - _smoothstep(0.0, 0.30, u)
@@ -271,7 +518,7 @@ def generate_clip_cover_jpg(
     gd = ImageDraw.Draw(glow)
     gd.ellipse(
         [w // 2 - 460, 960, w // 2 + 460, 1480],
-        fill=(accent_rgb[0], accent_rgb[1], accent_rgb[2], 58 if cover_style != "clean" else 28),
+        fill=(accent_rgb[0], accent_rgb[1], accent_rgb[2], int(theme["glow_alpha"])),
     )
     glow = glow.filter(ImageFilter.GaussianBlur(radius=95))
     base = Image.alpha_composite(base, glow)
@@ -300,15 +547,15 @@ def generate_clip_cover_jpg(
     bx1 = (w + btw) // 2 + 34
     by0 = 370
     by1 = by0 + bth + 30
-    if cover_style == "clean":
+    if cover_style in ("clean", "mindset"):
         draw.rounded_rectangle(
             [bx0, by0, bx1, by1],
             radius=28,
-            fill=(10, 12, 22, 185),
-            outline=(255, 255, 255, 190),
+            fill=(10, 12, 22, 200),
+            outline=(accent_rgb[0], accent_rgb[1], accent_rgb[2], 235) if cover_style == "mindset" else (255, 255, 255, 190),
             width=3,
         )
-        badge_txt_col = (255, 255, 255, 255)
+        badge_txt_col = (highlight_rgb[0], highlight_rgb[1], highlight_rgb[2], 255) if cover_style == "mindset" else (255, 255, 255, 255)
     else:
         draw.rounded_rectangle(
             [bx0, by0, bx1, by1],
@@ -326,7 +573,7 @@ def generate_clip_cover_jpg(
     )
 
     # Auto-sized bold headline in lower-middle 3:4 safe zone (y ≈ 1040..1360)
-    f_size = 94 if cover_style == "impact" else (78 if cover_style == "clean" else 86)
+    f_size = int(theme["font_size"])
     font = load_f(f_size)
     max_text_w = 900
     lines = _wrap_text_lines(display_txt, draw, font, max_width=max_text_w, max_lines=3) or ["CLIP VIRAL"]
@@ -345,7 +592,6 @@ def generate_clip_cover_jpg(
     line_hs = [bb[3] - bb[1] for bb in metrics]
     gap = 22
     total_h = sum(line_hs) + gap * max(0, len(lines) - 1)
-    # Place inside TikTok's 3:4 grid safe zone (center around y=1185, keeping faces in upper-middle clear!)
     y_cur = max(920, 1190 - total_h // 2)
 
     if cover_style == "clean":
@@ -358,19 +604,17 @@ def generate_clip_cover_jpg(
             width=3,
         )
 
+    stroke_w = int(theme["stroke_w"])
     for idx, ln in enumerate(lines):
         bb = metrics[idx]
         lw = bb[2] - bb[0]
         tx = (w - lw) // 2 - bb[0]
         ty = y_cur - bb[1]
         is_highlight = (idx == len(lines) - 1 and len(lines) > 1) or (
-            cover_style == "impact" and idx == 0 and len(lines) == 1
+            cover_style in ("impact", "mindset") and idx == 0 and len(lines) == 1
         )
         col = (highlight_rgb[0], highlight_rgb[1], highlight_rgb[2], 255) if is_highlight else (255, 255, 255, 255)
-        stroke_w = 10 if cover_style == "impact" else (6 if cover_style == "clean" else 8)
-        # Soft drop shadow
         draw.text((tx, ty + 8), ln, font=font, fill=(0, 0, 0, 210), stroke_width=stroke_w + 3, stroke_fill=(0, 0, 0, 210))
-        # Crisp foreground text
         draw.text((tx, ty), ln, font=font, fill=col, stroke_width=stroke_w, stroke_fill=(6, 6, 12, 255))
         y_cur += line_hs[idx] + gap
 

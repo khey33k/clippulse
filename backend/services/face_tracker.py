@@ -87,18 +87,34 @@ def _detect_faces_boxes(cv2_mod, small_bgr, yunet_det, haar_det) -> List[Tuple[f
     return boxes
 
 
+def _mouth_motion_score(cv2_mod, prev_gray, curr_gray, box: Tuple[float, float, float, float]) -> float:
+    """Estimates speaking activity via lower-face / mouth-region pixel motion between frames."""
+    h, w = curr_gray.shape[:2]
+    bx, by, bw, bh = box
+    x0 = max(0, int(bx + bw * 0.14))
+    x1 = min(w, int(bx + bw * 0.86))
+    y0 = max(0, int(by + bh * 0.54))
+    y1 = min(h, int(by + bh * 0.98))
+    if x1 <= x0 + 4 or y1 <= y0 + 4:
+        return 0.0
+    diff = cv2_mod.absdiff(prev_gray[y0:y1, x0:x1], curr_gray[y0:y1, x0:x1])
+    return float(diff.mean())
+
+
 def analyze_faces_for_clip(
     source_video: Path,
     clip_start: float,
     clip_end: float,
     allow_auto_split: bool = True,
+    active_speaker: bool = True,
 ) -> FaceTrackResult:
     """
-    Runs fast local OpenCV YuNet Neural Face Detection across [clip_start, clip_end] (0 €, ~0.5-1.2s):
+    Runs fast local OpenCV YuNet Neural Face Detection across [clip_start, clip_end] (0 EUR, ~0.5-1.4s):
     - Accurately tracks speakers even at side angles, in low light, or with glasses
     - Smooths camera motion with EMA + tripod deadzone (zero jitter)
-    - Automatically detects 2-speaker podcast/interview layouts (left + right faces)
-      and triggers Smart Split-Screen framing!
+    - Active Speaker detection on 2-person podcast/interview shots: measures lower-face / mouth
+      motion between micro-paired frames to frame the person currently speaking (with 1.6s hold
+      hysteresis), or triggers clean 50/50 2-speaker split when both interact simultaneously!
     """
     try:
         import cv2  # type: ignore
@@ -144,9 +160,12 @@ def analyze_faces_for_clip(
         sample_count = min(40, max(8, int(dur / 0.55)))
         raw_centers: List[Tuple[float, float]] = []
         two_face_frames = 0
+        both_active_frames = 0
         left_xs: List[float] = []
         right_xs: List[float] = []
         detected_frames = 0
+        last_switch_t = -99.0
+        last_side_cx: float = 0.5
 
         for i in range(sample_count):
             t_rel = (dur * i) / max(1, sample_count - 1)
@@ -157,42 +176,70 @@ def analyze_faces_for_clip(
                 continue
 
             scale = 480.0 / float(src_w)
-            small = cv2.resize(frame, (480, max(120, int(src_h * scale))))
+            small_h = max(120, int(src_h * scale))
+            small = cv2.resize(frame, (480, small_h))
             boxes = _detect_faces_boxes(cv2, small, yunet_det, haar_det)
             if not boxes:
                 continue
 
             detected_frames += 1
+            chosen_box = boxes[0]
 
-            # Check for consistent 2-person podcast layout (two prominent faces on opposite sides)
+            # Check for 2-person podcast layout (two prominent faces on opposite sides)
             if len(boxes) >= 2:
                 b1, b2 = boxes[0], boxes[1]
                 a1, a2 = b1[2] * b1[3], b2[2] * b2[3]
                 c1 = (b1[0] + b1[2] * 0.5) / 480.0
                 c2 = (b2[0] + b2[2] * 0.5) / 480.0
-                if a2 >= a1 * 0.38 and abs(c1 - c2) >= 0.25:
+                if a2 >= a1 * 0.36 and abs(c1 - c2) >= 0.24:
                     two_face_frames += 1
+                    left_box, right_box = (b1, b2) if c1 < c2 else (b2, b1)
                     left_xs.append(min(c1, c2))
                     right_xs.append(max(c1, c2))
 
-            primary = boxes[0]
-            cx_norm = (primary[0] + primary[2] * 0.5) / 480.0
+                    if active_speaker:
+                        # Micro-pair +120ms to measure mouth/jaw motion of each speaker
+                        cap.set(cv2.CAP_PROP_POS_MSEC, (t_abs + 0.12) * 1000.0)
+                        ok2, frame2 = cap.read()
+                        if ok2 and frame2 is not None:
+                            small2 = cv2.resize(frame2, (480, small_h))
+                            g1 = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                            g2 = cv2.cvtColor(small2, cv2.COLOR_BGR2GRAY)
+                            m_left = _mouth_motion_score(cv2, g1, g2, left_box)
+                            m_right = _mouth_motion_score(cv2, g1, g2, right_box)
+                            if m_left > 4.0 and m_right > 4.0 and min(m_left, m_right) / max(m_left, m_right) > 0.62:
+                                both_active_frames += 1
+                            winner = left_box if m_left >= m_right * 1.15 else (right_box if m_right >= m_left * 1.15 else None)
+                            if winner is not None:
+                                win_cx = (winner[0] + winner[2] * 0.5) / 480.0
+                                # Hysteresis >= 1.6s prevents jarring back-and-forth cuts
+                                if (t_rel - last_switch_t) >= 1.6 or abs(win_cx - last_side_cx) < 0.14:
+                                    chosen_box = winner
+                                    last_side_cx = win_cx
+                                    last_switch_t = t_rel
+                                else:
+                                    chosen_box = left_box if abs(min(c1, c2) - last_side_cx) < abs(max(c1, c2) - last_side_cx) else right_box
+
+            cx_norm = (chosen_box[0] + chosen_box[2] * 0.5) / 480.0
             raw_centers.append((t_rel, max(0.08, min(0.92, cx_norm))))
 
         ratio = detected_frames / float(max(1, sample_count))
         if detected_frames < 2:
             return FaceTrackResult(mode="center_fallback", crop_x_expr="(iw-ow)/2", faces_found_ratio=ratio)
 
-        if allow_auto_split and two_face_frames >= max(4, int(detected_frames * 0.45)):
-            l_med = sorted(left_xs)[len(left_xs) // 2]
-            r_med = sorted(right_xs)[len(right_xs) // 2]
-            return FaceTrackResult(
-                mode="two_face_split",
-                crop_x_expr="(iw-ow)/2",
-                left_face_norm=max(0.15, min(0.45, l_med)),
-                right_face_norm=max(0.55, min(0.85, r_med)),
-                faces_found_ratio=ratio,
-            )
+        # Trigger 50/50 2-speaker split when both faces dominate AND either active_speaker is off or both talk together
+        split_threshold = int(detected_frames * (0.52 if active_speaker else 0.42))
+        if allow_auto_split and two_face_frames >= max(4, split_threshold):
+            if not active_speaker or both_active_frames >= max(2, int(two_face_frames * 0.35)):
+                l_med = sorted(left_xs)[len(left_xs) // 2]
+                r_med = sorted(right_xs)[len(right_xs) // 2]
+                return FaceTrackResult(
+                    mode="two_face_split",
+                    crop_x_expr="(iw-ow)/2",
+                    left_face_norm=max(0.15, min(0.45, l_med)),
+                    right_face_norm=max(0.55, min(0.85, r_med)),
+                    faces_found_ratio=ratio,
+                )
 
         smoothed: List[Tuple[float, float]] = []
         ema = raw_centers[0][1]

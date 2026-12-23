@@ -53,8 +53,12 @@ export interface ReportageSeriesConfig {
   watermarkText: string;
   enhanceAudio: boolean;
   faceTracking: boolean;
+  activeSpeaker: boolean;
   removeSilences: boolean;
   useWhisper: boolean;
+  subtitleEmojis: boolean;
+  autoBroll: boolean;
+  seamlessLoop: boolean;
   musicPreset: MusicPreset;
   musicVolume: number;
   musicAutoDuck: boolean;
@@ -285,8 +289,12 @@ export interface ClipGenerationConfig {
   musicAutoDuck: boolean;
   addSfxHook: boolean;
   faceTracking: boolean;
+  activeSpeaker: boolean;
   removeSilences: boolean;
   useWhisper: boolean;
+  subtitleEmojis: boolean;
+  autoBroll: boolean;
+  seamlessLoop: boolean;
   retentionBg: RetentionBgPreset;
   retentionBgUrl: string;
 }
@@ -329,7 +337,85 @@ export interface ScoreBreakdown {
   pacing: number;
 }
 
-export type CoverStyle = "cinema" | "impact" | "clean";
+export type CoverStyle =
+  | "cinema"
+  | "impact"
+  | "clean"
+  | "reportage"
+  | "mindset"
+  | "foot_neon"
+  | "balle_neon";
+
+export interface CoverFrameCandidate {
+  index: number;
+  pct: number;
+  timeSec: number;
+  score: number;
+  isBest: boolean;
+  url: string;
+}
+
+export type FactoryMode =
+  | "best_moments"
+  | "reportage_series"
+  | "edit_core"
+  | "satisfying_ball";
+
+export interface FactoryEnqueueItem {
+  mode: FactoryMode;
+  youtubeUrl: string;
+  label?: string;
+  clipCount: number;
+  targetDuration: number;
+  coverStyle: CoverStyle;
+  watermarkText: string;
+  captionStyle: CaptionStyle;
+  subtitleEmojis: boolean;
+  activeSpeaker: boolean;
+  autoBroll: boolean;
+  seamlessLoop: boolean;
+  autoExportDrive: boolean;
+  organizeByDay: boolean;
+}
+
+export interface FactoryQueueItem {
+  id: string;
+  mode: FactoryMode;
+  youtubeUrl: string;
+  label: string;
+  clipCount: number;
+  targetDuration: number;
+  coverStyle: CoverStyle;
+  dayLabel: string;
+  status: "queued" | "running" | "completed" | "failed";
+  progress: number;
+  stepLabel: string;
+  clipIds: string[];
+  driveExported: boolean;
+  driveFolderName: string;
+  driveFolderUrl: string;
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface FactoryQueueSnapshot {
+  items: FactoryQueueItem[];
+  running: boolean;
+  activeItemId: string | null;
+  autoCleanupCacheGb: number;
+  minFreeGb: number;
+  lastCleanup: {
+    timestamp: string;
+    freedMb: number;
+    diskFreeGb: number;
+  } | null;
+  diskFreeGb: number;
+  cacheMb: number;
+  driveReady: boolean;
+  driveFolderName: string;
+  driveMode: string;
+}
 
 export interface DetectedCloudDir {
   provider: string;

@@ -4,12 +4,16 @@ import {
   ClipGenerationConfig,
   ClipItem,
   CoreAudioStatus,
+  CoverFrameCandidate,
   CoverStyle,
   CustomMusicSlot,
   DriveExportConfig,
   DriveExportResult,
   EditClipPayload,
   EditCoreConfig,
+  FactoryEnqueueItem,
+  FactoryQueueItem,
+  FactoryQueueSnapshot,
   JobStatus,
   MoraleGenerationConfig,
   MoraleIdea,
@@ -567,8 +571,12 @@ export async function startClipJob(
       music_auto_duck: config.musicAutoDuck,
       add_sfx_hook: config.addSfxHook,
       face_tracking: config.faceTracking,
+      active_speaker: config.activeSpeaker,
       remove_silences: config.removeSilences,
       use_whisper: config.useWhisper,
+      subtitle_emojis: config.subtitleEmojis,
+      auto_broll: config.autoBroll,
+      seamless_loop: config.seamlessLoop,
       retention_bg: config.retentionBg,
       retention_bg_url: config.retentionBgUrl,
     }),
@@ -716,15 +724,38 @@ export function getClipDownloadUrl(clipId: string): string {
   return buildApiUrl(`/api/clips/${clipId}/download`);
 }
 
+export async function fetchClipCoverFrames(
+  clipId: string
+): Promise<CoverFrameCandidate[]> {
+  const res = await apiFetch(buildApiUrl(`/api/clips/${clipId}/cover/frames`));
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data.frames)
+    ? data.frames.map((f: Record<string, any>) => ({
+        index: Number(f.index ?? 0),
+        pct: Number(f.pct ?? 0.4),
+        timeSec: Number(f.time_sec ?? 0),
+        score: Number(f.score ?? 0),
+        isBest: Boolean(f.is_best),
+        url: resolveMediaUrl(String(f.url || "")) || "",
+      }))
+    : [];
+}
+
 export async function regenerateClipCover(
   clipId: string,
   headline: string,
-  style: CoverStyle = "cinema"
+  style: CoverStyle = "cinema",
+  framePct?: number | null
 ): Promise<{ clip: ClipItem; coverUrl: string }> {
   const res = await apiFetch(buildApiUrl(`/api/clips/${clipId}/cover/regenerate`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ headline, style }),
+    body: JSON.stringify({
+      headline,
+      style,
+      frame_pct: framePct ?? null,
+    }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -1244,8 +1275,12 @@ export async function startReportageSeriesJob(
       watermark_text: config.watermarkText.trim(),
       enhance_audio: config.enhanceAudio,
       face_tracking: config.faceTracking,
+      active_speaker: config.activeSpeaker,
       remove_silences: config.removeSilences,
       use_whisper: config.useWhisper,
+      subtitle_emojis: config.subtitleEmojis,
+      auto_broll: config.autoBroll,
+      seamless_loop: config.seamlessLoop,
       music_preset: config.musicPreset,
       music_volume: config.musicVolume,
       music_auto_duck: config.musicAutoDuck,
@@ -1320,4 +1355,136 @@ export async function fetchViralSuggestions(
   });
 
   return { suggestions: filtered, isLive: false };
+}
+
+function mapFactoryItem(raw: Record<string, any>): FactoryQueueItem {
+  return {
+    id: String(raw.id || ""),
+    mode: (raw.mode || "best_moments") as FactoryQueueItem["mode"],
+    youtubeUrl: String(raw.youtube_url || ""),
+    label: String(raw.label || "Lot"),
+    clipCount: Number(raw.clip_count ?? 3),
+    targetDuration: Number(raw.target_duration ?? 40),
+    coverStyle: (raw.cover_style || "cinema") as CoverStyle,
+    dayLabel: String(raw.day_label || ""),
+    status: (raw.status || "queued") as FactoryQueueItem["status"],
+    progress: Number(raw.progress ?? 0),
+    stepLabel: String(raw.step_label || ""),
+    clipIds: Array.isArray(raw.clip_ids) ? raw.clip_ids.map(String) : [],
+    driveExported: Boolean(raw.drive_exported),
+    driveFolderName: String(raw.drive_folder_name || ""),
+    driveFolderUrl: String(raw.drive_folder_url || ""),
+    error: raw.error ? String(raw.error) : null,
+    createdAt: String(raw.created_at || ""),
+    finishedAt: raw.finished_at ? String(raw.finished_at) : null,
+  };
+}
+
+function mapFactorySnapshot(data: Record<string, any>): FactoryQueueSnapshot {
+  const lc = data.last_cleanup;
+  return {
+    items: Array.isArray(data.items) ? data.items.map(mapFactoryItem) : [],
+    running: Boolean(data.running),
+    activeItemId: data.active_item_id ? String(data.active_item_id) : null,
+    autoCleanupCacheGb: Number(data.auto_cleanup_cache_gb ?? 1.5),
+    minFreeGb: Number(data.min_free_gb ?? 6.0),
+    lastCleanup: lc
+      ? {
+          timestamp: String(lc.timestamp || ""),
+          freedMb: Number(lc.freed_mb ?? 0),
+          diskFreeGb: Number(lc.disk_free_gb ?? 0),
+        }
+      : null,
+    diskFreeGb: Number(data.disk_free_gb ?? 0),
+    cacheMb: Number(data.cache_mb ?? 0),
+    driveReady: Boolean(data.drive_ready),
+    driveFolderName: String(data.drive_folder_name || "clip.rd54"),
+    driveMode: String(data.drive_mode || "none"),
+  };
+}
+
+export async function fetchFactoryQueue(): Promise<FactoryQueueSnapshot | null> {
+  try {
+    const res = await apiFetch(buildApiUrl("/api/factory/queue"));
+    if (!res.ok) return null;
+    return mapFactorySnapshot(await res.json());
+  } catch {
+    return null;
+  }
+}
+
+export async function enqueueFactoryBatch(
+  items: FactoryEnqueueItem[],
+  autoCleanupCacheGb = 1.5
+): Promise<FactoryQueueSnapshot> {
+  const res = await apiFetch(buildApiUrl("/api/factory/queue"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      auto_cleanup_cache_gb: autoCleanupCacheGb,
+      items: items.map((it) => ({
+        mode: it.mode,
+        youtube_url: it.youtubeUrl,
+        label: it.label || "",
+        clip_count: it.clipCount,
+        target_duration: it.targetDuration,
+        cover_style: it.coverStyle,
+        watermark_text: it.watermarkText,
+        caption_style: it.captionStyle,
+        subtitle_emojis: it.subtitleEmojis,
+        active_speaker: it.activeSpeaker,
+        auto_broll: it.autoBroll,
+        seamless_loop: it.seamlessLoop,
+        auto_export_drive: it.autoExportDrive,
+        organize_by_day: it.organizeByDay,
+      })),
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Impossible d'ajouter à l'Usine Auto"));
+  }
+  const data = await res.json();
+  return mapFactorySnapshot(data.queue || data);
+}
+
+export async function removeFactoryItem(
+  itemId: string
+): Promise<FactoryQueueSnapshot> {
+  const res = await apiFetch(buildApiUrl(`/api/factory/queue/${itemId}`), {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(extractErrorMessage(err, "Impossible de retirer cet élément"));
+  }
+  return mapFactorySnapshot(await res.json());
+}
+
+export async function clearFactoryQueue(): Promise<FactoryQueueSnapshot> {
+  const res = await apiFetch(buildApiUrl("/api/factory/queue/clear"), {
+    method: "POST",
+  });
+  if (!res.ok) {
+    throw new Error("Impossible de vider l'historique");
+  }
+  const data = await res.json();
+  return mapFactorySnapshot(data.queue || data);
+}
+
+export async function triggerFactoryDiskGuard(): Promise<{
+  freedMb: number;
+  queue: FactoryQueueSnapshot;
+}> {
+  const res = await apiFetch(buildApiUrl("/api/factory/cleanup-now"), {
+    method: "POST",
+  });
+  if (!res.ok) {
+    throw new Error("Nettoyage disque impossible");
+  }
+  const data = await res.json();
+  return {
+    freedMb: Number(data.freed_mb ?? 0),
+    queue: mapFactorySnapshot(data.queue || data),
+  };
 }

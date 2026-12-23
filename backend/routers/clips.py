@@ -26,6 +26,7 @@ from core.state import (
     ensure_clip_cover,
     is_complete_av_file,
     load_saved_clips,
+    resolve_clean_cover_source,
     save_clips_index,
     validate_clip_id,
 )
@@ -36,6 +37,7 @@ from services.editor import render_tiktok_clip
 from services.retention_bg import resolve_retention_bg_video
 from services.viral_pack import (
     detect_lan_ip,
+    extract_cover_candidate_frames,
     generate_ab_hooks,
     generate_qr_png_bytes,
 )
@@ -46,7 +48,16 @@ router = APIRouter(tags=["clips"])
 
 class RegenerateCoverRequest(BaseModel):
     headline: str = ""
-    style: Literal["cinema", "impact", "clean"] = "cinema"
+    style: Literal[
+        "cinema",
+        "impact",
+        "clean",
+        "reportage",
+        "mindset",
+        "foot_neon",
+        "balle_neon",
+    ] = "cinema"
+    frame_pct: Optional[float] = None
 
 
 def _unlink_silent(path: Path) -> None:
@@ -132,6 +143,38 @@ def get_clip_cover(
     )
 
 
+@router.get("/api/clips/{clip_id}/cover/frames")
+def get_clip_cover_frames(clip_id: str):
+    """Returns 6 evenly-spaced candidate hero frames for the miniature frame picker."""
+    validate_clip_id(clip_id)
+    clips = load_saved_clips()
+    clip = next((c for c in clips if c.id == clip_id), None)
+    if clip is None:
+        raise HTTPException(status_code=404, detail="Clip introuvable")
+    frames_dir = COVERS_DIR / "frames" / clip_id
+    video_path = resolve_clean_cover_source(clip_id)
+    thumb_path = THUMBS_DIR / f"{clip_id}.jpg"
+    raw_frames = extract_cover_candidate_frames(
+        video_path=video_path,
+        fallback_thumb=thumb_path if thumb_path.exists() else None,
+        out_dir=frames_dir,
+        count=6,
+    )
+    bust = int(time.time())
+    frames = [
+        {
+            "index": f["index"],
+            "pct": f["pct"],
+            "time_sec": f["time_sec"],
+            "score": f["score"],
+            "is_best": f["is_best"],
+            "url": f"/media/covers/frames/{clip_id}/{f['filename']}?v={bust}",
+        }
+        for f in raw_frames
+    ]
+    return {"clip_id": clip_id, "frames": frames}
+
+
 @router.post("/api/clips/{clip_id}/cover/regenerate")
 def regenerate_clip_cover(clip_id: str, req: RegenerateCoverRequest):
     validate_clip_id(clip_id)
@@ -146,6 +189,7 @@ def regenerate_clip_cover(clip_id: str, req: RegenerateCoverRequest):
             force=True,
             style=req.style,
             custom_text=req.headline.strip() or None,
+            frame_pct=req.frame_pct,
         )
         bust = int(time.time())
         cov_url = f"/media/covers/{clip_id}_cover.jpg?v={bust}"
@@ -482,4 +526,7 @@ def delete_clip(clip_id: str):
     ):
         if p.exists():
             p.unlink(missing_ok=True)
+    frames_dir = COVERS_DIR / "frames" / clip_id
+    if frames_dir.exists():
+        shutil.rmtree(frames_dir, ignore_errors=True)
     return {"deleted": clip_id}

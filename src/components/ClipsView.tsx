@@ -8,8 +8,10 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Factory,
   Flame,
   FolderArchive,
+  Grid3X3,
   Image as ImageIcon,
   Loader2,
   Music2,
@@ -22,14 +24,17 @@ import {
   Smartphone,
   Sparkles,
   Square,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
 import { ClipEditorModal } from "@/components/ClipEditorModal";
+import { FactoryQueueModal } from "@/components/FactoryQueueModal";
 import { MUSIC_TRACKS } from "@/data/demoData";
 import {
   downloadBatchPackZip,
   exportClipsToDrive,
+  fetchClipCoverFrames,
   getClipCoverUrl,
   getClipDownloadUrl,
   getClipPackUrl,
@@ -39,10 +44,21 @@ import {
 import { playMusicPreview, stopMusicPreview } from "@/lib/audioPreview";
 import {
   ClipItem,
+  CoverFrameCandidate,
   CoverStyle,
   DriveExportResult,
   EditClipPayload,
 } from "@/types/clip";
+
+const COVER_THEME_LIST: { id: CoverStyle; label: string; dot: string }[] = [
+  { id: "cinema", label: "Cinéma", dot: "bg-rose-500" },
+  { id: "reportage", label: "Reportage", dot: "bg-red-600" },
+  { id: "mindset", label: "Mindset Luxe", dot: "bg-amber-400" },
+  { id: "foot_neon", label: "Edit Foot", dot: "bg-emerald-400" },
+  { id: "balle_neon", label: "Balle Néon", dot: "bg-purple-500" },
+  { id: "impact", label: "Impact Viral", dot: "bg-yellow-400" },
+  { id: "clean", label: "Épuré", dot: "bg-zinc-200" },
+];
 
 interface ClipsViewProps {
   clips: ClipItem[];
@@ -51,6 +67,7 @@ interface ClipsViewProps {
   onScheduleClip: (clip: ClipItem) => void;
   onGoCreate: () => void;
   onClipUpdated?: (clip: ClipItem) => void;
+  onClipsChanged?: () => void;
   onOpenSettings?: () => void;
   onNotify?: (msg: string) => void;
 }
@@ -74,6 +91,7 @@ export function ClipsView({
   onScheduleClip,
   onGoCreate,
   onClipUpdated,
+  onClipsChanged,
   onOpenSettings,
   onNotify,
 }: ClipsViewProps) {
@@ -83,8 +101,13 @@ export function ClipsView({
   const [coverModalClip, setCoverModalClip] = useState<ClipItem | null>(null);
   const [coverHeadline, setCoverHeadline] = useState("");
   const [coverStyle, setCoverStyle] = useState<CoverStyle>("cinema");
+  const [coverFrames, setCoverFrames] = useState<CoverFrameCandidate[]>([]);
+  const [loadingFrames, setLoadingFrames] = useState(false);
+  const [selectedFramePct, setSelectedFramePct] = useState<number | null>(null);
   const [regeneratingCover, setRegeneratingCover] = useState(false);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string>("");
+  const [showProfileGrid, setShowProfileGrid] = useState(false);
+  const [showFactoryModal, setShowFactoryModal] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [exportingZip, setExportingZip] = useState(false);
@@ -142,18 +165,40 @@ export function ClipsView({
   const openCoverModal = (clip: ClipItem) => {
     setCoverModalClip(clip);
     setCoverHeadline(clip.hookText || clip.title);
-    setCoverStyle("cinema");
+    const defaultStyle: CoverStyle =
+      clip.montageMode === "reportage_series"
+        ? "reportage"
+        : clip.montageMode === "edit_core"
+        ? "foot_neon"
+        : clip.montageMode === "satisfying_ball"
+        ? "balle_neon"
+        : "cinema";
+    setCoverStyle(defaultStyle);
+    setSelectedFramePct(null);
+    setCoverFrames([]);
     setCoverPreviewUrl(clip.coverUrl || getClipCoverUrl(clip.id));
+    setLoadingFrames(true);
+    fetchClipCoverFrames(clip.id)
+      .then((frames) => {
+        setCoverFrames(frames);
+      })
+      .finally(() => setLoadingFrames(false));
   };
 
-  const handleRegenerateCover = async () => {
+  const handleRegenerateCover = async (
+    overrideStyle?: CoverStyle,
+    overridePct?: number | null
+  ) => {
     if (!coverModalClip) return;
+    const targetStyle = overrideStyle ?? coverStyle;
+    const targetPct = overridePct !== undefined ? overridePct : selectedFramePct;
     setRegeneratingCover(true);
     try {
       const res = await regenerateClipCover(
         coverModalClip.id,
         coverHeadline,
-        coverStyle
+        targetStyle,
+        targetPct
       );
       setCoverPreviewUrl(res.coverUrl);
       onClipUpdated?.(res.clip);
@@ -328,20 +373,38 @@ export function ClipsView({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {realClips.length > 0 && (
-            <button
-              type="button"
-              onClick={handleToggleSelectAll}
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-bold text-zinc-200 transition hover:bg-white/10"
-            >
-              {selectedIds.length === realClips.length ? (
-                <CheckSquare className="h-3.5 w-3.5 text-pulse-cyan" />
-              ) : (
-                <Square className="h-3.5 w-3.5 text-zinc-400" />
-              )}
-              {selectedIds.length > 0
-                ? `${selectedIds.length} sélectionné${selectedIds.length > 1 ? "s" : ""}`
-                : "Sélectionner"}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setShowProfileGrid(true)}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/20"
+              >
+                <Grid3X3 className="h-3.5 w-3.5" />
+                Grille Profil
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowFactoryModal(true)}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/20"
+              >
+                <Factory className="h-3.5 w-3.5" />
+                Usine Auto
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSelectAll}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-bold text-zinc-200 transition hover:bg-white/10"
+              >
+                {selectedIds.length === realClips.length ? (
+                  <CheckSquare className="h-3.5 w-3.5 text-pulse-cyan" />
+                ) : (
+                  <Square className="h-3.5 w-3.5 text-zinc-400" />
+                )}
+                {selectedIds.length > 0
+                  ? `${selectedIds.length} sélectionné${selectedIds.length > 1 ? "s" : ""}`
+                  : "Sélectionner"}
+              </button>
+            </>
           )}
           <div className="flex rounded-2xl border border-white/10 bg-white/[0.04] p-1 text-xs">
             <button
@@ -1040,27 +1103,78 @@ export function ClipsView({
                   </div>
 
                   <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="text-[11px] font-bold text-zinc-300">
+                        Choisir le plan exact (6 frames de ta vidéo)
+                      </label>
+                      {loadingFrames && (
+                        <span className="text-[10px] text-pulse-cyan">
+                          Extraction...
+                        </span>
+                      )}
+                    </div>
+                    {coverFrames.length > 0 && (
+                      <div className="grid grid-cols-6 gap-1.5">
+                        {coverFrames.map((fr) => {
+                          const isChosen =
+                            selectedFramePct !== null
+                              ? Math.abs(selectedFramePct - fr.pct) < 0.01
+                              : fr.isBest;
+                          return (
+                            <button
+                              key={fr.index}
+                              type="button"
+                              onClick={() => {
+                                setSelectedFramePct(fr.pct);
+                                handleRegenerateCover(coverStyle, fr.pct);
+                              }}
+                              className={`group relative aspect-[9/16] overflow-hidden rounded-lg bg-black ring-2 transition ${
+                                isChosen
+                                  ? "ring-pulse-cyan shadow-neonCyan"
+                                  : "ring-white/10 hover:ring-white/40"
+                              }`}
+                            >
+                              <img
+                                src={fr.url}
+                                alt={`Frame ${fr.index + 1}`}
+                                className="h-full w-full object-cover"
+                              />
+                              {fr.isBest && (
+                                <span className="absolute left-0.5 top-0.5 flex items-center gap-0.5 rounded bg-amber-400 px-1 py-0.5 text-[8px] font-black text-black">
+                                  <Star className="h-2 w-2 fill-black" />
+                                  IA
+                                </span>
+                              )}
+                              <span className="absolute bottom-0.5 right-0.5 rounded bg-black/75 px-1 text-[8px] font-bold tabular-nums text-white">
+                                {formatSec(fr.timeSec)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
                     <label className="mb-1.5 block text-[11px] font-bold text-zinc-300">
-                      Style de miniature
+                      Thème de miniature par niche
                     </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        [
-                          { id: "cinema", label: "Cinéma" },
-                          { id: "impact", label: "Impact Viral" },
-                          { id: "clean", label: "Épuré" },
-                        ] as { id: CoverStyle; label: string }[]
-                      ).map((st) => (
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                      {COVER_THEME_LIST.map((st) => (
                         <button
                           key={st.id}
                           type="button"
-                          onClick={() => setCoverStyle(st.id)}
-                          className={`rounded-xl py-2 text-xs font-bold transition ${
+                          onClick={() => {
+                            setCoverStyle(st.id);
+                            handleRegenerateCover(st.id, selectedFramePct);
+                          }}
+                          className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-bold transition ${
                             coverStyle === st.id
                               ? "bg-pulse-cyan text-black shadow"
                               : "border border-white/10 bg-black/40 text-zinc-300 hover:text-white"
                           }`}
                         >
+                          <span className={`h-2 w-2 rounded-full ${st.dot}`} />
                           {st.label}
                         </button>
                       ))}
@@ -1070,7 +1184,7 @@ export function ClipsView({
                   <button
                     type="button"
                     disabled={regeneratingCover}
-                    onClick={handleRegenerateCover}
+                    onClick={() => handleRegenerateCover()}
                     className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-pulse-cyan/40 bg-pulse-cyan/15 py-2.5 text-xs font-extrabold text-pulse-cyan transition hover:bg-pulse-cyan/25 disabled:opacity-50"
                   >
                     <RefreshCw
@@ -1078,7 +1192,7 @@ export function ClipsView({
                     />
                     {regeneratingCover
                       ? "Génération de la miniature..."
-                      : "Appliquer & régénérer la miniature"}
+                      : "Appliquer le texte & régénérer"}
                   </button>
                 </div>
 
@@ -1135,6 +1249,111 @@ export function ClipsView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* TikTok 3-Column Profile Grid Preview Modal (@clip.rd54) */}
+      {showProfileGrid && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-xl"
+          onClick={() => setShowProfileGrid(false)}
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-[2.4rem] border border-white/15 bg-[#09090F] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+              <div>
+                <p className="text-sm font-black text-white">
+                  Aperçu Profil TikTok
+                </p>
+                <p className="text-[10px] text-zinc-400">
+                  Clique sur n&apos;importe quelle miniature pour changer son cadre ou thème
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Fermer"
+                onClick={() => setShowProfileGrid(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto">
+              {/* Mock TikTok Profile Header */}
+              <div className="flex flex-col items-center px-5 py-4 text-center">
+                <div className="flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-tr from-pulse-pink via-pulse-violet to-pulse-cyan text-lg font-black text-white ring-2 ring-white/20">
+                  RD
+                </div>
+                <p className="mt-2 text-sm font-black text-white">
+                  {sortedClips[0]?.watermarkText || "@clip.rd54"}
+                </p>
+                <p className="text-[11px] text-zinc-400">
+                  Reportages • Mindset • Edits • Clips Viraux 🔥
+                </p>
+                <div className="mt-3 flex items-center gap-6 text-center">
+                  <div>
+                    <p className="text-xs font-black text-white">
+                      {sortedClips.length}
+                    </p>
+                    <p className="text-[10px] text-zinc-500">Vidéos prêtes</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-black text-pulse-cyan">
+                      {Math.round(
+                        sortedClips.reduce((acc, c) => acc + c.viralScore, 0) /
+                          Math.max(1, sortedClips.length)
+                      )}
+                      /100
+                    </p>
+                    <p className="text-[10px] text-zinc-500">Score FYP moy.</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-black text-white">3:4</p>
+                    <p className="text-[10px] text-zinc-500">Grille TikTok</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3-column exact TikTok 3:4 tile grid */}
+              <div className="grid grid-cols-3 gap-0.5 bg-black pb-6">
+                {sortedClips.slice(0, 18).map((clip) => (
+                  <button
+                    key={clip.id}
+                    type="button"
+                    onClick={() => {
+                      setShowProfileGrid(false);
+                      openCoverModal(clip);
+                    }}
+                    className="group relative aspect-[3/4] overflow-hidden bg-zinc-900"
+                  >
+                    <img
+                      src={clip.coverUrl || clip.thumbnailUrl}
+                      alt={clip.title}
+                      className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-black/0 transition group-hover:bg-black/25" />
+                    <span className="absolute bottom-1 left-1.5 flex items-center gap-0.5 text-[10px] font-extrabold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                      <Play className="h-2.5 w-2.5 fill-white" />
+                      {(clip.viralScore * 1.4).toFixed(1)}K
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Usine Auto -> Drive Modal */}
+      {showFactoryModal && (
+        <FactoryQueueModal
+          onClose={() => setShowFactoryModal(false)}
+          onClipsChanged={onClipsChanged}
+          onOpenSettings={onOpenSettings}
+          onNotify={onNotify}
+        />
       )}
 
       {/* Pro Clip Editor Modal */}

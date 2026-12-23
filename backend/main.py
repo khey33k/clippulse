@@ -24,6 +24,7 @@ from routers.assets import delete_custom_music, router as assets_router
 from routers.clips import router as clips_router
 from routers.config import router as config_router
 from routers.drive import router as drive_router
+from routers.factory import router as factory_router
 from routers.jobs import router as jobs_router
 from routers.schedule import router as schedule_router
 
@@ -84,6 +85,7 @@ app.include_router(assets_router)
 app.include_router(jobs_router)
 app.include_router(clips_router)
 app.include_router(drive_router)
+app.include_router(factory_router)
 app.include_router(schedule_router)
 
 __all__ = [

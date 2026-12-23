@@ -67,8 +67,12 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
   musicAutoDuck: true,
   addSfxHook: true,
   faceTracking: true,
+  activeSpeaker: true,
   removeSilences: true,
   useWhisper: false,
+  subtitleEmojis: true,
+  autoBroll: false,
+  seamlessLoop: false,
   retentionBg: "none",
   retentionBgUrl: "",
 };
@@ -173,8 +177,12 @@ const DEFAULT_REPORTAGE_CONFIG: ReportageSeriesConfig = {
   watermarkText: "@clip.rd",
   enhanceAudio: true,
   faceTracking: true,
+  activeSpeaker: true,
   removeSilences: false,
   useWhisper: false,
+  subtitleEmojis: true,
+  autoBroll: false,
+  seamlessLoop: false,
   musicPreset: "none",
   musicVolume: 0.14,
   musicAutoDuck: true,
@@ -834,6 +842,9 @@ export default function App() {
               isGenerating={isGenerating}
               isBackendOnline={health.status === "ok"}
               onOpenTrends={() => setActiveTab("trends")}
+              onClipsChanged={syncFromBackend}
+              onOpenSettings={() => setActiveTab("settings")}
+              onNotify={showToast}
             />
           )}
 
@@ -849,6 +860,7 @@ export default function App() {
                   prev.map((c) => (c.id === updated.id ? updated : c))
                 )
               }
+              onClipsChanged={syncFromBackend}
               onOpenSettings={() => setActiveTab("settings")}
               onNotify={showToast}
             />

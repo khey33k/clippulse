@@ -92,28 +92,33 @@ def _prune_old_jobs_locked(max_jobs: int = 80) -> None:
         JOBS.pop(jid, None)
 
 
+def resolve_clean_cover_source(clip_id: str) -> Optional[Path]:
+    """Prefers clean raw source (no baked-in subtitles/banners) for hero cover frames."""
+    clean_candidates = [
+        CLIP_SOURCES_DIR / f"{clip_id}_clean.mp4",
+        CLIP_SOURCES_DIR / f"{clip_id}.mp4",
+        CLIPS_DIR / f"{clip_id}.mp4",
+    ]
+    return next(
+        (p for p in clean_candidates if p.exists() and p.stat().st_size > 20000),
+        None,
+    )
+
+
 def ensure_clip_cover(
     clip: ClipModel,
     *,
     force: bool = False,
     style: str = "cinema",
     custom_text: Optional[str] = None,
+    frame_pct: Optional[float] = None,
 ) -> Path:
     """Ensures a 1080x1920 vertical miniature JPG exists for the clip."""
     cover_path = COVERS_DIR / f"{clip.id}_cover.jpg"
-    if not force and cover_path.exists() and cover_path.stat().st_size > 5000:
+    if not force and frame_pct is None and cover_path.exists() and cover_path.stat().st_size > 5000:
         return cover_path
     thumb_path = THUMBS_DIR / f"{clip.id}.jpg"
-    # Prefer clean raw source (no baked-in subtitles/banners/double watermark!) for crisp poster miniatures
-    clean_candidates = [
-        CLIP_SOURCES_DIR / f"{clip.id}_clean.mp4",
-        CLIP_SOURCES_DIR / f"{clip.id}.mp4",
-        CLIPS_DIR / f"{clip.id}.mp4",
-    ]
-    video_path = next(
-        (p for p in clean_candidates if p.exists() and p.stat().st_size > 20000),
-        None,
-    )
+    video_path = resolve_clean_cover_source(clip.id)
     use_fallback_thumb = thumb_path if (video_path is None and thumb_path.exists()) else None
     generate_clip_cover_jpg(
         thumb_path=use_fallback_thumb,
@@ -126,6 +131,7 @@ def ensure_clip_cover(
         viral_score=clip.viral_score,
         style=style,
         custom_text=custom_text,
+        frame_pct=frame_pct,
     )
     return cover_path
 

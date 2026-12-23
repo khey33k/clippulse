@@ -97,6 +97,115 @@ def _wrap_text_lines(text: str, draw, font, max_width: int, max_lines: int = 2) 
     return lines
 
 
+_EMOJI_KEYWORD_MAP: List[Tuple[Tuple[str, ...], str]] = [
+    (("mort", "mourir", "tuer", "cadavre", "tombe", "enfer"), "💀"),
+    (("danger", "risque", "risqué", "attention", "piège", "accident", "urgence", "grave"), "⚠️"),
+    (("feu", "chaud", "brûl", "explos", "incroyable", "dingue", "fou", "folle", "hallucin", "monstre"), "🔥"),
+    (("argent", "million", "milliard", "euro", "dollar", "riche", "fortune", "cash", "salaire", "payer", "cher"), "💰"),
+    (("cerveau", "mental", "mindset", "psycholog", "intellect", "pensée", "discipline", "focus"), "🧠"),
+    (("secret", "caché", "cacher", "confidentiel", "personne sait", "jamais dit"), "🤫"),
+    (("choc", "choqu", "impossible", "jamais vu", "vraiment", "hallucine"), "🤯"),
+    (("peur", "frousse", "terreur", "panique", "cauchemar", "horreur", "effray"), "😱"),
+    (("pleur", "larme", "triste", "douleur", "souffr", "malheur"), "😭"),
+    (("colère", "énerv", "rage", "haine", "furieux", "gueule", "casse"), "😡"),
+    (("foot", "football", "ballon", "stade", "but", "match", "penalty", "dribble"), "⚽"),
+    (("champion", "victoire", "gagner", "gagné", "trophée", "record", "numéro un", "meilleur"), "🏆"),
+    (("roi", "reine", "légende", "goat", "boss", "empire", "trône"), "👑"),
+    (("famille", "père", "mère", "enfant", "fils", "fille", "frère", "amour", "coeur"), "❤️"),
+    (("trahison", "trahir", "mentir", "mensonge", "rupture", "quitter", "abandon"), "💔"),
+    (("glacier", "neige", "froid", "gelé", "glace"), "❄️"),
+    (("montagne", "sommet", "pente", "alpinis", "escalad", "vide"), "🏔️"),
+    (("temps", "heure", "seconde", "minute", "retard", "trop tard", "nuit"), "⏳"),
+    (("police", "prison", "cellule", "arrestation", "perquisition", "braquage", "voler"), "🚔"),
+    (("combat", "boxe", "frapp", "bataille", "guerre", "force", "entraînement"), "🥊"),
+    (("avion", "voler", "pilote", "décoll", "crash"), "✈️"),
+    (("voiture", "vitesse", "course", "drift", "moteur", "bolide"), "🏎️"),
+    (("musique", "rap", "son", "album", "refrain", "studio", "concert"), "🎵"),
+    (("idée", "vérité", "leçon", "astuce", "comprendre", "révélation"), "💡"),
+    (("regarde", "observe", "yeux", "voir", "remarqu", "détail"), "👀"),
+    (("objectif", "cible", "réussir", "succès", "travail", "effort"), "🎯"),
+    (("énergie", "rapide", "puissant", "éclair", "choc", "vitesse"), "⚡"),
+    (("diamant", "luxe", "or", "précieux", "rare"), "💎"),
+]
+
+
+def _pick_chunk_emoji(words: List[str], prev_emoji: str = "") -> str:
+    """Picks at most 1 contextually relevant viral emoji for a 2-3 word caption chunk."""
+    joined = " ".join(words).lower()
+    for stems, emoji in _EMOJI_KEYWORD_MAP:
+        if any(st in joined for st in stems):
+            if emoji == prev_emoji:
+                return ""
+            return emoji
+    return ""
+
+
+def _find_emoji_font_path() -> Optional[str]:
+    for path in (
+        "/System/Library/Fonts/Apple Color Emoji.ttc",
+        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    ):
+        if Path(path).exists():
+            return path
+    return None
+
+
+def _detect_trailing_speech_end(
+    video_path: Path,
+    clip_start: float,
+    clip_end: float,
+    segments: List[TranscriptSegment],
+) -> float:
+    """Finds the tightest end timestamp right after the last spoken word for seamless TikTok looping."""
+    raw_len = max(4.0, clip_end - clip_start)
+    # 1. Prefer transcript end if speech finishes near clip_end
+    spoken_ends = [
+        float(s.end)
+        for s in segments
+        if s.text.strip() and s.end > clip_start + 3.0 and s.end <= clip_end
+    ]
+    if spoken_ends:
+        last_word_end = max(spoken_ends)
+        if clip_end - last_word_end > 0.35 and (last_word_end - clip_start) >= max(4.2, raw_len * 0.70):
+            return min(clip_end, last_word_end + 0.14)
+
+    # 2. Fallback: FFmpeg silencedetect on the last 3.5 seconds
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    probe_start = max(clip_start, clip_end - 3.5)
+    probe_dur = max(0.5, clip_end - probe_start)
+    try:
+        res = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-ss",
+                f"{probe_start:.3f}",
+                "-t",
+                f"{probe_dur:.3f}",
+                "-i",
+                str(video_path),
+                "-af",
+                "silencedetect=noise=-34dB:d=0.25",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        starts = [float(m.group(1)) for m in re.finditer(r"silence_start:\s*([0-9.]+)", res.stderr or "")]
+        ends = [float(m.group(1)) for m in re.finditer(r"silence_end:\s*([0-9.]+)", res.stderr or "")]
+        if starts and len(starts) > len(ends):
+            # Silence runs right until the end of the clip -> trim cleanly!
+            cut_at = probe_start + starts[-1] + 0.10
+            if cut_at > clip_start + 4.5 and cut_at < clip_end - 0.18:
+                return cut_at
+    except Exception:
+        pass
+    return clip_end
+
+
 def _build_caption_chunks(
     segments: List[TranscriptSegment],
     clip_start: float,
@@ -206,6 +315,7 @@ def generate_tiktok_ass_file(
     watermark_text: str,
     output_ass: Path,
     has_series_badge: bool = False,
+    subtitle_emojis: bool = True,
 ) -> Path:
     style_configs = {
         "hormozi": {
@@ -296,19 +406,30 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         )
 
     if caption_style != "none":
+        last_chunk_key = None
+        last_emoji = ""
+        current_emoji = ""
         for w_start, w_end, chunk_words, active_i in _build_caption_chunks(
             segments, clip_start, clip_end, pacing_speed
         ):
+            chunk_key = tuple(chunk_words)
+            if chunk_key != last_chunk_key:
+                last_chunk_key = chunk_key
+                current_emoji = _pick_chunk_emoji(chunk_words, last_emoji) if subtitle_emojis else ""
+                if current_emoji:
+                    last_emoji = current_emoji
             rendered_tokens: List[str] = []
             for w_idx, token in enumerate(chunk_words):
                 display = token.upper() if cfg["upper"] else token
                 if w_idx == active_i:
                     rendered_tokens.append(
-                        f"{{\\c{cfg['highlight']}\\fscx112\\fscy112}}{display}{{\\r}}"
+                        f"{{\\c{cfg['highlight']}\\t(0,85,\\fscx115\\fscy115)\\t(85,180,\\fscx107\\fscy107)}}{display}{{\\r}}"
                     )
                 else:
                     rendered_tokens.append(display)
             line = " ".join(rendered_tokens)
+            if current_emoji:
+                line = f"{line} {current_emoji}"
             events.append(
                 f"Dialogue: 0,{_ass_time(w_start)},{_ass_time(w_end)},Caption,,0,0,0,,{line}"
             )
@@ -329,6 +450,7 @@ def _build_concat_caption_stream(
     watermark_text: str,
     overlay_dir: Path,
     has_series_badge: bool = False,
+    subtitle_emojis: bool = True,
 ) -> Tuple[Optional[Path], Optional[Tuple[Path, float, float]], Optional[Path]]:
     """
     Universal, zero-overlap, unlimited-duration subtitle + title + watermark renderer
@@ -467,6 +589,15 @@ def _build_concat_caption_stream(
     concat_lines: List[str] = ["ffconcat version 1.0"]
     timeline_cursor = 0.0
 
+    emoji_font = None
+    if subtitle_emojis:
+        ef_path = _find_emoji_font_path()
+        if ef_path:
+            try:
+                emoji_font = ImageFont.truetype(ef_path, 64)
+            except Exception:
+                emoji_font = None
+
     def push_frame(img_path: Path, dur: float) -> None:
         if dur <= 0.01:
             return
@@ -474,7 +605,18 @@ def _build_concat_caption_stream(
         concat_lines.append(f"file '{safe_p}'")
         concat_lines.append(f"duration {dur:.4f}")
 
+    last_chunk_key = None
+    last_emoji = ""
+    current_emoji = ""
+
     for k, (w_start, w_end, chunk_words, active_i) in enumerate(chunks):
+        chunk_key = tuple(chunk_words)
+        if chunk_key != last_chunk_key:
+            last_chunk_key = chunk_key
+            current_emoji = _pick_chunk_emoji(chunk_words, last_emoji) if subtitle_emojis else ""
+            if current_emoji:
+                last_emoji = current_emoji
+
         if w_start > timeline_cursor + 0.015:
             push_frame(blank_png, w_start - timeline_cursor)
             timeline_cursor = w_start
@@ -512,6 +654,24 @@ def _build_concat_caption_stream(
         cursor_x = (1080 - total_w) // 2
         base_y = 1410
 
+        # Floating native color emoji badge centered right above the active caption chunk
+        if current_emoji and emoji_font is not None:
+            try:
+                em_layer = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+                em_draw = ImageDraw.Draw(em_layer)
+                em_draw.text((28, 22), current_emoji, font=emoji_font, embedded_color=True)
+                eb = em_layer.getbbox()
+                if eb:
+                    cropped_em = em_layer.crop(eb)
+                    # Subtle pop-bounce scale on first active word of chunk
+                    target_sz = 84 if active_i == 0 else 74
+                    cropped_em.thumbnail((target_sz, target_sz), Image.Resampling.LANCZOS)
+                    ex = (1080 - cropped_em.width) // 2
+                    ey = base_y - cropped_em.height - 26
+                    img.alpha_composite(cropped_em, (ex, ey))
+            except Exception:
+                pass
+
         if caption_style == "minimal":
             draw.rounded_rectangle(
                 [cursor_x - 28, base_y - 18, cursor_x + total_w + 28, base_y + max_h + 24],
@@ -544,7 +704,8 @@ def _build_concat_caption_stream(
             )
 
             tx = cursor_x - bb[0]
-            ty = base_y - bb[1]
+            # Slight 4px kinetic lift on the actively spoken word
+            ty = (base_y - (4 if is_hi and caption_style != "minimal" else 0)) - bb[1]
             if caption_style != "minimal" and not (is_hi and style_cfg["pill"]):
                 draw.text(
                     (tx, ty + 5),
@@ -707,8 +868,12 @@ def render_tiktok_clip(
     watermark_text: str = "@clip.rd",
     title_overlay_mode: Optional[TitleOverlayMode] = None,
     face_tracking: bool = True,
+    active_speaker: bool = True,
     remove_silences: bool = False,
     use_whisper: bool = False,
+    subtitle_emojis: bool = True,
+    auto_broll: bool = False,
+    seamless_loop: bool = False,
     retention_bg_video: Optional[Path] = None,
     series_badge_text: str = "",
     outro_cta_text: str = "",
@@ -794,6 +959,14 @@ def render_tiktok_clip(
         except Exception:
             pass
 
+    if seamless_loop:
+        active_end = _detect_trailing_speech_end(
+            video_path=active_src,
+            clip_start=active_start,
+            clip_end=active_end,
+            segments=active_segments,
+        )
+
     raw_duration = max(4.0, active_end - active_start)
     final_duration = round(raw_duration / effective_speed, 2)
 
@@ -857,6 +1030,7 @@ def render_tiktok_clip(
                 watermark_text=watermark_text,
                 output_ass=work_dir / f"{output_mp4.stem}.ass",
                 has_series_badge=has_series_badge,
+                subtitle_emojis=subtitle_emojis,
             )
         else:
             caption_concat_file, hook_overlay, watermark_png = _build_concat_caption_stream(
@@ -871,6 +1045,7 @@ def render_tiktok_clip(
                 watermark_text=watermark_text,
                 overlay_dir=work_dir / f"{output_mp4.stem}_overlays",
                 has_series_badge=has_series_badge,
+                subtitle_emojis=subtitle_emojis,
             )
 
     music_file: Optional[Path] = prepare_background_music(
@@ -889,7 +1064,7 @@ def render_tiktok_clip(
     out_w, out_h = (720, 1280) if low_mem else (1080, 1920)
     half_h = out_h // 2
 
-    # 3. Smart OpenCV Face Tracking + Auto 2-Speaker Podcast Split-Screen
+    # 3. Smart OpenCV Face Tracking + Active Speaker + Auto 2-Speaker Podcast Split-Screen
     face_track = None
     if framing_mode == "auto_9_16" and face_tracking:
         try:
@@ -900,11 +1075,34 @@ def render_tiktok_clip(
                 clip_start=active_start,
                 clip_end=active_end,
                 allow_auto_split=True,
+                active_speaker=active_speaker,
             )
         except Exception:
             face_track = None
 
+    # 3b. Optional Auto B-Roll Cutaways (anti-ennui visual pacing on talking-head clips)
+    broll_overlays: List[Tuple[Path, float, float]] = []
     has_retention_bg = retention_bg_video is not None and retention_bg_video.exists()
+    if auto_broll and not low_mem and not has_retention_bg:
+        try:
+            from services.broll_inserter import prepare_auto_broll_overlays
+
+            clip_transcript = " ".join(
+                s.text
+                for s in active_segments
+                if s.text.strip() and s.end > active_start and s.start < active_end
+            )
+            broll_overlays = prepare_auto_broll_overlays(
+                title=clip_title or hook_text,
+                transcript_text=clip_transcript,
+                clip_duration=final_duration,
+                work_dir=work_dir,
+                out_w=out_w,
+                out_h=out_h,
+                clip_tag=output_mp4.stem,
+            )
+        except Exception:
+            broll_overlays = []
 
     if has_retention_bg:
         # 50/50 Split-Screen Retention layout: Top = Face-tracked podcast/video, Bottom = Satisfying gameplay loop
@@ -930,9 +1128,9 @@ def render_tiktok_clip(
         rx = face_track.right_face_norm if (face_track and face_track.mode == "two_face_split") else 0.72
         base_filter = (
             "[0:v]split=2[top][bot];"
-            f"[top]crop='min(iw,ih*{out_w}/{half_h})':ih:'clip(iw*{lx:.3f}-ow/2,0,iw-ow)':0,scale={out_w}:{half_h}[topc];"
-            f"[bot]crop='min(iw,ih*{out_w}/{half_h})':ih:'clip(iw*{rx:.3f}-ow/2,0,iw-ow)':0,scale={out_w}:{half_h}[botc];"
-            "[topc][botc]vstack=inputs=2[vbase]"
+            f"[top]crop='min(iw,ih*{out_w}/{half_h})':ih:'clip(iw*{lx:.3f}-ow/2,0,iw-ow)':0,scale={out_w}:{half_h}:flags=lanczos[topc];"
+            f"[bot]crop='min(iw,ih*{out_w}/{half_h})':ih:'clip(iw*{rx:.3f}-ow/2,0,iw-ow)':0,scale={out_w}:{half_h}:flags=lanczos[botc];"
+            f"[topc][botc]vstack=inputs=2,drawbox=x=0:y={half_h - 2}:w={out_w}:h=4:color=0xFE2C55@0.85:t=fill[vbase]"
         )
     else:
         if face_track and face_track.mode == "single_track":
@@ -1003,6 +1201,13 @@ def render_tiktok_clip(
         series_badge_input_idx = next_input_idx
         next_input_idx += 1
 
+    broll_inputs: List[Tuple[int, float, float]] = []
+    for b_mp4, b_s, b_e in broll_overlays:
+        if b_mp4.exists():
+            cmd.extend(["-i", str(b_mp4)])
+            broll_inputs.append((next_input_idx, b_s, b_e))
+            next_input_idx += 1
+
     outro_cta_input_idx: Optional[int] = None
     if outro_cta_png is not None and outro_cta_png.exists():
         cmd.extend(["-loop", "1", "-i", str(outro_cta_png)])
@@ -1010,7 +1215,25 @@ def render_tiktok_clip(
         next_input_idx += 1
 
     filter_parts = [base_filter]
-    filter_parts.append(f"[vbase]{','.join(post_steps)}[v0]")
+    # Apply B-Roll BEFORE ASS/PIL subtitles so captions & watermark stay 100% crisp over B-roll!
+    if broll_inputs:
+        filter_parts.append(f"[vbase]setpts={pts_factor}*PTS,fps=30[v_pre_br]")
+        br_cur = "v_pre_br"
+        for b_i, (in_idx, b_s, b_e) in enumerate(broll_inputs):
+            filter_parts.append(
+                f"[{in_idx}:v]scale={out_w}:{out_h},fps=30,setpts=PTS-STARTPTS+{b_s:.2f}/TB[br{b_i}]"
+            )
+            nxt = f"v_br{b_i}"
+            filter_parts.append(
+                f"[{br_cur}][br{b_i}]overlay=0:0:enable='between(t,{b_s:.2f},{b_e:.2f})':eof_action=pass[{nxt}]"
+            )
+            br_cur = nxt
+        if ass_path is not None:
+            filter_parts.append(f"[{br_cur}]ass='{_escape_ffmpeg_path(ass_path)}'[v0]")
+        else:
+            filter_parts.append(f"[{br_cur}]null[v0]")
+    else:
+        filter_parts.append(f"[vbase]{','.join(post_steps)}[v0]")
     last_label = "v0"
 
     if caption_stream_idx is not None:
@@ -1084,26 +1307,33 @@ def render_tiktok_clip(
 
     if music_input_idx is not None:
         vol = max(0.05, min(0.6, music_volume))
-        fade_out_start = max(0.5, final_duration - 0.8)
+        fade_in_d = 0.06 if seamless_loop else 0.15
+        fade_out_d = 0.10 if seamless_loop else 0.80
+        fade_out_start = max(0.4, final_duration - fade_out_d)
         if not has_src_audio:
             filter_parts.append(
-                f"[{music_input_idx}:a]volume={max(vol, 0.35):.3f},afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_start:.2f}:d=0.8[aout]"
+                f"[{music_input_idx}:a]volume={max(vol, 0.35):.3f},afade=t=in:st=0:d={fade_in_d:.2f},afade=t=out:st={fade_out_start:.2f}:d={fade_out_d:.2f}[aout]"
             )
         elif music_auto_duck:
             filter_parts.append(
                 f"[0:a]{voice_filter},asplit=2[voice_main][voice_sc];"
-                f"[{music_input_idx}:a]volume={vol:.3f},afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_start:.2f}:d=0.8[bgm_raw];"
+                f"[{music_input_idx}:a]volume={vol:.3f},afade=t=in:st=0:d={fade_in_d:.2f},afade=t=out:st={fade_out_start:.2f}:d={fade_out_d:.2f}[bgm_raw];"
                 f"[bgm_raw][voice_sc]sidechaincompress=threshold=0.025:ratio=6:attack=18:release=260[bgm_ducked];"
                 f"[voice_main][bgm_ducked]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
             )
         else:
             filter_parts.append(
                 f"[0:a]{voice_filter}[voice_main];"
-                f"[{music_input_idx}:a]volume={vol:.3f},afade=t=in:st=0:d=0.15,afade=t=out:st={fade_out_start:.2f}:d=0.8[bgm];"
+                f"[{music_input_idx}:a]volume={vol:.3f},afade=t=in:st=0:d={fade_in_d:.2f},afade=t=out:st={fade_out_start:.2f}:d={fade_out_d:.2f}[bgm];"
                 f"[voice_main][bgm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
             )
         cmd.extend(["-filter_complex", ";".join(filter_parts), "-map", "[vout]", "-map", "[aout]"])
     else:
+        if seamless_loop and has_src_audio:
+            fade_out_start = max(0.4, final_duration - 0.10)
+            voice_steps.append("afade=t=in:st=0:d=0.05")
+            voice_steps.append(f"afade=t=out:st={fade_out_start:.2f}:d=0.10")
+            voice_filter = ",".join(voice_steps)
         cmd.extend(["-filter_complex", ";".join(filter_parts), "-map", "[vout]", "-map", "0:a?"])
         if voice_steps and has_src_audio:
             cmd.extend(["-af", voice_filter])

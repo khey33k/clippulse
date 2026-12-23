@@ -100,8 +100,12 @@ class CreateJobRequest(BaseModel):
     music_auto_duck: bool = True
     add_sfx_hook: bool = True
     face_tracking: bool = True
+    active_speaker: bool = True
     remove_silences: bool = True
     use_whisper: bool = False
+    subtitle_emojis: bool = True
+    auto_broll: bool = False
+    seamless_loop: bool = False
     retention_bg: RetentionBgPreset = "none"
     retention_bg_url: str = ""
 
@@ -235,8 +239,12 @@ class CreateReportageSeriesRequest(BaseModel):
     watermark_text: str = "@clip.rd"
     enhance_audio: bool = True
     face_tracking: bool = True
+    active_speaker: bool = True
     remove_silences: bool = False
     use_whisper: bool = False
+    subtitle_emojis: bool = True
+    auto_broll: bool = False
+    seamless_loop: bool = False
     music_preset: MusicPreset = "none"
     music_volume: float = Field(default=0.14, ge=0.05, le=0.5)
     music_auto_duck: bool = True

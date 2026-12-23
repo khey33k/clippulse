@@ -464,6 +464,61 @@ export function ReportageSeriesPanel({
             />
           </label>
 
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/35 px-3.5 py-2.5">
+            <div>
+              <p className="text-xs font-bold text-white">Émojis IA + Active Speaker</p>
+              <p className="text-[10px] text-zinc-400">
+                Émojis karaoké &amp; suivi de l&apos;orateur
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={config.subtitleEmojis && config.activeSpeaker}
+              onChange={(e) =>
+                onChange({
+                  ...config,
+                  subtitleEmojis: e.target.checked,
+                  activeSpeaker: e.target.checked,
+                })
+              }
+              className="h-4 w-4 accent-pulse-cyan"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/35 px-3.5 py-2.5">
+            <div>
+              <p className="text-xs font-bold text-white">Auto B-Roll IA (anti-ennui)</p>
+              <p className="text-[10px] text-zinc-400">
+                Plans d&apos;illustration 2s sur les longs récits
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={config.autoBroll}
+              onChange={(e) =>
+                onChange({ ...config, autoBroll: e.target.checked })
+              }
+              className="h-4 w-4 accent-pulse-pink"
+            />
+          </label>
+
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-2xl border border-white/10 bg-black/35 px-3.5 py-2.5">
+            <div>
+              <p className="text-xs font-bold text-white">Boucle Infinie (Loop)</p>
+              <p className="text-[10px] text-zinc-400">
+                Coupe fin propre pour booster les relectures
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={config.seamlessLoop}
+              onChange={(e) =>
+                onChange({ ...config, seamlessLoop: e.target.checked })
+              }
+              className="h-4 w-4 accent-pulse-cyan"
+            />
+          </label>
+
           <label className="flex cursor-pointer items-center justify-between gap-2 rounded-2xl border border-pulse-violet/35 bg-pulse-violet/10 px-3.5 py-2.5">
             <div className="flex items-center gap-2">
               <CalendarClock className="h-4 w-4 shrink-0 text-pulse-cyan" />
