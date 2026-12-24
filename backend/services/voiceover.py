@@ -1,38 +1,60 @@
 import asyncio
+import base64
+import os
 import re
 import shutil
 import subprocess
+import threading
+import time
+import wave
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
+
+import httpx
 
 from models import TranscriptSegment
 
+# Upgraded 2025/2026 voices:
+# 1) Primary (when GEMINI_API_KEY is present): Gemini 2.5 Flash Preview TTS — studio human prosody!
+# 2) Fallback (0 € no-key): Microsoft Edge Multilingual Neural voices (much warmer than old HenriNeural)
 FRENCH_VOICES: Dict[str, Dict[str, str]] = {
     "henri": {
-        "id": "fr-FR-HenriNeural",
+        "id": "fr-FR-RemyMultilingualNeural",
+        "gemini_voice": "Charon",
         "label": "Henri • Grave & Captivant",
         "style": "Storytelling, mystères, PNL, cinéma",
     },
     "remy": {
         "id": "fr-FR-RemyMultilingualNeural",
+        "gemini_voice": "Fenrir",
         "label": "Rémy • Dynamique TikTok",
         "style": "Rap, business, anecdotes rythmées",
     },
     "denise": {
-        "id": "fr-FR-DeniseNeural",
+        "id": "fr-FR-VivienneMultilingualNeural",
+        "gemini_voice": "Aoede",
         "label": "Denise • Claire & Moderne",
         "style": "Faits divers, psycho, culture",
     },
     "vivienne": {
         "id": "fr-FR-VivienneMultilingualNeural",
+        "gemini_voice": "Kore",
         "label": "Vivienne • Expressive",
         "style": "Histoires virales, twists",
     },
 }
 
+_GEMINI_TTS_LOCK = threading.Lock()
+_GEMINI_TTS_LAST_TS = 0.0
+_GEMINI_TTS_EXHAUSTED_UNTIL = 0.0
+
 
 def resolve_voice_id(voice_key: str) -> str:
     return FRENCH_VOICES.get(voice_key, FRENCH_VOICES["henri"])["id"]
+
+
+def resolve_gemini_voice(voice_key: str) -> str:
+    return FRENCH_VOICES.get(voice_key, FRENCH_VOICES["henri"])["gemini_voice"]
 
 
 def probe_audio_duration(audio_path: Path) -> float:
@@ -80,6 +102,119 @@ def probe_audio_duration(audio_path: Path) -> float:
     return 4.0
 
 
+def _try_gemini_tts(
+    text: str,
+    voice_key: str,
+    speed_multiplier: float,
+    out_mp3: Path,
+) -> bool:
+    """
+    Synthesizes ultra-natural, human-grade French storytelling narration using
+    Gemini 2.5 Flash Preview TTS (real breathing, warm tone, zero robotic cadence).
+    """
+    global _GEMINI_TTS_LAST_TS, _GEMINI_TTS_EXHAUSTED_UNTIL
+
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or time.time() < _GEMINI_TTS_EXHAUSTED_UNTIL:
+        return False
+
+    gemini_voice = resolve_gemini_voice(voice_key)
+    style_hint = (
+        "Lis exactement ce texte en français avec une voix humaine naturelle, chaleureuse, "
+        "posée et captivante de narrateur documentaire TikTok (sans rien ajouter, sans commentaire) :\n"
+    )
+
+    with _GEMINI_TTS_LOCK:
+        # Gentle spacing to avoid burst 429 when multiple scenes run in parallel
+        gap = time.time() - _GEMINI_TTS_LAST_TS
+        if gap < 0.75:
+            time.sleep(0.75 - gap)
+        _GEMINI_TTS_LAST_TS = time.time()
+
+    try:
+        with httpx.Client(timeout=28.0) as client:
+            r = client.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={api_key}",
+                json={
+                    "contents": [{"parts": [{"text": f"{style_hint}{text}"}]}],
+                    "generationConfig": {
+                        "responseModalities": ["AUDIO"],
+                        "speechConfig": {
+                            "voiceConfig": {
+                                "prebuiltVoiceConfig": {"voiceName": gemini_voice}
+                            }
+                        },
+                    },
+                },
+            )
+        if r.status_code == 429:
+            _GEMINI_TTS_EXHAUSTED_UNTIL = time.time() + 120.0
+            return False
+        if r.status_code != 200:
+            return False
+
+        parts = r.json().get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        inline = next((p.get("inlineData") for p in parts if p.get("inlineData")), None)
+        if not inline or not inline.get("data"):
+            return False
+
+        pcm_bytes = base64.b64decode(inline["data"])
+        if len(pcm_bytes) < 2000:
+            return False
+
+        mime = str(inline.get("mimeType") or "")
+        sr_m = re.search(r"rate=(\d+)", mime)
+        sr = int(sr_m.group(1)) if sr_m else 24000
+
+        raw_wav = out_mp3.with_suffix(".gem.wav")
+        with wave.open(str(raw_wav), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm_bytes)
+
+        ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+        # Trim leading/trailing dead air + warm broadcast vocal polish + gentle pacing
+        tempo = max(0.92, min(1.16, float(speed_multiplier)))
+        af_parts = [
+            "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB",
+            "areverse,silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB,areverse",
+            "highpass=f=75",
+            "equalizer=f=180:width_type=o:width=1.2:g=2.0",
+            "equalizer=f=3200:width_type=o:width=1.2:g=1.8",
+        ]
+        if abs(tempo - 1.0) >= 0.02:
+            af_parts.append(f"atempo={tempo:.2f}")
+        af_parts.append("aresample=44100")
+
+        res = subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-i",
+                str(raw_wav),
+                "-af",
+                ",".join(af_parts),
+                "-ar",
+                "44100",
+                "-ac",
+                "2",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "192k",
+                str(out_mp3),
+            ],
+            capture_output=True,
+            check=False,
+            timeout=25,
+        )
+        raw_wav.unlink(missing_ok=True)
+        return res.returncode == 0 and out_mp3.exists() and out_mp3.stat().st_size > 1500
+    except Exception:
+        return False
+
+
 async def _edge_tts_generate(
     text: str, voice_id: str, rate_str: str, out_mp3: Path
 ) -> List[TranscriptSegment]:
@@ -118,7 +253,7 @@ def _fallback_macos_say(text: str, out_mp3: Path) -> List[TranscriptSegment]:
     if say_bin:
         for mac_voice in ("Thomas", "Amelie", "Audrey", None):
             aiff_path.unlink(missing_ok=True)
-            say_cmd = [say_bin, "-r", "195", "-o", str(aiff_path), text]
+            say_cmd = [say_bin, "-r", "185", "-o", str(aiff_path), text]
             if mac_voice:
                 say_cmd[1:1] = ["-v", mac_voice]
             try:
@@ -166,24 +301,36 @@ def _fallback_macos_say(text: str, out_mp3: Path) -> List[TranscriptSegment]:
             timeout=25,
         )
 
-    dur = probe_audio_duration(out_mp3)
+    return _build_weighted_word_timings(text, probe_audio_duration(out_mp3))
+
+
+def _build_weighted_word_timings(text: str, duration: float) -> List[TranscriptSegment]:
+    """Builds natural speech-weighted word timings (respecting punctuation pauses)."""
     words = [w for w in re.findall(r"\S+", text) if w]
     if not words:
         return []
-    total_chars = sum(max(1, len(w)) for w in words)
-    segs: List[TranscriptSegment] = []
-    cursor = 0.05
-    usable = max(0.4, dur - 0.1)
+    weights: List[float] = []
     for w in words:
-        w_dur = usable * (max(1, len(w)) / total_chars)
+        base = max(2.0, float(len(re.sub(r"[^\w]", "", w))))
+        if w.endswith((".", "!", "?", "…")):
+            base += 4.5
+        elif w.endswith((",", ";", ":")):
+            base += 2.2
+        weights.append(base)
+    total_w = sum(weights) or 1.0
+    cursor = 0.04
+    usable = max(0.35, duration - 0.08)
+    segs: List[TranscriptSegment] = []
+    for w, wt in zip(words, weights):
+        d = usable * (wt / total_w)
         segs.append(
             TranscriptSegment(
                 start=round(cursor, 3),
-                end=round(cursor + w_dur, 3),
+                end=round(cursor + d, 3),
                 text=w,
             )
         )
-        cursor += w_dur
+        cursor += d
     return segs
 
 
@@ -224,7 +371,6 @@ def _group_words_to_phrases(
             )
         )
 
-    # Strictly clamp consecutive phrases
     for i in range(len(phrases) - 1):
         if phrases[i].end > phrases[i + 1].start:
             phrases[i].end = max(phrases[i].start + 0.08, phrases[i + 1].start - 0.01)
@@ -239,46 +385,42 @@ def synthesize_french_voiceover(
     speed_multiplier: float = 1.05,
 ) -> Tuple[Path, float, List[TranscriptSegment]]:
     """
-    Synthesizes studio-grade French neural voiceover with millisecond-synced
-    caption phrases using Microsoft Edge Neural TTS (0€, no API key).
-    Falls back gracefully to macOS native speech if offline.
+    Synthesizes human-grade French narration:
+    1. Gemini 2.5 Flash Preview TTS (studio-natural human breathing & intonation, 0 €)
+    2. Microsoft Edge Multilingual Neural TTS fallback (natural rate, zero robotic speedup)
+    3. macOS native speech offline fallback
     """
     clean_text = re.sub(r"\s+", " ", text).strip()
     if not clean_text:
         clean_text = "Regarde bien ce qui va se passer."
 
     out_mp3.parent.mkdir(parents=True, exist_ok=True)
-    voice_id = resolve_voice_id(voice_key)
-    pct = int(round((speed_multiplier - 1.0) * 100))
-    # Default slightly punchy TikTok narration (+6% to +16%)
-    pct = max(-10, min(28, pct + 6))
-    rate_str = f"{pct:+d}%"
-
     word_segs: List[TranscriptSegment] = []
-    try:
-        word_segs = asyncio.run(
-            asyncio.wait_for(
-                _edge_tts_generate(clean_text, voice_id, rate_str, out_mp3),
-                timeout=25.0,
+
+    # 1. Primary: Gemini 2.5 Flash human narrator
+    used_gemini = _try_gemini_tts(clean_text, voice_key, speed_multiplier, out_mp3)
+
+    if not used_gemini:
+        # 2. Fallback: Edge Multilingual Neural at natural cadence (no robotic +11% speedup)
+        voice_id = resolve_voice_id(voice_key)
+        pct = max(-6, min(12, int(round((speed_multiplier - 1.0) * 100))))
+        rate_str = f"{pct:+d}%"
+        try:
+            word_segs = asyncio.run(
+                asyncio.wait_for(
+                    _edge_tts_generate(clean_text, voice_id, rate_str, out_mp3),
+                    timeout=25.0,
+                )
             )
-        )
-        if not out_mp3.exists() or out_mp3.stat().st_size < 1000:
-            raise RuntimeError("Empty edge-tts output")
-    except Exception:
-        out_mp3.unlink(missing_ok=True)
-        word_segs = _fallback_macos_say(clean_text, out_mp3)
+            if not out_mp3.exists() or out_mp3.stat().st_size < 1000:
+                raise RuntimeError("Empty edge-tts output")
+        except Exception:
+            out_mp3.unlink(missing_ok=True)
+            word_segs = _fallback_macos_say(clean_text, out_mp3)
 
     duration = probe_audio_duration(out_mp3)
     if not word_segs:
-        # Build proportional timing if provider omitted WordBoundary chunks
-        words = re.findall(r"\S+", clean_text)
-        total_chars = sum(max(1, len(w)) for w in words) or 1
-        cur = 0.05
-        usable = max(0.3, duration - 0.1)
-        for w in words:
-            d = usable * (max(1, len(w)) / total_chars)
-            word_segs.append(TranscriptSegment(start=round(cur, 3), end=round(cur + d, 3), text=w))
-            cur += d
+        word_segs = _build_weighted_word_timings(clean_text, duration)
 
     phrases = _group_words_to_phrases(word_segs)
     return out_mp3, duration, phrases
