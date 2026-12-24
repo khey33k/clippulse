@@ -60,7 +60,7 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
   pacingSpeed: 1.05,
   addHookBanner: true,
   titleOverlayMode: "hook_3s",
-  watermarkText: "@clip.rd",
+  watermarkText: "@clip.rd54",
   autoZoom: true,
   enhanceAudio: true,
   targetPlatform: "tiktok",
@@ -208,7 +208,7 @@ const DEFAULT_REPORTAGE_CONFIG: ReportageSeriesConfig = {
   titleOverlayMode: "full_video",
   showPartBadge: true,
   showNextPartCta: true,
-  watermarkText: "@clip.rd",
+  watermarkText: "@clip.rd54",
   enhanceAudio: true,
   faceTracking: true,
   activeSpeaker: true,
@@ -362,6 +362,10 @@ export default function App() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }, [activeTab]);
 
   useEffect(() => {
     try {
@@ -891,7 +895,7 @@ export default function App() {
         <main className="mx-auto max-w-2xl px-4 pb-28 pt-4 sm:px-6 lg:max-w-7xl lg:px-8 lg:pb-12 lg:pt-8">
           <IphoneInstallBanner />
 
-          <div key={activeTab} className="animate-fade-up">
+          <div key={activeTab} className="animate-fade-in">
             {activeTab === "create" && (
               <CreateView
                 montageMode={montageMode}

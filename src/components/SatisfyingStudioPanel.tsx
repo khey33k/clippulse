@@ -367,19 +367,23 @@ export function SatisfyingStudioPanel({
 
   return (
     <div className="space-y-5">
-      {/* 1-Click Viral Templates */}
-      <div className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto pb-1">
+      {/* 1-Click Viral Templates (clean responsive grid, zero clipping) */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {SAT_TEMPLATES.map((tpl) => (
           <button
             key={tpl.id}
             type="button"
             onClick={() => onChange({ ...config, ...tpl.patch })}
-            className="flex shrink-0 snap-start items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-2 text-left transition hover:border-pulse-cyan/40 hover:bg-white/[0.08] active:scale-95"
+            className="flex items-start gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-left transition hover:border-pulse-cyan/40 hover:bg-white/[0.08] active:scale-[0.98]"
           >
-            <Zap className="h-3.5 w-3.5 text-amber-400" />
-            <div>
-              <p className="text-xs font-bold text-white">{tpl.label}</p>
-              <p className="text-[10px] text-zinc-400">{tpl.badge}</p>
+            <Zap className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold leading-snug text-white">
+                {tpl.label}
+              </p>
+              <p className="mt-0.5 text-[10px] leading-tight text-zinc-400">
+                {tpl.badge}
+              </p>
             </div>
           </button>
         ))}
@@ -748,7 +752,7 @@ export function SatisfyingStudioPanel({
             <Sparkles className="h-3.5 w-3.5 text-pulse-pink" />
             Variante &amp; Géométrie des Arcs (6 styles viraux)
           </p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {SPIRAL_STYLES.map((st) => {
               const active = config.spiralStyle === st.id;
               return (
@@ -756,7 +760,7 @@ export function SatisfyingStudioPanel({
                   key={st.id}
                   type="button"
                   onClick={() => onChange({ ...config, spiralStyle: st.id })}
-                  className={`group relative flex items-center gap-2.5 rounded-2xl border p-3 text-left transition active:scale-[0.98] ${
+                  className={`group relative flex items-center gap-3 rounded-2xl border p-3 text-left transition active:scale-[0.98] ${
                     active
                       ? "border-pulse-pink/80 bg-gradient-to-br from-pulse-pink/15 via-pulse-violet/10 to-pulse-cyan/10 shadow-[0_0_20px_rgba(254,44,85,0.16)]"
                       : "border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
@@ -764,13 +768,13 @@ export function SatisfyingStudioPanel({
                 >
                   <VariantGlyph id={st.id} active={active} />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <p className="truncate text-xs font-extrabold text-white">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-xs font-extrabold text-white">
                         {st.label}
                       </p>
                       {st.badge && (
                         <span
-                          className={`rounded-full px-1.5 py-0.5 text-[8px] font-black uppercase ${
+                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[8px] font-black uppercase ${
                             active
                               ? "bg-pulse-cyan text-black"
                               : "bg-white/10 text-zinc-300"
@@ -780,7 +784,7 @@ export function SatisfyingStudioPanel({
                         </span>
                       )}
                     </div>
-                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-zinc-400">
+                    <p className="mt-0.5 text-[10px] leading-snug text-zinc-400">
                       {st.desc}
                     </p>
                   </div>

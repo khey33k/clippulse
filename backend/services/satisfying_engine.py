@@ -910,66 +910,66 @@ def render_satisfying_ring_video(
 
     polygon_sides = 0
     if spiral_style == "pulse_rings":
-        # Classic ultra-clean circular neon rings with generous dark spacing & thick bright arcs!
-        ring_step = 13.5 * scale
+        # Classic ultra-clean circular neon rings — calm, hypnotic rotation!
+        ring_step = 14.5 * scale
         zig_amp_base = 0.0
         zig_freq = 0
         ring_base_thick = max(2, int(round(3.4 * scale)))
         n_arms = 1
         base_gap_arc = 1.25
-        twist_base = 0.065
-        base_omega = 1.45
+        twist_base = 0.055
+        base_omega = 0.55
     elif spiral_style == "double_helix":
-        # Crisp circular neon rings spinning alternately clockwise / counter-clockwise!
-        ring_step = 10.5 * scale
+        # Crisp circular neon rings spinning gently in alternating directions!
+        ring_step = 11.5 * scale
         zig_amp_base = 0.0
         zig_freq = 0
         ring_base_thick = max(2, int(round(2.7 * scale)))
         n_arms = 2
         base_gap_arc = 1.05
-        twist_base = 0.055
-        base_omega = 1.38
+        twist_base = 0.048
+        base_omega = 0.52
     elif spiral_style == "neon_hexagon":
-        # Geometric glowing neon hexagons rotating with 1 open side!
-        ring_step = 14.2 * scale
+        # Geometric glowing neon hexagons rotating smoothly with 1 open side!
+        ring_step = 15.0 * scale
         zig_amp_base = 0.0
         zig_freq = 0
         polygon_sides = 6
         ring_base_thick = max(2, int(round(3.2 * scale)))
         n_arms = 1
         base_gap_arc = 1.18
-        twist_base = 0.075
-        base_omega = 1.35
+        twist_base = 0.060
+        base_omega = 0.50
     elif spiral_style == "twin_balls":
-        # 2 glowing comet balls (Cyan vs Gold) racing through crisp neon rings!
-        ring_step = 12.2 * scale
+        # 2 glowing comet balls (Cyan vs Gold) racing smoothly through crisp neon rings!
+        ring_step = 13.0 * scale
         zig_amp_base = 0.0
         zig_freq = 0
         ring_base_thick = max(2, int(round(3.0 * scale)))
         n_arms = 2
         base_gap_arc = 1.12
-        twist_base = 0.058
-        base_omega = 1.42
+        twist_base = 0.050
+        base_omega = 0.54
     elif spiral_style == "gravity_grow":
         # Ball grows larger on every bounce inside thick crisp neon rings!
-        ring_step = 14.0 * scale
+        ring_step = 14.5 * scale
         zig_amp_base = 0.0
         zig_freq = 0
         ring_base_thick = max(2, int(round(3.4 * scale)))
         n_arms = 1
         base_gap_arc = 1.32
-        twist_base = 0.062
-        base_omega = 1.36
+        twist_base = 0.052
+        base_omega = 0.52
     else:
-        # @lecomparo crisp individual concentric zigzag rings — amp < 22% of ring_step so EVERY ring is distinct!
-        ring_step = 8.8 * scale
-        zig_amp_base = 1.75 * scale
+        # @lecomparo crisp individual concentric zigzag rings — calm hypnotic speed!
+        ring_step = 9.5 * scale
+        zig_amp_base = 1.65 * scale
         zig_freq = 72
         ring_base_thick = max(2, int(round(1.9 * scale)))
         n_arms = 2
         base_gap_arc = 1.08
-        twist_base = 0.048
-        base_omega = 1.32
+        twist_base = 0.042
+        base_omega = 0.50
 
     arm_span = (2.0 * np.pi) / float(n_arms)
     max_visible_rings = int((max_screen_r - r_arena) / max(3.0, ring_step)) + 4
@@ -1035,15 +1035,15 @@ def render_satisfying_ring_video(
         return (rot_a + idx_c * tw + float(ring_jitter[idx_c])) % (2.0 * np.pi)
 
     ball_r = 10.5 * scale
-    bx, by = float(cx) + 18.0 * scale, float(cy) - 48.0 * scale
-    vx, vy = 340.0 * scale, -190.0 * scale
-    gravity = 960.0 * scale
+    bx, by = float(cx) + 18.0 * scale, float(cy) - 42.0 * scale
+    vx, vy = 220.0 * scale, -135.0 * scale
+    gravity = 520.0 * scale
     trail: List[Tuple[float, float]] = []
 
     # Second comet ball state for the `twin_balls` Duel variant!
     is_twin = spiral_style == "twin_balls"
     bx2, by2 = float(cx) - 24.0 * scale, float(cy) + 34.0 * scale
-    vx2, vy2 = -325.0 * scale, -210.0 * scale
+    vx2, vy2 = -215.0 * scale, -145.0 * scale
     trail2: List[Tuple[float, float]] = []
 
     # Growing ball state for the `gravity_grow` variant!
@@ -1052,10 +1052,10 @@ def render_satisfying_ring_video(
     impact_ripples: List[List[float]] = []  # [x, y, radius, alpha, r, g, b]
 
     broken_rings = 0
-    broken_smooth = 0.0
+    visual_ring_pos = 0.0  # Decoupled silky visual ring scroll (<= 5 rings/sec -> ZERO strobe/headache!)
     broken_frac = 0.0
     rot_angle = 0.0
-    hit_flash = 0.0  # flashes innermost ring bright white on solid bounce!
+    hit_flash = 0.0  # gentle inner ring glow pulse on solid bounce!
     clarity_env = np.zeros(n_frames, dtype=np.float32)
     bounce_env = np.zeros(n_frames, dtype=np.float32)
     suspense_env = np.zeros(n_frames, dtype=np.float32)
@@ -1169,11 +1169,11 @@ def render_satisfying_ring_video(
                 want_clear_phase = in_final_smash or (not in_pre_finale_suspense and cycle_pos >= 0.48)
                 suspense_env[fi] = 1.0 if in_pre_finale_suspense else 0.0
 
-                # Inner arena, zigzag ribs, rotation & gap ALL react smoothly to BASS + VOICE!
-                cur_r_arena = r_arena + (bass * 7.5 + vocal * 2.0) * scale
-                cur_zig_amp = zig_amp_base * (0.85 + 0.30 * bass + 0.22 * vocal)
-                cur_twist = twist_base * (1.0 + 0.12 * math.sin(t * 0.65) + 0.08 * vocal)
-                omega_mul = (0.78 + 0.30 * vocal + 0.20 * bass) * (0.58 if in_pre_finale_suspense else 1.0)
+                # Inner arena, zigzag ribs, rotation & gap react gently (calm & hypnotic, ZERO dizziness!)
+                cur_r_arena = r_arena + (bass * 3.5 + vocal * 1.2) * scale
+                cur_zig_amp = zig_amp_base * (0.90 + 0.18 * bass + 0.12 * vocal)
+                cur_twist = twist_base * (1.0 + 0.06 * math.sin(t * 0.45))
+                omega_mul = (0.88 + 0.18 * vocal + 0.12 * bass) * (0.65 if in_pre_finale_suspense else 1.0)
                 rot_angle = (rot_angle + dt * base_omega * omega_mul) % (2.0 * np.pi)
 
                 if in_pre_finale_suspense:
@@ -1188,32 +1188,30 @@ def render_satisfying_ring_video(
                 rings_left = max(0.0, float(total_rings) - broken_frac)
                 steady_hole_rate = rings_left / clear_time_left
 
-                # Bass/beat micro-impulse inside the arena
+                # Bass/beat gentle micro-impulse inside the arena
                 if is_beat and not want_clear_phase and not in_pre_finale_suspense:
-                    vx *= 1.05
-                    vy -= (42.0 + 36.0 * bass) * scale
+                    vx *= 1.02
+                    vy -= (22.0 + 18.0 * bass) * scale
 
                 frame_in_hole = False
-                max_hole_reach = cur_r_arena + 52.0 * scale
+                max_hole_reach = cur_r_arena + 42.0 * scale
                 prev_broken_frame = broken_rings
                 omega_cur = base_omega * omega_mul
-                target_r = cur_r_arena + 14.0 * scale
+                target_r = cur_r_arena + 12.0 * scale
 
                 for _ in range(4):
+                    vis_inner_idx = int(visual_ring_pos)
                     if want_clear_phase:
-                        # Recompute the spiral tunnel's live center INSIDE the substep so the ball
-                        # surfs smoothly along the curving spiral opening as rings break!
-                        inner_wall_rot = _ring_base_angle(broken_rings, rot_angle, cur_twist)
+                        # Gently glide into the calm rotating opening (using visual ring angle -> ZERO whipping!)
+                        inner_wall_rot = _ring_base_angle(vis_inner_idx, rot_angle, cur_twist)
                         gap_center_ang = (inner_wall_rot + cur_gap_arc * 0.5) % (2.0 * np.pi)
                         hole_tx = cx + math.cos(gap_center_ang) * target_r
                         hole_ty = cy + math.sin(gap_center_ang) * target_r
-                        # Include the spiral's angular advance from ring breaking!
-                        omega_tunnel = omega_cur + steady_hole_rate * cur_twist * 0.75
-                        v_hole_x = -math.sin(gap_center_ang) * omega_tunnel * target_r
-                        v_hole_y = math.cos(gap_center_ang) * omega_tunnel * target_r
-                        des_vx = (hole_tx - bx) * 14.0 + v_hole_x
-                        des_vy = (hole_ty - by) * 14.0 + v_hole_y
-                        blend = min(1.0, 22.0 * sub_dt)
+                        v_hole_x = -math.sin(gap_center_ang) * omega_cur * target_r
+                        v_hole_y = math.cos(gap_center_ang) * omega_cur * target_r
+                        des_vx = (hole_tx - bx) * 6.5 + v_hole_x
+                        des_vy = (hole_ty - by) * 6.5 + v_hole_y
+                        blend = min(1.0, 9.0 * sub_dt)
                         vx += (des_vx - vx) * blend
                         vy += (des_vy - vy) * blend
                     else:
@@ -1228,31 +1226,33 @@ def render_satisfying_ring_video(
                     if dist >= cur_r_arena - ball_r and dist > 1e-4:
                         nx, ny = rx / dist, ry / dist
                         hit_theta = math.atan2(ry, rx) % (2.0 * np.pi)
-                        wall_rot = _ring_base_angle(broken_rings, rot_angle, cur_twist)
+                        wall_rot = _ring_base_angle(vis_inner_idx, rot_angle, cur_twist)
                         rel_a = (hit_theta - wall_rot) % arm_span
                         physically_in_gap = rel_a < cur_gap_arc
 
                         if physically_in_gap and want_clear_phase:
                             # BALL IS PHYSICALLY INSIDE THE RING'S OPEN HOLE -> BREAK RINGS + CRYSTAL CLEAR AUDIO!
                             frame_in_hole = True
-                            audio_boost = 0.92 + 0.16 * vocal + 0.14 * bass
+                            # Smooth visual ring glide capped at 4.8 rings/sec (ZERO strobe, silky ASMR!)
+                            visual_ring_pos += 4.8 * sub_dt
+                            audio_boost = 0.94 + 0.12 * vocal + 0.10 * bass
                             shred_step = steady_hole_rate * audio_boost * sub_dt
                             max_cap = float(total_rings - 4) if not in_final_smash else float(total_rings)
                             broken_frac = min(max_cap, broken_frac + shred_step)
                             new_broken = int(broken_frac)
                             if new_broken > broken_rings:
                                 broken_rings = new_broken
-                                active_col = ring_colors[min(total_rings - 1, broken_rings)]
-                                if rng.random() < 0.25:
-                                    tick_events.append((t, 0.60 + 0.28 * max(bass, vocal), tick_counter))
+                                active_col = ring_colors[min(total_rings - 1, int(visual_ring_pos))]
+                                if rng.random() < 0.22:
+                                    tick_events.append((t, 0.55 + 0.25 * max(bass, vocal), tick_counter))
                                     tick_counter += 1
-                                    for _sp in range(3 + int(high * 3)):
-                                        ang = hit_theta + float(rng.uniform(-0.75, 0.75))
-                                        sp_v = float(rng.uniform(130.0, 380.0)) * scale
+                                    for _sp in range(2 + int(high * 2)):
+                                        ang = hit_theta + float(rng.uniform(-0.65, 0.65))
+                                        sp_v = float(rng.uniform(90.0, 240.0)) * scale
                                         sparks.append([
                                             bx, by,
                                             math.cos(ang) * sp_v, math.sin(ang) * sp_v,
-                                            0.0, float(rng.uniform(0.20, 0.42)),
+                                            0.0, float(rng.uniform(0.24, 0.45)),
                                             float(active_col[0]), float(active_col[1]), float(active_col[2]),
                                         ])
 
@@ -1261,31 +1261,31 @@ def render_satisfying_ring_video(
                                 by = cy + ny * max_hole_reach
                                 vn = vx * nx + vy * ny
                                 if vn > 0.0:
-                                    vx -= 1.45 * vn * nx
-                                    vy -= 1.45 * vn * ny
+                                    vx -= 1.35 * vn * nx
+                                    vy -= 1.35 * vn * ny
                         else:
-                            # REAL SOLID RING ARC IMPACT! ZERO rings break here — pure bounce + flash + sparks!
-                            hit_flash = 1.0
+                            # REAL SOLID RING ARC IMPACT! ZERO rings break here — calm satisfying bounce!
+                            hit_flash = 0.45
                             bx = cx + nx * (cur_r_arena - ball_r)
                             by = cy + ny * (cur_r_arena - ball_r)
                             vn = vx * nx + vy * ny
                             if vn > 0.0:
-                                bounce_mul = 1.96 + 0.10 * bass
+                                bounce_mul = 1.92 + 0.06 * bass
                                 vx -= bounce_mul * vn * nx
                                 vy -= bounce_mul * vn * ny
-                                tang = float(rng.uniform(-55.0, 55.0)) * scale
+                                tang = float(rng.uniform(-35.0, 35.0)) * scale
                                 vx += -ny * tang
                                 vy += nx * tang
                                 if len(trail) > 4:
                                     trail[:] = trail[-4:]
                             elif not want_clear_phase:
-                                # Transitioning from hole back to trapped: kick ball cleanly back inside arena
-                                vx = -nx * 460.0 * scale + (-ny) * float(rng.uniform(-160.0, 160.0)) * scale
-                                vy = -ny * 460.0 * scale + nx * float(rng.uniform(-160.0, 160.0)) * scale
+                                # Transitioning from hole back to trapped: gentle inward bounce
+                                vx = -nx * 290.0 * scale + (-ny) * float(rng.uniform(-90.0, 90.0)) * scale
+                                vy = -ny * 290.0 * scale + nx * float(rng.uniform(-90.0, 90.0)) * scale
 
                             spd = math.hypot(vx, vy)
-                            min_spd = (390.0 + 110.0 * bass + 75.0 * vocal) * scale
-                            max_spd = (720.0 + 140.0 * prog) * scale
+                            min_spd = (255.0 + 55.0 * bass) * scale
+                            max_spd = (430.0 + 60.0 * prog) * scale
                             if spd < min_spd and spd > 1e-3:
                                 vx *= min_spd / spd
                                 vy *= min_spd / spd
@@ -1387,20 +1387,20 @@ def render_satisfying_ring_video(
 
                 # Sustained clean 50/50 audio clarity (ZERO choppy micro-cuts!)
                 clarity_env[fi] = 1.0 if (frame_in_hole or (want_clear_phase and math.hypot(bx - cx, by - cy) > cur_r_arena * 0.72)) else 0.0
-                broken_smooth += (float(broken_rings) - broken_smooth) * (1.0 - math.exp(-dt / 0.08))
                 remaining = max(0, total_rings - broken_rings)
 
-                # --- REAL DISCRETE CONCENTRIC RING RENDERER (OUTER -> INNER FOR CLEAN GLOW LAYERING!) ---
-                vis_end = min(total_rings, broken_rings + max_visible_rings)
-                for ri in range(vis_end - 1, broken_rings - 1, -1):
-                    depth = float(ri) - broken_smooth
+                # --- REAL DISCRETE CONCENTRIC RING RENDERER (SILKY CALM SCROLL, ZERO STROBE!) ---
+                vis_start = int(visual_ring_pos)
+                vis_end = min(total_rings, vis_start + max_visible_rings)
+                for ri in range(vis_end - 1, vis_start - 1, -1):
+                    depth = float(ri) - visual_ring_pos
                     if depth < -0.4:
                         continue
                     rad = cur_r_arena + max(0.0, depth) * ring_step
                     if rad > max_screen_r:
                         continue
 
-                    is_inner_active = ri == broken_rings
+                    is_inner_active = ri == vis_start
                     is_near_inner = depth < 4.5
                     base_c = ring_colors[ri]
 

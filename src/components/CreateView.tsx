@@ -486,7 +486,7 @@ export function CreateView({
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-sm font-black text-white">
+                  <span className="text-xs font-black leading-tight text-white sm:text-sm">
                     {mode.title}
                   </span>
                 </div>

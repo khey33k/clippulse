@@ -130,7 +130,20 @@
   transform: scale(0.98);
 }
 
-/* Smooth 60fps micro-animations */
+/* Smooth 60fps micro-animations (opacity-only .animate-fade-in never traps position:fixed modals) */
+@keyframes fadeInOnly {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-fade-in {
+  animation: fadeInOnly 0.2s ease-out both;
+}
+
 @keyframes fadeUp {
   from {
     opacity: 0;
@@ -138,7 +151,7 @@
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 

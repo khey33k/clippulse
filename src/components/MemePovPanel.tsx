@@ -120,6 +120,13 @@ export function MemePovPanel({
       hook: "CONTRÔLE SURPRISE 💀",
       style: "drop_rage",
     },
+    {
+      category: "foot",
+      caption:
+        "quand ton equipe prend un but a la 94e minute sur un contre",
+      hook: "BUT À LA 94E MINUTE 💀",
+      style: "drop_rage",
+    },
   ]);
   const [loadingIdeas, setLoadingIdeas] = useState(false);
   const [findingAutoMedia, setFindingAutoMedia] = useState(false);

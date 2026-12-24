@@ -142,8 +142,10 @@ export function LivePhonePreview({
             iPhone 18 Pro •{" "}
             {overrideDuration
               ? `~${overrideDuration}s`
-              : `${config.minDuration}s–${config.maxDuration}s`}{" "}
-            • {config.pacingSpeed}x
+              : `${config.minDuration}s–${config.maxDuration}s`}
+            {montageMode === "best_moments" || montageMode === "reportage_series"
+              ? ` • ${config.pacingSpeed}x`
+              : ""}
           </p>
         </div>
         <button
@@ -296,9 +298,11 @@ export function LivePhonePreview({
                   </div>
                 )}
 
-                {/* Meme Caption Overlay */}
+                {/* Meme Caption Overlay (safe right margin so it never overlaps TikTok icons) */}
                 <div
-                  className={`pointer-events-none absolute inset-x-3 z-20 flex justify-center text-center ${posClass}`}
+                  className={`pointer-events-none absolute inset-x-3 z-20 flex justify-center text-center ${
+                    showSafeZone ? "pr-9" : ""
+                  } ${posClass}`}
                 >
                   {memeConfig.textStyle === "white_box" ? (
                     <span className="inline-block rounded-lg bg-white/95 px-2.5 py-1 text-[12px] font-extrabold leading-snug text-zinc-950 shadow-lg">

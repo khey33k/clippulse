@@ -709,8 +709,8 @@ export function ClipsView({
                 : "hover:border-white/20"
             }`}
           >
-            <div className="flex gap-3.5 p-4">
-              <div className="relative aspect-[9/16] w-28 shrink-0 overflow-hidden rounded-2xl bg-black ring-1 ring-white/10">
+            <div className="flex items-start gap-3 p-3.5">
+              <div className="relative aspect-[9/16] w-24 shrink-0 self-start overflow-hidden rounded-2xl bg-black ring-1 ring-white/10 sm:w-28">
                 <button
                   type="button"
                   onClick={() => setSelectedClip(clip)}
@@ -791,23 +791,23 @@ export function ClipsView({
                         </span>
                       )}
                       {clip.montageMode === "satisfying_ball" && (
-                        <span className="rounded-full bg-cyan-500/25 px-2 py-0.5 text-[9px] font-bold text-cyan-200">
-                          Balle Satisfaisante
+                        <span className="whitespace-nowrap rounded-full bg-cyan-500/25 px-2 py-0.5 text-[9px] font-bold text-cyan-200">
+                          Balle Néon
                         </span>
                       )}
                       {clip.montageMode === "meme_pov" && (
-                        <span className="rounded-full bg-amber-400/25 px-2 py-0.5 text-[9px] font-bold text-amber-200">
+                        <span className="whitespace-nowrap rounded-full bg-amber-400/25 px-2 py-0.5 text-[9px] font-bold text-amber-200">
                           Mème POV 💀
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
                         title="Programmer au prochain pic TikTok (1/jour)"
                         aria-label="Programmer ce clip"
                         onClick={() => onScheduleClip(clip)}
-                        className="rounded-lg p-1.5 text-emerald-400 transition hover:bg-emerald-500/15"
+                        className="rounded-lg p-1 text-emerald-400 transition hover:bg-emerald-500/15"
                       >
                         <CalendarClock className="h-3.5 w-3.5" />
                       </button>
@@ -815,7 +815,7 @@ export function ClipsView({
                         type="button"
                         aria-label="Éditer le clip"
                         onClick={() => setEditingClip(clip)}
-                        className="rounded-lg p-1.5 text-pulse-cyan transition hover:bg-pulse-cyan/15"
+                        className="rounded-lg p-1 text-pulse-cyan transition hover:bg-pulse-cyan/15"
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
@@ -823,7 +823,7 @@ export function ClipsView({
                         type="button"
                         aria-label="Supprimer le clip"
                         onClick={() => onDeleteClip(clip.id)}
-                        className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/10 hover:text-red-400"
+                        className="rounded-lg p-1 text-zinc-500 transition hover:bg-white/10 hover:text-red-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -964,19 +964,19 @@ export function ClipsView({
                   <button
                     type="button"
                     onClick={() => openCoverModal(clip)}
-                    className="flex items-center justify-center gap-1 rounded-xl border border-amber-400/30 bg-amber-400/10 py-1.5 text-[10px] font-bold text-amber-200 transition hover:bg-amber-400/20"
+                    className="flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-amber-400/30 bg-amber-400/10 py-1.5 text-[10px] font-bold text-amber-200 transition hover:bg-amber-400/20"
                   >
-                    <ImageIcon className="h-3 w-3" />
-                    Miniature
+                    <ImageIcon className="h-3 w-3 shrink-0" />
+                    Cover
                   </button>
                   <a
                     href={getClipPackUrl(clip.id)}
                     download={`${clip.id}-dossier.zip`}
                     title="Télécharger le dossier complet (.zip) : vidéo + miniature 9:16 + description.txt"
-                    className="flex items-center justify-center gap-1 rounded-xl border border-white/15 bg-white/[0.06] py-1.5 text-[10px] font-bold text-white transition hover:bg-white/15"
+                    className="flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-white/15 bg-white/[0.06] py-1.5 text-[10px] font-bold text-white transition hover:bg-white/15"
                   >
-                    <FolderArchive className="h-3 w-3 text-pulse-cyan" />
-                    Dossier (.zip)
+                    <FolderArchive className="h-3 w-3 shrink-0 text-pulse-cyan" />
+                    Dossier
                   </a>
                   <button
                     type="button"
@@ -985,12 +985,12 @@ export function ClipsView({
                       handleExportDrive([clip.id], clip.title, clip.id)
                     }
                     title="Envoyer le dossier (vidéo + miniature + description) dans Google Drive"
-                    className="flex items-center justify-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/15 py-1.5 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                    className="flex items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-emerald-500/35 bg-emerald-500/15 py-1.5 text-[10px] font-bold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
                   >
                     {exportingDriveId === clip.id ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
                     ) : (
-                      <CloudUpload className="h-3 w-3" />
+                      <CloudUpload className="h-3 w-3 shrink-0" />
                     )}
                     Drive
                   </button>
