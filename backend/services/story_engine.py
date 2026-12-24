@@ -177,8 +177,9 @@ def generate_story_script(
     source_context: str = "",
     animation_style: str = "ai_cinematic",
 ) -> Dict[str, Any]:
-    target_words = max(65, int(target_duration * 2.7))
-    scene_count = max(4, min(7, round(target_duration / 9)))
+    target_words = max(70, int(target_duration * 2.7))
+    # Dynamic TikTok pacing: new visual scene every ~5.5 seconds (5 to 10 scenes)
+    scene_count = max(5, min(10, round(target_duration / 5.5)))
 
     prompt = f"""
 Écris un script TikTok/Reels ULTRA-CAPTIVANT en français pour une vidéo animée avec voix-off sur le sujet :
@@ -187,15 +188,18 @@ def generate_story_script(
 
 OBJECTIFS :
 - Durée cible : ~{target_duration} secondes (environ {target_words} mots au total).
-- Découpe exactement en {scene_count} scènes dynamiques.
+- Découpe exactement en {scene_count} scènes dynamiques (environ 1 à 2 phrases courtes par scène = rythme TikTok ultra-fluide).
 - Scène 1 = HOOK CHOC de 3 secondes qui stoppe immédiatement le scroll (zéro intro molle type "Bonjour aujourd'hui").
-- `visual_bible` : une phrase courte EN ANGLAIS qui verrouille l'apparence cohérente du personnage principal et la direction artistique sur TOUTES les scènes (ex: "consistent protagonist: sharp-featured young strategist in dark charcoal trench coat, moody teal-and-amber cinematography").
+- `visual_bible` : une phrase courte EN ANGLAIS qui verrouille l'apparence cohérente du personnage principal et la direction artistique sur TOUTES les scènes.
+- CORRESPONDANCE VISUELLE 100 % LITTÉRALE :
+  - Chaque `visual_prompt` (EN ANGLAIS) doit montrer **L'ACTION, L'OBJET ET LE LIEU EXACT** mentionnés dans la `narration` de cette scène précise (ex: si la voix dit "il vaporise de la laque sur le capteur", montre "extreme close-up of a gloved hand spraying hairspray onto a glowing red biometric fingerprint scanner on a steel vault door").
+  - Interdiction absolue de faire des prompts vagues ou répétitifs. Chaque scène doit avoir un cadrage différent (close-up, wide establishing shot, over-the-shoulder, dramatic low-angle) et zéro texte dans l'image.
 - Chaque scène contient :
-  - `chapter_badge` : micro-badge court (2-3 mots max, ex: "LE SECRET", "LE TWIST", "LA PREUVE", "LA CHUTE")
-  - `narration` : texte fluide, oral, percutant en français naturel (sans emojis ni astérisques dans narration car lu par synthèse vocale !)
-  - `visual_prompt` : description visuelle cinématographique EN ANGLAIS ultra-précise et **100% DIFFÉRENTE POUR CHAQUE SCÈNE** (lieu, plan, action et sujet différents à chaque scène pour illustrer exactement ce que dit la voix-off, zéro texte dans l'image)
-  - `broll_query` : requête de recherche vidéo HD EN ANGLAIS très courte (3-5 mots) et **UNIQUE POUR CHAQUE SCÈNE** correspondant au sujet précis de cette scène (ex: "antwerp diamond vault security", "bank blueprints dark room", "glittering luxury diamonds macro", "police sirens night city")
-  - `character_scene` : choisis une scène DIFFÉRENTE à chaque acte parmi "night_chase", "confrontation", "mystery_clue", "vault_heist", "shock_twist", "triumph_finale" (ne jamais répéter deux fois la même valeur !)
+  - `chapter_badge` : micro-badge court (2-3 mots max, ex: "LE SECRET", "LA FAILLE", "LE TWIST", "LA CHUTE")
+  - `narration` : texte fluide, oral, percutant en français naturel (sans emojis ni astérisques car lu par synthèse vocale !)
+  - `visual_prompt` : prompt cinématographique EN ANGLAIS ultra-spécifique à la phrase de cette scène (zéro texte dans l'image)
+  - `broll_query` : requête de recherche vidéo HD EN ANGLAIS courte (3-5 mots) et UNIQUE correspondant exactement à la scène
+  - `character_scene` : choisis une scène DIFFÉRENTE à chaque acte parmi "night_chase", "confrontation", "mystery_clue", "vault_heist", "shock_twist", "triumph_finale"
   - `motion` : alterne entre "zoom_in", "zoom_out", "pan_left", "pan_right"
   - `accent_hex` : couleur hex néon qui colle à l'ambiance de la scène (ex: "#FE2C55", "#25F4EE", "#F59E0B", "#8B5CF6")
 
@@ -490,27 +494,36 @@ def try_fetch_ai_illustration(
             except Exception:
                 continue
 
-    # 2. Free public FLUX.1 Spaces (works at 0 € even without any API key!)
+    # 2. Pollinations AI 9:16 (fast, 0 €, zero API key required — primary free generator!)
+    if not run_state.get("pollinations_exhausted"):
+        encoded = urllib.parse.quote(full_prompt[:460])
+        seed = 2026 + scene_idx * 197
+        for attempt in range(2):
+            url = (
+                f"https://image.pollinations.ai/prompt/{encoded}"
+                f"?width=768&height=1344&nologo=true&seed={seed + attempt * 31}"
+            )
+            try:
+                with httpx.Client(
+                    timeout=24.0,
+                    follow_redirects=True,
+                    headers={"User-Agent": "ClipPulseStudio/3.0"},
+                ) as client:
+                    res = client.get(url)
+                    if res.status_code in (402, 429):
+                        run_state["pollinations_exhausted"] = True
+                        break
+                    if res.status_code == 200 and "image" in res.headers.get("content-type", ""):
+                        saved = _save_valid_image_as_jpg(res.content, out_img)
+                        if saved:
+                            return saved
+            except Exception:
+                continue
+
+    # 3. Free public FLUX.1 Spaces fallback
     space_img = _try_hf_spaces_flux(full_prompt, out_img, hf_token, run_state)
     if space_img is not None:
         return space_img
-
-    # 3. Pollinations quick burst (skips remaining scenes immediately if 402/429 hit)
-    if not run_state.get("pollinations_exhausted"):
-        encoded = urllib.parse.quote(full_prompt[:420])
-        seed = 1000 + scene_idx * 137
-        url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&nologo=true&seed={seed}"
-        try:
-            with httpx.Client(timeout=16.0, follow_redirects=True) as client:
-                res = client.get(url)
-                if res.status_code in (402, 429):
-                    run_state["pollinations_exhausted"] = True
-                elif res.status_code == 200 and "image" in res.headers.get("content-type", ""):
-                    saved = _save_valid_image_as_jpg(res.content, out_img)
-                    if saved:
-                        return saved
-        except Exception:
-            pass
 
     return None
 
@@ -728,7 +741,7 @@ def _animate_image_to_clip(
         f"scale={int(out_w * 1.25)}:{int(out_h * 1.25)}:force_original_aspect_ratio=increase,"
         f"crop={int(out_w * 1.25)}:{int(out_h * 1.25)},"
         f"{zp},"
-        f"eq=contrast=1.06:saturation=1.10:brightness=-0.02,"
+        f"eq=contrast=1.08:saturation=1.14:brightness=-0.01,"
         f"vignette=PI/5,"
         f"fade=t=in:st=0:d=0.16,format=yuv420p"
     )
@@ -747,7 +760,7 @@ def _animate_image_to_clip(
         "-preset",
         "veryfast",
         "-crf",
-        "21",
+        "19",
         str(out_mp4),
     ]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=120)

@@ -96,7 +96,7 @@ const DEFAULT_STORY_CONFIG: StoryGenerationConfig = {
   addSfxHook: true,
   pacingSpeed: 1.05,
   titleOverlayMode: "hook_3s",
-  watermarkText: "@clip.rd",
+  watermarkText: "@clip.rd54",
 };
 
 const DEFAULT_BREAKDOWN_CONFIG: MusicBreakdownConfig = {
@@ -124,7 +124,7 @@ const DEFAULT_MORALE_CONFIG: MoraleGenerationConfig = {
   musicVolume: 0.18,
   musicAutoDuck: true,
   pacingSpeed: 1.0,
-  watermarkText: "@clip.rd",
+  watermarkText: "@clip.rd54",
 };
 
 const DEFAULT_EDIT_CORE_CONFIG: EditCoreConfig = {

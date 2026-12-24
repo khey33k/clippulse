@@ -176,17 +176,17 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
 
         {config.sourceMode === "suggested" && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {CATEGORIES.map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => setCategory(c.id)}
-                    className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                    className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
                       category === c.id
-                        ? "border-pulse-cyan bg-pulse-cyan/15 text-white"
-                        : "border-white/10 bg-white/[0.03] text-zinc-400"
+                        ? "border-pulse-cyan bg-pulse-cyan/15 text-white shadow-[0_0_12px_rgba(37,244,238,0.2)]"
+                        : "border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/25 hover:text-zinc-200"
                     }`}
                   >
                     {c.label}
@@ -196,10 +196,10 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
               <button
                 type="button"
                 onClick={() => loadIdeas(category)}
-                className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-bold text-pulse-cyan hover:bg-white/10"
+                className="flex shrink-0 items-center gap-1 rounded-xl border border-pulse-cyan/30 bg-pulse-cyan/10 px-3 py-1.5 text-[11px] font-bold text-pulse-cyan transition hover:bg-pulse-cyan/20"
               >
                 <RefreshCw className={`h-3 w-3 ${loadingIdeas ? "animate-spin" : ""}`} />
-                Idées IA
+                Nouvelles idées IA
               </button>
             </div>
 
@@ -237,9 +237,14 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
                       }`}
                     >
                       <div>
-                        <span className="inline-block rounded-md bg-pulse-pink/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-pulse-pink">
-                          {idea.hook}
-                        </span>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="inline-block rounded-md bg-pulse-pink/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-pulse-pink">
+                            {idea.hook}
+                          </span>
+                          <span className="shrink-0 rounded-full bg-white/[0.07] px-2 py-0.5 text-[9px] font-bold tabular-nums text-zinc-300">
+                            ~{idea.durationRec || 45}s
+                          </span>
+                        </div>
                         <p className="mt-1.5 text-xs font-bold leading-snug text-white">
                           {idea.title}
                         </p>
@@ -345,9 +350,14 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
 
         {/* Animation Style */}
         <div>
-          <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-zinc-400">
-            <Film className="h-3.5 w-3.5" /> Visuels &amp; Animation 9:16
-          </p>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-300">
+              <Film className="h-3.5 w-3.5 text-pulse-cyan" /> Visuels &amp; Animation 9:16
+            </p>
+            <span className="text-[10px] font-semibold text-emerald-300">
+              ✓ 1 illustration IA dédiée toutes les ~5s collée à chaque phrase
+            </span>
+          </div>
           <div className="grid grid-cols-2 gap-2">
             {ANIMATION_STYLES.map((st) => {
               const disabledBroll =

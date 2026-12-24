@@ -237,15 +237,22 @@ def _enforce_story_visual_fit(topic: str, script: Dict[str, Any]) -> Dict[str, A
     is_frog_topic = any(k in low for k in ("grenouille", "frog", "eau bouillante", "eau qui chauffe", "casserole"))
     sig = _detect_topic_signature_visual(topic)
 
+    # HARD GUARD: never show a frog in a pot on a non-frog story; prefer bespoke 'ai_story_art'
+    # for custom stories with no built-in metaphor so every scene visually matches the exact sentence!
     for idx, sc in enumerate(scenes):
         vt = str(sc.get("visual_type") or "").strip()
         if vt not in VALID_VISUAL_TYPES:
             vt = sig or "ai_story_art"
-        # HARD GUARD: never show a frog in a pot on a non-frog story!
         if vt == "boiling_pot" and not is_frog_topic:
-            vt = sig if (sig and sig != "boiling_pot") else ("ai_story_art" if idx < 2 else "energy_gauge")
-            if vt == "ai_story_art" and not sc.get("art_prompt"):
-                sc["art_prompt"] = f"Minimalist Kurzgesagt 2D flat vector illustration representing: {topic} — {sc.get('narration', '')[:120]}"
+            vt = sig if (sig and sig != "boiling_pot") else "ai_story_art"
+        if not sig and vt in ("stacked_pills", "energy_gauge") and idx < 2:
+            # For custom topics without a built-in parable, illustrate the opening scenes literally!
+            vt = "ai_story_art"
+        if vt == "ai_story_art" and not sc.get("art_prompt"):
+            sc["art_prompt"] = (
+                f"Kurzgesagt minimalist 2D flat vector illustration literally depicting: "
+                f"{sc.get('narration', topic)[:140]} (theme: {topic[:70]})"
+            )
         sc["visual_type"] = vt
 
     # Guarantee signature hero visual leads scene 0 & plays out its story arc!

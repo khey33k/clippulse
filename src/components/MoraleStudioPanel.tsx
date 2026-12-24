@@ -83,8 +83,7 @@ export function MoraleStudioPanel({ config, onChange }: MoraleStudioPanelProps) 
                 1. Parabole / Leçon style « Morale Cachée »
               </h3>
               <p className="text-[11px] text-zinc-400">
-                Animation 2D 30fps : grille sombre, thermomètre, jauges, personnage
-                &amp; texte blanc/jaune en haut
+                Animation 2D 30fps + illustrations vectorielles IA sur mesure synchronisées à chaque phrase
               </p>
             </div>
           </div>
@@ -122,17 +121,17 @@ export function MoraleStudioPanel({ config, onChange }: MoraleStudioPanelProps) 
 
         {config.sourceMode === "suggested" && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
                 {CATEGORIES.map((c) => (
                   <button
                     key={c.id}
                     type="button"
                     onClick={() => setCategory(c.id)}
-                    className={`shrink-0 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                    className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
                       category === c.id
-                        ? "border-amber-400 bg-amber-400/15 text-amber-200"
-                        : "border-white/10 bg-white/[0.03] text-zinc-400"
+                        ? "border-amber-400 bg-amber-400/15 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.2)]"
+                        : "border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/25 hover:text-zinc-200"
                     }`}
                   >
                     {c.label}
@@ -142,10 +141,10 @@ export function MoraleStudioPanel({ config, onChange }: MoraleStudioPanelProps) 
               <button
                 type="button"
                 onClick={() => loadIdeas(category)}
-                className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-white/10"
+                className="flex shrink-0 items-center gap-1 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-[11px] font-bold text-amber-300 transition hover:bg-amber-400/20"
               >
                 <RefreshCw className={`h-3 w-3 ${loadingIdeas ? "animate-spin" : ""}`} />
-                Idées IA
+                Nouvelles idées IA
               </button>
             </div>
 
@@ -182,9 +181,14 @@ export function MoraleStudioPanel({ config, onChange }: MoraleStudioPanelProps) 
                       }`}
                     >
                       <div>
-                        <span className="inline-block rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
-                          {idea.hook}
-                        </span>
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="inline-block rounded-md bg-amber-400/20 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
+                            {idea.hook}
+                          </span>
+                          <span className="shrink-0 rounded-full bg-white/[0.07] px-2 py-0.5 text-[9px] font-bold tabular-nums text-zinc-300">
+                            ~{idea.durationRec || 50}s
+                          </span>
+                        </div>
                         <p className="mt-1.5 text-xs font-bold leading-snug text-white">
                           {idea.title}
                         </p>

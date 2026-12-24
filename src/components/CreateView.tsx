@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Brain,
+  CheckCircle2,
   Disc3,
   Eye,
   Factory,
@@ -160,6 +161,19 @@ export function CreateView({
 }: CreateViewProps) {
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const [showFactoryModal, setShowFactoryModal] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!isGenerating) {
+      setElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const t = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [isGenerating]);
 
   const youtubeId = useMemo(
     () => extractYoutubeId(config.youtubeUrl),
@@ -349,63 +363,102 @@ export function CreateView({
     satisfyingConfig,
   };
 
-  const renderGenerateButton = () => (
-    <div className="space-y-2.5">
-      {activeJob && isGenerating && (
-        <div className="rounded-2xl border border-pulse-cyan/40 bg-pulse-cyan/5 p-3.5 shadow-neonCyan">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-pulse-cyan" />
-              <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-white">
-                  {activeJob.stepLabel}
+  const renderGenerateButton = () => {
+    const prog = activeJob ? Math.round(activeJob.progress) : 0;
+    const stages = [
+      { label: "Script IA", min: 5, done: prog >= 28 },
+      { label: "Audio / Voix", min: 28, done: prog >= 55 },
+      { label: "Visuels 9:16", min: 55, done: prog >= 85 },
+      { label: "Export MP4", min: 85, done: prog >= 99 },
+    ];
+    const mins = Math.floor(elapsedSec / 60);
+    const secs = (elapsedSec % 60).toString().padStart(2, "0");
+
+    return (
+      <div className="space-y-2.5">
+        {activeJob && isGenerating && (
+          <div className="rounded-2xl border border-pulse-cyan/45 bg-gradient-to-br from-pulse-cyan/10 via-[#10101A] to-pulse-pink/10 p-3.5 shadow-neonCyan">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-pulse-cyan" />
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-extrabold text-white">
+                    {activeJob.stepLabel}
+                  </p>
+                  <p className="truncate text-[11px] text-zinc-400">
+                    {activeJob.sourceTitle || "Traitement IA + mixage audio..."}
+                  </p>
+                </div>
+              </div>
+              <div className="shrink-0 text-right">
+                <p className="text-sm font-black tabular-nums text-pulse-cyan">
+                  {prog}%
                 </p>
-                <p className="truncate text-[11px] text-zinc-400">
-                  {activeJob.sourceTitle || "Traitement IA + mixage audio..."}
+                <p className="font-mono text-[10px] text-zinc-400">
+                  {mins}:{secs}
                 </p>
               </div>
             </div>
-            <span className="shrink-0 text-sm font-black tabular-nums text-pulse-cyan">
-              {Math.round(activeJob.progress)}%
-            </span>
-          </div>
-          <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-black/50">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-pulse-pink via-pulse-violet to-pulse-cyan transition-all duration-500"
-              style={{ width: `${Math.max(6, activeJob.progress)}%` }}
-            />
-          </div>
-        </div>
-      )}
 
-      <button
-        type="button"
-        disabled={!canGenerate || isGenerating}
-        onClick={onGenerate}
-        className="btn-tiktok flex w-full items-center justify-center gap-2.5 rounded-2xl px-5 py-4 text-[15px] font-extrabold tracking-tight text-white shadow-neonPink disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        {isGenerating ? (
-          <>
-            <Loader2 className="h-5 w-5 animate-spin" />
-            Production vidéo en cours...
-          </>
-        ) : (
-          <>
-            <Sparkles className="h-5 w-5" />
-            {ctaLabel}
-          </>
+            <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-black/60 p-0.5">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-pulse-pink via-pulse-violet to-pulse-cyan transition-all duration-500"
+                style={{ width: `${Math.max(6, prog)}%` }}
+              />
+            </div>
+
+            <div className="mt-2.5 grid grid-cols-4 gap-1">
+              {stages.map((st) => {
+                const active = prog >= st.min && !st.done;
+                return (
+                  <div
+                    key={st.label}
+                    className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[9px] font-bold transition ${
+                      st.done
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : active
+                        ? "bg-pulse-cyan/20 text-pulse-cyan ring-1 ring-pulse-cyan/40"
+                        : "bg-black/40 text-zinc-500"
+                    }`}
+                  >
+                    {st.done && <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />}
+                    <span className="truncate">{st.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         )}
-      </button>
 
-      {!isBackendOnline && (
-        <p className="text-center text-[11px] leading-relaxed text-zinc-500">
-          Mode Démo actif. Connecte ton serveur FFmpeg dans{" "}
-          <span className="font-medium text-zinc-300">Studio / Moteur</span> pour
-          exporter les vrais MP4 9:16 avec musique mixée.
-        </p>
-      )}
-    </div>
-  );
+        <button
+          type="button"
+          disabled={!canGenerate || isGenerating}
+          onClick={onGenerate}
+          className="btn-tiktok flex w-full items-center justify-center gap-2.5 rounded-2xl px-5 py-4 text-[15px] font-extrabold tracking-tight text-white shadow-neonPink disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {isGenerating ? (
+            <>
+              <Loader2 className="h-5 w-5 animate-spin" />
+              Production vidéo en cours ({prog}%)...
+            </>
+          ) : (
+            <>
+              <Sparkles className="h-5 w-5" />
+              {ctaLabel}
+            </>
+          )}
+        </button>
+
+        {!isBackendOnline && (
+          <p className="text-center text-[11px] leading-relaxed text-zinc-500">
+            Mode Démo actif. Connecte ton serveur FFmpeg dans{" "}
+            <span className="font-medium text-zinc-300">Studio / Moteur</span> pour
+            exporter les vrais MP4 9:16 avec musique mixée.
+          </p>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-5">
