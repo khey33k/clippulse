@@ -608,6 +608,19 @@ export function LivePhonePreview({
                 )}
               </div>
             ) : null
+          ) : montageMode === "music_breakdown" ? (
+            <div className="absolute inset-x-4 top-11 z-20 flex flex-col items-center gap-2 text-center">
+              <div className="flex items-center gap-2">
+                <span className="h-px w-5 bg-white/40" />
+                <div className="rounded-full border border-white/45 bg-[#0A1328]/85 px-3 py-1 text-[9px] font-bold uppercase tracking-wider text-white backdrop-blur">
+                  ♪ ARTISTE • DÉCRYPTAGE
+                </div>
+                <span className="h-px w-5 bg-white/40" />
+              </div>
+              <div className="mt-1 rounded-2xl border border-white/20 bg-black/65 px-3 py-2 text-[10px] italic text-amber-200 backdrop-blur">
+                « Le sens caché derrière chaque phase »
+              </div>
+            </div>
           ) : (
             montageMode !== "motion_2d" && config.addHookBanner && config.titleOverlayMode !== "none" && (
               <div className="absolute inset-x-4 top-12 z-20 flex flex-col items-center gap-1.5">

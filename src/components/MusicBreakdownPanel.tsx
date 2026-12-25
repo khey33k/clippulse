@@ -75,8 +75,8 @@ export function MusicBreakdownPanel({
               </p>
             </div>
           </div>
-          <span className="hidden items-center gap-1 rounded-full bg-pulse-cyan/15 px-2.5 py-1 text-[10px] font-bold text-pulse-cyan sm:inline-flex">
-            <Eye className="h-3 w-3" /> Gemini Vision
+          <span className="hidden items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-1 text-[10px] font-bold text-amber-300 sm:inline-flex">
+            <Eye className="h-3 w-3" /> Style @decode.rap ✨
           </span>
         </div>
 
@@ -112,12 +112,13 @@ export function MusicBreakdownPanel({
               className="h-14 w-24 rounded-xl object-cover ring-1 ring-white/15"
             />
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-pulse-cyan">
-                Clip détecté • Analyse visuelle IA prête
+              <p className="text-xs font-bold text-amber-300">
+                Clip détecté • Mode Décryptage Documentaire Pro prêt
               </p>
               <p className="mt-0.5 text-[11px] text-zinc-300">
-                Gemini Vision va observer les vrais plans du clip, découper les
-                moments exacts et placer les badges <strong>DÉTAIL #1, #2, #3</strong>.
+                Alterne vrais plans du clip, <strong>extraits paroles à 100 %</strong>,
+                Polaroïds d&apos;archives, portraits N&amp;B chiffrés, typographie cinétique
+                et animations 2D sur fond bleu nuit étoilé.
               </p>
             </div>
           </div>
@@ -233,10 +234,10 @@ export function MusicBreakdownPanel({
             }`}
           >
             <p className="text-xs font-extrabold text-white">
-              Son original du clip (Auto-Ducking)
+              Son original + Vrais Lyric Breaks 🔥
             </p>
             <p className="mt-0.5 text-[10px] text-zinc-400">
-              L&apos;instru du clip en fond doux sous la voix off explicative
+              L&apos;instru en fond doux + vrais passages chantés à 100 % avec paroles dorées
             </p>
           </button>
 

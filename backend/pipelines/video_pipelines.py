@@ -316,16 +316,21 @@ def run_music_breakdown_pipeline(
             source_video=source_video,
             video_duration=video_dur,
             work_dir=job_work_dir,
-            count=8,
+            count=10,
         )
 
         update_job(
             job_id,
             status="analyzing",
-            progress=52,
-            step_label="Analyse visuelle IA (Gemini Vision) des symboles & détails cachés...",
+            progress=48,
+            step_label="Analyse IA (Gemini Vision + paroles) → scénario @decode.rap...",
         )
-        lyrics_excerpt = " ".join(s.text for s in segs if s.text)[:2500]
+        # Preserve real timestamps on lyrics so Gemini places Lyric Breaks on the EXACT bars!
+        lyrics_excerpt = "\n".join(
+            f"[{int(s.start // 60)}:{int(s.start % 60):02d} | {s.start:.1f}s] {s.text.strip()}"
+            for s in segs
+            if s.text.strip()
+        )[:3800]
         script = analyze_music_video_with_vision(
             source_title=str(meta.get("title") or "Clip Musical"),
             channel=str(meta.get("channel") or "Artiste"),
@@ -340,8 +345,8 @@ def run_music_breakdown_pipeline(
         update_job(
             job_id,
             status="rendering",
-            progress=74,
-            step_label="Voix off FR + zooms synchronisés sur les plans du clip + mixage...",
+            progress=70,
+            step_label="Voix humaine studio + Polaroïds, animations 2D & extraits paroles...",
         )
 
         clip_id = f"clip-bd-{uuid.uuid4().hex[:8]}"
