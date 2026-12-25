@@ -198,6 +198,12 @@ def run_best_moments_pipeline(job_id: str, req: CreateJobRequest) -> None:
                 step_label=f"Montage 9:16 + {req.watermark_text} — Clip {idx + 1}/{total_scenes}...",
             )
 
+            resolved_look = (
+                req.visual_look
+                if req.visual_look != "auto"
+                else str(scene.get("visual_look") or "dark_mindset")
+            )
+
             _, _, final_dur = render_tiktok_clip(
                 source_video=src_for_render,
                 segments=r_segments,
@@ -232,6 +238,7 @@ def run_best_moments_pipeline(job_id: str, req: CreateJobRequest) -> None:
                 progress_bar=req.progress_bar,
                 follow_cta=req.follow_cta,
                 retention_bg_video=retention_bg_path,
+                visual_look=resolved_look,
             )
 
             thumb_url = (
@@ -903,6 +910,24 @@ def run_reportage_series_pipeline(
                 ),
             )
 
+            # Adapt hook text, framing & title duration cleanly to the selected viral reportage layout
+            rep_style = req.visual_style
+            rep_framing = (
+                "auto_9_16"
+                if rep_style == "docu_immersif"
+                else ("blur_cinema" if rep_style == "dark_matte_serie" else req.framing_mode)
+            )
+            rep_title_mode = (
+                "hook_3s"
+                if rep_style == "docu_immersif"
+                else req.title_overlay_mode
+            )
+            rep_hook_text = (
+                ep["series_title"]
+                if rep_style in ("dark_matte_serie", "docu_immersif")
+                else ep["hook_text"]
+            )
+
             _, _, final_dur = render_tiktok_clip(
                 source_video=src_for_render,
                 segments=r_segments,
@@ -911,13 +936,13 @@ def run_reportage_series_pipeline(
                 output_mp4=out_mp4,
                 output_thumb=out_thumb,
                 caption_style=req.caption_style,
-                framing_mode=req.framing_mode,
+                framing_mode=rep_framing,
                 pacing_speed=req.pacing_speed,
-                hook_text=ep["hook_text"],
-                add_hook_banner=req.title_overlay_mode != "none",
-                title_overlay_mode=req.title_overlay_mode,
+                hook_text=rep_hook_text,
+                add_hook_banner=rep_title_mode != "none",
+                title_overlay_mode=rep_title_mode,
                 watermark_text=req.watermark_text,
-                auto_zoom=req.framing_mode == "auto_9_16",
+                auto_zoom=rep_framing == "auto_9_16",
                 enhance_audio=req.enhance_audio,
                 work_dir=job_work_dir,
                 music_preset=req.music_preset,
@@ -939,6 +964,7 @@ def run_reportage_series_pipeline(
                 retention_bg_video=retention_bg_path,
                 series_badge_text=ep["part_badge"],
                 outro_cta_text=ep["outro_cta"],
+                reportage_visual_style=rep_style,
             )
 
             # Immediately free surgical temp file after rendering this part (disk hygiene!)

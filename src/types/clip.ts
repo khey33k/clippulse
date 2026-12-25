@@ -1,6 +1,24 @@
 export type DurationPreset = "15" | "30" | "45" | "60" | "90" | "custom";
 
-export type CaptionStyle = "hormozi" | "mrbeast" | "neon" | "minimal" | "none";
+export type CaptionStyle =
+  | "hormozi"
+  | "luxury_white"
+  | "mrbeast"
+  | "neon"
+  | "minimal"
+  | "none";
+
+export type ClipVisualLook =
+  | "auto"
+  | "dark_mindset"
+  | "noir_bw"
+  | "podcast_card"
+  | "natural";
+
+export type ReportageVisualStyle =
+  | "viral_white_card"
+  | "dark_matte_serie"
+  | "docu_immersif";
 
 export type FramingMode = "auto_9_16" | "blur_cinema" | "split_screen";
 
@@ -145,6 +163,7 @@ export interface ReportageSeriesConfig {
   focusTopic: string;
   startTimeInput: string;
   seriesTitle: string;
+  visualStyle: ReportageVisualStyle;
   captionStyle: CaptionStyle;
   framingMode: FramingMode;
   pacingSpeed: PacingSpeed;
@@ -395,6 +414,7 @@ export interface ClipGenerationConfig {
   maxDuration: number;
   clipCount: number;
   captionStyle: CaptionStyle;
+  visualLook: ClipVisualLook;
   framingMode: FramingMode;
   pacingSpeed: PacingSpeed;
   addHookBanner: boolean;

@@ -363,6 +363,18 @@ def generate_tiktok_ass_file(
             "shadow": 3,
             "upper": True,
         },
+        "luxury_white": {
+            "font": "DejaVu Sans",
+            "size": 68,
+            "primary": "&H00FFFFFF",
+            "highlight": "&H003BB9F4",
+            "outline": "&H00000000",
+            "back": "&H80000000",
+            "border_style": 1,
+            "outline_w": 3,
+            "shadow": 4,
+            "upper": False,
+        },
         "mrbeast": {
             "font": "DejaVu Sans",
             "size": 80,
@@ -485,6 +497,8 @@ def _build_concat_caption_stream(
     has_series_badge: bool = False,
     subtitle_emojis: bool = True,
     strip_band: Optional[Tuple[int, int]] = None,
+    hook_card_style: str = "white_card",  # "white_card", "matte_gray", "crimson_live"
+    caption_y: int = 1410,
 ) -> Tuple[Optional[Path], Optional[Tuple[Path, float, float]], Optional[Path]]:
     """
     Universal, zero-overlap, unlimited-duration subtitle + title + watermark renderer
@@ -539,46 +553,78 @@ def _build_concat_caption_stream(
             watermark_png = overlay_dir / "watermark.png"
             wm_img.save(watermark_png)
 
-    # 2. Top Title / Hook Banner PNG (supports 1-2 lines for custom titles like "Lasalle vole un avion sur GTA VI")
+    # 2. Top Title / Hook Card PNG (native viral TikTok white card / matte reportage card / sport live banner)
     hook_overlay: Optional[Tuple[Path, float, float]] = None
     if title_overlay_mode != "none" and hook_text.strip():
+        from PIL import ImageFilter  # type: ignore
+
         clean_hook = re.sub(
-            r"[^\w\s!?.,:'’\-€$%#/+@À-ÖØ-öø-ÿŒœ]", "", hook_text.strip()
+            r"[^\w\s!?.,:'’()\-€$%#/+@À-ÖØ-öø-ÿŒœ]", "", hook_text.strip()
         ).strip()
-        clean_hook = re.sub(r"\s+", " ", clean_hook) or "REGARDE LA FIN !"
+        clean_hook = re.sub(r"\s+", " ", clean_hook) or "Ce passage change tout"
 
         img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
 
-        font_size = 46
+        is_card = hook_card_style in ("white_card", "matte_gray")
+        max_lines_hook = 3 if is_card else 2
+        max_w_hook = 820 if is_card else 840
+        font_size = 44 if is_card else 46
         hook_font = load_font(font_size)
-        lines = _wrap_text_lines(clean_hook, draw, hook_font, max_width=840, max_lines=2) or ["REGARDE LA FIN !"]
+        lines = _wrap_text_lines(clean_hook, draw, hook_font, max_width=max_w_hook, max_lines=max_lines_hook) or ["Ce passage change tout"]
         while font_size > 28:
             max_line_w = max(
                 draw.textbbox((0, 0), ln, font=hook_font)[2]
                 - draw.textbbox((0, 0), ln, font=hook_font)[0]
                 for ln in lines
             )
-            if max_line_w <= 840:
+            if max_line_w <= max_w_hook:
                 break
             font_size -= 3
             hook_font = load_font(font_size)
-            lines = _wrap_text_lines(clean_hook, draw, hook_font, max_width=840, max_lines=2) or ["REGARDE LA FIN !"]
+            lines = _wrap_text_lines(clean_hook, draw, hook_font, max_width=max_w_hook, max_lines=max_lines_hook) or ["Ce passage change tout"]
 
         line_metrics = [draw.textbbox((0, 0), ln, font=hook_font) for ln in lines]
         max_tw = max((bb[2] - bb[0]) for bb in line_metrics)
         line_heights = [(bb[3] - bb[1]) for bb in line_metrics]
-        line_gap = 12
+        line_gap = 14 if is_card else 12
         total_th = sum(line_heights) + line_gap * max(0, len(lines) - 1)
 
-        pad_x, pad_y = 38, 22
+        pad_x = 42 if is_card else 38
+        pad_y = 26 if is_card else 22
         x0 = (1080 - max_tw) // 2 - pad_x
         x1 = (1080 + max_tw) // 2 + pad_x
-        y0 = 232 if has_series_badge else 195
+        if hook_card_style == "matte_gray":
+            y0 = 265
+        elif has_series_badge:
+            y0 = 232
+        else:
+            y0 = 188 if is_card else 195
         y1 = y0 + total_th + pad_y * 2
 
-        draw.rounded_rectangle([x0, y0 + 6, x1, y1 + 6], radius=26, fill=(0, 0, 0, 145))
-        draw.rounded_rectangle([x0, y0, x1, y1], radius=26, fill=(254, 44, 85, 244))
+        if hook_card_style == "white_card":
+            # Native viral TikTok white rounded card (@actus.magazine / @succes.et.vision / @documentaire2026)
+            sh = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+            ImageDraw.Draw(sh).rounded_rectangle([x0, y0 + 8, x1, y1 + 8], radius=30, fill=(0, 0, 0, 130))
+            sh = sh.filter(ImageFilter.GaussianBlur(radius=10))
+            img = Image.alpha_composite(img, sh)
+            draw = ImageDraw.Draw(img)
+            draw.rounded_rectangle([x0, y0, x1, y1], radius=30, fill=(250, 250, 252, 248))
+            text_fill = (18, 20, 26, 255)
+        elif hook_card_style == "matte_gray":
+            # Soft warm-silver rounded story box (@reportagefr8 signature!)
+            sh = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+            ImageDraw.Draw(sh).rounded_rectangle([x0, y0 + 6, x1, y1 + 6], radius=26, fill=(0, 0, 0, 145))
+            sh = sh.filter(ImageFilter.GaussianBlur(radius=8))
+            img = Image.alpha_composite(img, sh)
+            draw = ImageDraw.Draw(img)
+            draw.rounded_rectangle([x0, y0, x1, y1], radius=26, fill=(214, 212, 208, 242))
+            text_fill = (18, 19, 24, 255)
+        else:
+            # High-energy sport broadcast banner
+            draw.rounded_rectangle([x0, y0 + 6, x1, y1 + 6], radius=26, fill=(0, 0, 0, 145))
+            draw.rounded_rectangle([x0, y0, x1, y1], radius=26, fill=(254, 44, 85, 244))
+            text_fill = (255, 255, 255, 255)
 
         cur_y = y0 + pad_y
         for idx, ln in enumerate(lines):
@@ -588,7 +634,7 @@ def _build_concat_caption_stream(
                 ((1080 - lw) // 2 - bb[0], cur_y - bb[1]),
                 ln,
                 font=hook_font,
-                fill=(255, 255, 255, 255),
+                fill=text_fill,
             )
             cur_y += line_heights[idx] + line_gap
 
@@ -597,7 +643,7 @@ def _build_concat_caption_stream(
         hook_end = (
             final_duration
             if title_overlay_mode == "full_video"
-            else min(3.5, max(1.5, final_duration))
+            else min(4.0 if is_card else 3.5, max(1.5, final_duration))
         )
         hook_overlay = (hook_png, 0.05, hook_end)
 
@@ -611,11 +657,14 @@ def _build_concat_caption_stream(
 
     palette = {
         "hormozi": {"hi_fill": (253, 224, 71, 255), "pill": None, "upper": True},
+        "luxury_white": {"hi_fill": (244, 185, 59, 255), "pill": None, "upper": False},
         "mrbeast": {"hi_fill": (12, 12, 18, 255), "pill": (163, 230, 53, 255), "upper": True},
         "neon": {"hi_fill": (37, 244, 238, 255), "pill": None, "upper": True},
         "minimal": {"hi_fill": (255, 255, 255, 255), "pill": (14, 14, 22, 225), "upper": False},
     }
     style_cfg = palette.get(caption_style, palette["hormozi"])
+    # Luxury mindset style stays ultra-clean without cluttered cartoon emojis!
+    eff_emojis = subtitle_emojis and (caption_style != "luxury_white")
 
     band_y0, band_y1 = strip_band if strip_band is not None else (0, 1920)
     band_h = max(64, band_y1 - band_y0)
@@ -626,7 +675,7 @@ def _build_concat_caption_stream(
     timeline_cursor = 0.0
 
     emoji_font = None
-    if subtitle_emojis:
+    if eff_emojis:
         ef_path = _find_emoji_font_path()
         if ef_path:
             try:
@@ -649,7 +698,7 @@ def _build_concat_caption_stream(
         chunk_key = tuple(chunk_words)
         if chunk_key != last_chunk_key:
             last_chunk_key = chunk_key
-            current_emoji = _pick_chunk_emoji(chunk_words, last_emoji) if subtitle_emojis else ""
+            current_emoji = _pick_chunk_emoji(chunk_words, last_emoji) if eff_emojis else ""
             if current_emoji:
                 last_emoji = current_emoji
 
@@ -667,7 +716,7 @@ def _build_concat_caption_stream(
         img = Image.new("RGBA", (1080, band_h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
 
-        font_size = 70 if caption_style != "minimal" else 56
+        font_size = 64 if caption_style == "luxury_white" else (70 if caption_style != "minimal" else 56)
         cap_font = load_font(font_size)
         space_w = 24
         while font_size > 34:
@@ -688,7 +737,7 @@ def _build_concat_caption_stream(
         max_h = max((bb[3] - bb[1]) for bb in bboxes) if bboxes else font_size
         total_w = sum(widths) + space_w * max(0, len(display_words) - 1)
         cursor_x = (1080 - total_w) // 2
-        base_y = 1410 - band_y0
+        base_y = caption_y - band_y0
 
         # Floating native color emoji badge centered right above the active caption chunk
         if current_emoji and emoji_font is not None:
@@ -731,25 +780,25 @@ def _build_concat_caption_stream(
             stroke_w = (
                 0
                 if (is_hi and style_cfg["pill"] and caption_style != "minimal")
-                else (7 if caption_style != "minimal" else 2)
+                else (3 if caption_style == "luxury_white" else (7 if caption_style != "minimal" else 2))
             )
             stroke_fill = (
                 (254, 44, 85, 255)
                 if (caption_style == "neon" and is_hi)
-                else (0, 0, 0, 255)
+                else ((0, 0, 0, 185) if caption_style == "luxury_white" else (0, 0, 0, 255))
             )
 
             tx = cursor_x - bb[0]
-            # Slight 4px kinetic lift on the actively spoken word
+            # Slight kinetic lift on the actively spoken word
             ty = (base_y - (4 if is_hi and caption_style != "minimal" else 0)) - bb[1]
             if caption_style != "minimal" and not (is_hi and style_cfg["pill"]):
                 draw.text(
-                    (tx, ty + 5),
+                    (tx, ty + (6 if caption_style == "luxury_white" else 5)),
                     word,
                     font=cap_font,
-                    fill=(0, 0, 0, 200),
+                    fill=(0, 0, 0, 215),
                     stroke_width=stroke_w,
-                    stroke_fill=(0, 0, 0, 200),
+                    stroke_fill=(0, 0, 0, 195),
                 )
 
             draw.text(
@@ -781,12 +830,15 @@ def _build_series_overlays_png(
     series_badge_text: str,
     outro_cta_text: str,
     overlay_dir: Path,
+    reportage_visual_style: str = "",
 ) -> Tuple[Optional[Path], Optional[Path]]:
     """
-    Renders pixel-crisp 1080x1920 RGBA PNG overlays for Reportage Series episodes:
-    - Permanent top pill badge (e.g. 'PARTIE 1 / 5') centered safely above the title banner
-    - End-of-part cliffhanger CTA pill (e.g. 'SUITE EN PARTIE 2 ›') centered above watermark
-    Works identically on FFmpeg builds both with and without libass!
+    Renders pixel-crisp 1080x1920 RGBA PNG overlays for Reportage Series & Sport Highlights:
+    - 'dark_matte_serie' (@reportagefr8): sleek rounded matte 'Partie 1' pill BELOW 16:9 frame
+      (y=1375) + clean permanent viral trigger 'Partie 2 déjà postée' right below (y=1505)!
+    - 'viral_white_card' (@actus.magazine): '(Partie 1)' lives cleanly inside the top white card,
+      and outro_cta renders a sleek dark-glass 'Partie 2 déjà postée' pill at the bottom!
+    - Sport highlights ('BOXE • 1/5', 'FOOT • 1/5', etc.): keeps the sport-colored broadcast pill!
     """
     if not series_badge_text.strip() and not outro_cta_text.strip():
         return None, None
@@ -801,8 +853,45 @@ def _build_series_overlays_png(
     def load_font(size: int):
         return ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
 
+    # Special @reportagefr8 layout: both 'Partie N' pill + 'Partie N+1 déjà postée' sit permanently below the 16:9 frame!
+    if reportage_visual_style == "dark_matte_serie":
+        img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        has_any = False
+        if series_badge_text.strip():
+            clean_b = re.sub(r"[^\w\s/•\-!?.,:'’#À-ÖØ-öø-ÿŒœ]", "", series_badge_text.strip()).strip()
+            if clean_b:
+                b_font = load_font(40)
+                bb = draw.textbbox((0, 0), clean_b, font=b_font)
+                tw, th = bb[2] - bb[0], bb[3] - bb[1]
+                pad_x, pad_y = 38, 18
+                x0, x1 = (1080 - tw) // 2 - pad_x, (1080 + tw) // 2 + pad_x
+                y0, y1 = 1385, 1385 + th + pad_y * 2
+                draw.rounded_rectangle([x0, y0 + 5, x1, y1 + 5], radius=22, fill=(0, 0, 0, 145))
+                draw.rounded_rectangle([x0, y0, x1, y1], radius=22, fill=(214, 212, 208, 240))
+                draw.text(((1080 - tw) // 2 - bb[0], y0 + pad_y - bb[1]), clean_b, font=b_font, fill=(18, 20, 26, 255))
+                has_any = True
+        if outro_cta_text.strip():
+            clean_o = re.sub(r"[^\w\s/•›>→\-!?.,:'’#@À-ÖØ-öø-ÿŒœ]", "", outro_cta_text.strip()).strip()
+            if clean_o:
+                o_font = load_font(34)
+                bb = draw.textbbox((0, 0), clean_o, font=o_font)
+                tw = bb[2] - bb[0]
+                tx = (1080 - tw) // 2 - bb[0]
+                ty = 1520 - bb[1]
+                draw.text((tx, ty + 2), clean_o, font=o_font, fill=(0, 0, 0, 175))
+                draw.text((tx, ty), clean_o, font=o_font, fill=(242, 244, 248, 238))
+                has_any = True
+        if has_any:
+            badge_png = overlay_dir / "series_badge.png"
+            img.save(badge_png)
+            return badge_png, None
+        return None, None
+
     badge_png: Optional[Path] = None
-    if series_badge_text.strip():
+    # For viral_white_card & docu_immersif, '(Partie N)' is already cleanly inside the top white card -> skip duplicate top pill!
+    skip_top_badge = reportage_visual_style in ("viral_white_card", "docu_immersif")
+    if series_badge_text.strip() and not skip_top_badge:
         clean_b = re.sub(
             r"[^\w\s/•\-!?.,:'’#À-ÖØ-öø-ÿŒœ]", "", series_badge_text.strip()
         ).strip().upper()
@@ -817,17 +906,16 @@ def _build_series_overlays_png(
             x1 = (1080 + tw) // 2 + pad_x
             y0 = 122
             y1 = y0 + th + pad_y * 2
-            # Drop shadow + dark obsidian pill + sport-adaptive broadcast accent border
             if clean_b.startswith("FOOT"):
-                accent_rgba = (16, 185, 129, 255)  # Neon stadium emerald
+                accent_rgba = (16, 185, 129, 255)
             elif clean_b.startswith(("BOXE", "MMA")):
-                accent_rgba = (245, 158, 11, 255)  # Championship fight gold
+                accent_rgba = (245, 158, 11, 255)
             elif clean_b.startswith("NBA"):
-                accent_rgba = (249, 115, 22, 255)  # Hardwood orange
+                accent_rgba = (249, 115, 22, 255)
             elif clean_b.startswith("SPORT"):
-                accent_rgba = (37, 244, 238, 255)  # Electric broadcast cyan
+                accent_rgba = (37, 244, 238, 255)
             else:
-                accent_rgba = (254, 44, 85, 255)  # Reportage TikTok crimson
+                accent_rgba = (254, 44, 85, 255)
 
             draw.rounded_rectangle([x0, y0 + 5, x1, y1 + 5], radius=32, fill=(0, 0, 0, 170))
             draw.rounded_rectangle(
@@ -837,7 +925,6 @@ def _build_series_overlays_png(
                 outline=accent_rgba,
                 width=4,
             )
-            # Small live broadcast dot on left of pill
             dot_r = 7
             dot_cx = x0 + 20
             dot_cy = (y0 + y1) // 2
@@ -858,29 +945,40 @@ def _build_series_overlays_png(
     if outro_cta_text.strip():
         clean_o = re.sub(
             r"[^\w\s/•›>→\-!?.,:'’#@À-ÖØ-öø-ÿŒœ]", "", outro_cta_text.strip()
-        ).strip().upper()
+        ).strip()
         if clean_o:
             img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
             draw = ImageDraw.Draw(img)
-            o_font = load_font(38)
-            bb = draw.textbbox((0, 0), clean_o, font=o_font)
+            o_font = load_font(36)
+            disp_o = clean_o if reportage_visual_style else clean_o.upper()
+            bb = draw.textbbox((0, 0), disp_o, font=o_font)
             tw, th = bb[2] - bb[0], bb[3] - bb[1]
-            pad_x, pad_y = 40, 20
+            pad_x, pad_y = 38, 18
             x0 = (1080 - tw) // 2 - pad_x
             x1 = (1080 + tw) // 2 + pad_x
-            y0 = 1522
+            y0 = 1565 if reportage_visual_style else 1522
             y1 = y0 + th + pad_y * 2
-            draw.rounded_rectangle([x0, y0 + 6, x1, y1 + 6], radius=36, fill=(0, 0, 0, 185))
-            draw.rounded_rectangle(
-                [x0, y0, x1, y1],
-                radius=36,
-                fill=(12, 14, 24, 240),
-                outline=(37, 244, 238, 255),
-                width=4,
-            )
+            draw.rounded_rectangle([x0, y0 + 6, x1, y1 + 6], radius=32, fill=(0, 0, 0, 175))
+            if reportage_visual_style:
+                # Sleek native white/gold-trimmed dark glass callout ('Partie 2 déjà postée')
+                draw.rounded_rectangle(
+                    [x0, y0, x1, y1],
+                    radius=32,
+                    fill=(14, 16, 26, 232),
+                    outline=(244, 185, 59, 240),
+                    width=3,
+                )
+            else:
+                draw.rounded_rectangle(
+                    [x0, y0, x1, y1],
+                    radius=36,
+                    fill=(12, 14, 24, 240),
+                    outline=(37, 244, 238, 255),
+                    width=4,
+                )
             draw.text(
                 ((1080 - tw) // 2 - bb[0], y0 + pad_y - bb[1]),
-                clean_o,
+                disp_o,
                 font=o_font,
                 fill=(255, 255, 255, 255),
             )
@@ -926,6 +1024,8 @@ def render_tiktok_clip(
     outro_cta_text: str = "",
     progress_bar: bool = False,
     follow_cta: bool = False,
+    visual_look: str = "natural",
+    reportage_visual_style: str = "",
 ) -> Tuple[Path, Path, float]:
     """
     Renders a 1080x1920 (9:16) H.264/AAC TikTok-ready MP4 clip with FFmpeg:
@@ -1063,12 +1163,25 @@ def render_tiktok_clip(
         or bool(watermark_text.strip())
     )
 
-    has_series_badge = bool(series_badge_text.strip())
+    has_series_badge = bool(series_badge_text.strip()) and reportage_visual_style not in ("viral_white_card", "docu_immersif", "dark_matte_serie")
     series_badge_png, outro_cta_png = _build_series_overlays_png(
         series_badge_text=series_badge_text,
         outro_cta_text=outro_cta_text,
         overlay_dir=work_dir / f"{output_mp4.stem}_overlays",
+        reportage_visual_style=reportage_visual_style,
     )
+
+    # Choose viral native hook card style matching the mode & reference benchmarks
+    if reportage_visual_style == "dark_matte_serie":
+        hook_card_style = "matte_gray"
+    elif series_badge_text.strip().upper().startswith(("FOOT", "BOXE", "MMA", "NBA", "SPORT")):
+        hook_card_style = "crimson_live"
+    else:
+        hook_card_style = "white_card"
+
+    # Keep captions cleanly above 'Partie 1' pill in dark_matte_serie (zero overlap!)
+    eff_cap_y = 1265 if reportage_visual_style == "dark_matte_serie" else 1410
+    eff_strip_band = (1095, 1415) if reportage_visual_style == "dark_matte_serie" else (1240, 1560)
 
     if needs_visual_text:
         if use_ass:
@@ -1099,7 +1212,9 @@ def render_tiktok_clip(
                 overlay_dir=work_dir / f"{output_mp4.stem}_overlays",
                 has_series_badge=has_series_badge,
                 subtitle_emojis=subtitle_emojis,
-                strip_band=(1240, 1560),
+                strip_band=eff_strip_band,
+                hook_card_style=hook_card_style,
+                caption_y=eff_cap_y,
             )
 
     music_file: Optional[Path] = prepare_background_music(
@@ -1172,14 +1287,27 @@ def render_tiktok_clip(
             f"[RET_IDX:v]fps=30,scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h}[rbot];"
             f"[rtop][rbot]vstack=inputs=2,drawbox=x=0:y={half_h - 2}:w={out_w}:h=4:color=0x25F4EE@0.85:t=fill[vbase]"
         )
-    elif framing_mode == "blur_cinema":
-        # Ultra-fast proxy blur (136x240 -> boxblur -> upscale) at 30fps: visually identical silky blur, ~120x faster!
+    elif reportage_visual_style == "dark_matte_serie":
+        # Viral @reportagefr8 dark charcoal matte frame around full uncropped 16:9 TV reportage!
         proxy_w = max(120, (out_w // 8) // 2 * 2)
         proxy_h = max(214, (out_h // 8) // 2 * 2)
         base_filter = (
             f"[0:v]{pre_fps},split=2[bg][fg];"
             f"[bg]scale={proxy_w}:{proxy_h}:force_original_aspect_ratio=increase:flags=fast_bilinear,"
-            f"crop={proxy_w}:{proxy_h},boxblur=5:1,scale={out_w}:{out_h}:flags=fast_bilinear[bgb];"
+            f"crop={proxy_w}:{proxy_h},boxblur=8:1,eq=brightness=-0.46:saturation=0.25:contrast=0.85,"
+            f"scale={out_w}:{out_h}:flags=fast_bilinear[bgb];"
+            f"[fg]scale={out_w}:-2:force_original_aspect_ratio=decrease:flags=fast_bilinear[fgscaled];"
+            f"[bgb][fgscaled]overlay=(W-w)/2:(H-h)/2-{int(out_h * 0.03)}:format=yuv420[vbase]"
+        )
+    elif framing_mode == "blur_cinema":
+        # Ultra-fast proxy blur (136x240 -> boxblur -> upscale) at 30fps with subtle dark polish
+        proxy_w = max(120, (out_w // 8) // 2 * 2)
+        proxy_h = max(214, (out_h // 8) // 2 * 2)
+        base_filter = (
+            f"[0:v]{pre_fps},split=2[bg][fg];"
+            f"[bg]scale={proxy_w}:{proxy_h}:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+            f"crop={proxy_w}:{proxy_h},boxblur=5:1,eq=brightness=-0.10:saturation=0.85,"
+            f"scale={out_w}:{out_h}:flags=fast_bilinear[bgb];"
             f"[fg]scale={out_w}:-2:force_original_aspect_ratio=decrease:flags=fast_bilinear[fgscaled];"
             "[bgb][fgscaled]overlay=(W-w)/2:(H-h)/2:format=yuv420[vbase]"
         )
@@ -1212,6 +1340,13 @@ def render_tiktok_clip(
             )
 
     post_steps: List[str] = []
+    # Apply signature viral cinema color grading for Best Moments (learned from 6 mindset/interview benchmarks!)
+    if visual_look == "dark_mindset":
+        post_steps.append("eq=contrast=1.22:brightness=-0.07:saturation=0.58,vignette=PI/4.5")
+    elif visual_look == "noir_bw":
+        post_steps.append("hue=s=0,eq=contrast=1.30:brightness=-0.04,vignette=PI/4.3")
+    elif visual_look == "podcast_card":
+        post_steps.append("eq=contrast=1.06:saturation=1.08")
     if ass_path is not None:
         post_steps.append(f"ass='{_escape_ffmpeg_path(ass_path)}'")
 
@@ -1362,8 +1497,8 @@ def render_tiktok_clip(
     last_label = "v0"
 
     if caption_stream_idx is not None:
-        cap_y = int(round(out_h * 1240 / 1920.0))
-        cap_h = max(32, int(round(out_h * 320 / 1920.0)) // 2 * 2)
+        cap_y = int(round(out_h * eff_strip_band[0] / 1920.0))
+        cap_h = max(32, int(round(out_h * (eff_strip_band[1] - eff_strip_band[0]) / 1920.0)) // 2 * 2)
         if out_w == 1080 and out_h == 1920:
             filter_parts.append(f"[{caption_stream_idx}:v]fps=30[cap_v]")
         else:

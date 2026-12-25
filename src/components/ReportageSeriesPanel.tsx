@@ -21,9 +21,36 @@ import {
   PacingSpeed,
   ReportageArcMode,
   ReportageSeriesConfig,
+  ReportageVisualStyle,
   RetentionBgPreset,
   TitleOverlayMode,
 } from "@/types/clip";
+
+const REPORTAGE_STYLES: Array<{
+  id: ReportageVisualStyle;
+  label: string;
+  desc: string;
+  tag: string;
+}> = [
+  {
+    id: "viral_white_card",
+    label: "Carte Blanche TikTok",
+    desc: "Carte blanche native + (Partie N) + gros karaoké or",
+    tag: "Top Viral 🔥",
+  },
+  {
+    id: "dark_matte_serie",
+    label: "Série Matte Sombre",
+    desc: "16:9 complet + « Partie 1 » & « Partie 2 déjà postée »",
+    tag: "Profile Clicks",
+  },
+  {
+    id: "docu_immersif",
+    label: "Docu Immersif 9:16",
+    desc: "Plein écran 9:16 + carte blanche 4s au début",
+    tag: "Cinéma",
+  },
+];
 
 interface ReportageSeriesPanelProps {
   config: ReportageSeriesConfig;
@@ -374,6 +401,40 @@ export function ReportageSeriesPanel({
           </div>
         </div>
 
+        {/* Viral Reportage Visual Layout */}
+        <div>
+          <label className="mb-2 block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+            Format Visuel Viral Reportage
+          </label>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {REPORTAGE_STYLES.map((st) => {
+              const active = (config.visualStyle || "viral_white_card") === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onChange({ ...config, visualStyle: st.id })}
+                  className={`rounded-2xl border p-3 text-left transition active:scale-95 ${
+                    active
+                      ? "border-amber-400 bg-amber-400/15 text-white"
+                      : "border-white/10 bg-black/35 text-zinc-400 hover:border-white/20"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="text-xs font-extrabold text-white">{st.label}</p>
+                    <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                      {st.tag}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[10px] leading-snug text-zinc-400">
+                    {st.desc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Custom Series Title + Watermark */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
@@ -610,7 +671,7 @@ export function ReportageSeriesPanel({
             <Subtitles className="h-3.5 w-3.5 text-pulse-cyan" />
             Sous-titres karaoké
           </label>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {CAPTION_STYLES.map((style) => {
               const active = config.captionStyle === style.id;
               return (

@@ -32,12 +32,26 @@ import {
 import { playMusicPreview, stopMusicPreview } from "@/lib/audioPreview";
 import {
   ClipGenerationConfig,
+  ClipVisualLook,
   FramingMode,
   MusicPreset,
   PacingSpeed,
   RetentionBgPreset,
   TargetPlatform,
 } from "@/types/clip";
+
+const VISUAL_LOOK_OPTIONS: Array<{
+  id: ClipVisualLook;
+  label: string;
+  desc: string;
+  swatch: string;
+}> = [
+  { id: "auto", label: "Auto IA ✨", desc: "Étalonnage adapté au clip", swatch: "from-zinc-900 via-amber-500 to-zinc-700" },
+  { id: "dark_mindset", label: "Dark Mindset", desc: "Sombre contrasté • viral", swatch: "from-[#090D16] to-[#27344A]" },
+  { id: "noir_bw", label: "Noir & Blanc", desc: "Luxe monochrome intense", swatch: "from-black to-zinc-400" },
+  { id: "podcast_card", label: "Podcast Card", desc: "Couleur nette + carte blanche", swatch: "from-zinc-200 to-white" },
+  { id: "natural", label: "Naturel HD", desc: "Sans filtre couleur", swatch: "from-sky-500/40 to-emerald-500/40" },
+];
 
 interface BestMomentsPanelProps {
   config: ClipGenerationConfig;
@@ -532,12 +546,46 @@ export function BestMomentsPanel({
           </h3>
         </div>
 
+        {/* Viral Cinema Visual Look */}
+        <div className="mb-4">
+          <p className="mb-2 text-xs font-medium text-zinc-400">
+            Étalonnage Cinéma &amp; Look Viral (Mindset / Interview)
+          </p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {VISUAL_LOOK_OPTIONS.map((lk) => {
+              const active = (config.visualLook || "auto") === lk.id;
+              return (
+                <button
+                  key={lk.id}
+                  type="button"
+                  onClick={() => onChange({ ...config, visualLook: lk.id })}
+                  className={`flex items-center gap-2 rounded-2xl border p-2 text-left transition active:scale-95 ${
+                    active
+                      ? "border-amber-400 bg-amber-400/15"
+                      : "border-white/10 bg-black/35 hover:border-white/25"
+                  }`}
+                >
+                  <span
+                    className={`h-6 w-6 shrink-0 rounded-lg bg-gradient-to-br ${lk.swatch} ring-1 ring-white/20`}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-[11px] font-extrabold text-white">
+                      {lk.label}
+                    </p>
+                    <p className="truncate text-[9px] text-zinc-400">{lk.desc}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Caption Styles */}
         <div className="mb-4">
           <p className="mb-2 text-xs font-medium text-zinc-400">
             Sous-titres karaoké mot-à-mot
           </p>
-          <div className="no-scrollbar flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 sm:grid sm:grid-cols-5 sm:overflow-visible">
+          <div className="no-scrollbar flex snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 sm:grid sm:grid-cols-3 sm:overflow-visible xl:grid-cols-6">
             {CAPTION_STYLES.map((style) => {
               const active = config.captionStyle === style.id;
               return (

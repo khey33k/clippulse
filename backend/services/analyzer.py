@@ -233,26 +233,34 @@ def detect_viral_scenes(
 
     if transcript_text and (gemini_key or openai_key):
         prompt = f"""
+Tu es le monteur viral derrière les plus gros comptes TikTok FR mindset, interviews & podcasts (500K–5M vues par clip).
 Analyse cette transcription de la vidéo YouTube "{source_title}" (durée totale {video_duration:.1f}s) et sélectionne les {clip_count} MEILLEURES scènes virales pour {target_platform.upper()} (Pour Toi / FYP).
 
-CONTRAINTES STRICTES :
-1. Chaque clip DOIT durer entre {min_duration} et {max_duration} secondes (end_time - start_time).
-2. Ne coupe JAMAIS au milieu d'une phrase : démarre sur un hook fort (question, choc, révélation, émotion) et termine sur une punchline ou chute complète.
-3. Les clips ne doivent PAS se chevaucher.
-4. Rédige les titres, hooks (3-5 mots en MAJUSCULES), légendes et raisons en FRANÇAIS percutant génération TikTok.
+PLAYBOOK VIRAL APPRIS DES MEILLEURS CLIPS TENDANCE :
+1. **Zéro échauffement mou** : coupe DIRECTEMENT sur la phrase choc / vérité brutale / question qui stoppe le scroll (JAMAIS sur « euh alors bonjour », « donc voilà », « pour répondre à ta question »).
+2. **Arc complet dans chaque clip** : chaque extrait doit contenir (a) une punchline d'accroche forte dans les 2 premières secondes, (b) un développement concret ou une histoire vraie, (c) une phrase de conclusion percutante (« mic-drop »).
+3. **Sujets les plus viraux en priorité** : vérités brutes sur l'argent, la discipline, la solitude, la psychologie, les relations, les erreurs fatales, anecdotes choquantes, prises de position clivantes ou confessions émouvantes.
+4. **Durée stricte** : chaque clip DOIT durer entre {min_duration} et {max_duration} secondes (`end_time - start_time`), sans chevauchement, sans jamais couper un mot.
+5. **Hook natif TikTok naturel** : écris `hook_text` en **français naturel (majuscule seulement au début, PAS TOUT EN MAJUSCULES !)** comme un vrai titre de carte TikTok virale (5 à 10 mots max, ex: "La vraie raison pour laquelle tu restes bloqué", "Ce conseil sur l'argent change tout").
+6. **Look visuel recommandé (`visual_look`)** : choisis pour chaque clip le meilleur rendu cinéma parmi :
+   - `"dark_mindset"` : interview mindset, discipline, succès, sport, business sérieux (étalonnage sombre contrasté viral)
+   - `"noir_bw"` : confession profonde, vérité dure, moment philosophique intense (noir & blanc luxe contrasté)
+   - `"podcast_card"` : podcast conversationnel, débat, anecdote moderne (naturel net + carte titre blanche TikTok)
+   - `"natural"` : humour, vlog, divertissement, gaming
 
 Retourne UNIQUEMENT un tableau JSON de {clip_count} objets ayant exactement ces clés :
 [
   {{
     "start_time": 120.5,
     "end_time": 154.0,
-    "title": "Titre court et accrocheur",
-    "hook_text": "HOOK COURT 4 MOTS 🔥",
-    "viral_score": 94,
-    "score_breakdown": {{"hook": 96, "retention": 93, "emotion": 91, "pacing": 95}},
-    "caption_text": "Légende engageante avec appel aux commentaires",
-    "hashtags": ["#pourtoi", "#fyp", "#viral", "#tiktokfrance", "#niche"],
-    "reason": "Explication courte de pourquoi ce moment va percer",
+    "title": "Titre viral naturel et précis",
+    "hook_text": "La vraie raison pour laquelle 99 % abandonnent",
+    "visual_look": "dark_mindset",
+    "viral_score": 95,
+    "score_breakdown": {{"hook": 97, "retention": 94, "emotion": 93, "pacing": 95}},
+    "caption_text": "Tu es d'accord avec lui ou il exagère ? Dis-le en commentaire 👇",
+    "hashtags": ["#mindset", "#pourtoi", "#fyp", "#motivation", "#interview", "#viral"],
+    "reason": "Démarre sur une vérité choc sans temps mort et conclut sur une punchline mémorable.",
     "transcript_excerpt": "Les 1-2 phrases les plus fortes du passage"
   }}
 ]
@@ -266,6 +274,7 @@ TRANSCRIPTION :
                 if gemini_key
                 else _call_openai(prompt, openai_key or "")
             )
+            valid_looks = {"dark_mindset", "noir_bw", "podcast_card", "natural"}
             validated: List[Dict[str, Any]] = []
             for item in raw_clips:
                 s = max(0.0, float(item.get("start_time", 0)))
@@ -277,12 +286,16 @@ TRANSCRIPTION :
                 if e <= s + 4:
                     continue
                 sb = item.get("score_breakdown") or {}
+                v_look = str(item.get("visual_look") or "dark_mindset").strip().lower()
+                if v_look not in valid_looks:
+                    v_look = "dark_mindset"
                 validated.append(
                     {
                         "start_time": round(s, 2),
                         "end_time": round(e, 2),
                         "title": str(item.get("title") or source_title)[:90],
-                        "hook_text": str(item.get("hook_text") or "REGARDE ÇA 🔥")[:42],
+                        "hook_text": str(item.get("hook_text") or "Ce passage change tout")[:68],
+                        "visual_look": v_look,
                         "viral_score": max(60, min(99, int(item.get("viral_score", 88)))),
                         "score_breakdown": {
                             "hook": max(60, min(99, int(sb.get("hook", 90)))),

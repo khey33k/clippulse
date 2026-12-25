@@ -192,22 +192,34 @@ def _call_llm_json_object(prompt: str) -> Optional[Dict[str, Any]]:
 
 
 def _clean_series_title(raw: str, fallback: str) -> str:
+    """
+    Preserves viral French TikTok story hooks in clean sentence-case (up to 92 chars)
+    like "Il s'est fait voler 1600€ sur son compte CPF et confronte les escros"
+    instead of truncated ALL-CAPS headers.
+    """
     txt = (raw or "").strip()
     if not txt:
-        txt = fallback or "REPORTAGE CHOC"
+        txt = fallback or "Ce reportage choque tout le monde"
     # Strip YouTube brackets/channel suffixes like " | Enquête Exclusive", "[Documentaire]"
     txt = re.sub(r"[\(\[][^\)\]]*[\)\]]", "", txt)
     txt = re.split(r"\s*[\|•—]\s*", txt)[0]
     txt = re.sub(r"\s+", " ", txt).strip()
-    if len(txt) > 46:
+    if len(txt) > 92:
         words = txt.split()
         out = ""
         for w in words:
-            if len(out) + len(w) + 1 > 46:
+            if len(out) + len(w) + 1 > 92:
                 break
             out = f"{out} {w}".strip()
-        txt = out or txt[:46]
-    return txt.upper() or "REPORTAGE CHOC"
+        txt = out or txt[:92]
+    if not txt:
+        return "Ce reportage choque tout le monde"
+    # Convert screaming ALL-CAPS fallback titles into natural readable sentence case
+    if txt.isupper() and len(txt) > 10:
+        txt = txt[0] + txt[1:].lower()
+    elif txt[0].islower():
+        txt = txt[0].upper() + txt[1:]
+    return txt
 
 
 def _build_full_doc_overview(
@@ -520,22 +532,22 @@ RÈGLES STRICTES :
 1. CONTINUITÉ PARFAITE : la Partie 2 DOIT commencer exactement où la Partie 1 s'arrête (`part[k+1].start_time == part[k].end_time`), idem jusqu'à la Partie {part_count}. Ne saute AUCUNE phrase importante et ne fais AUCUN chevauchement !
 2. DURÉE PAR PARTIE : vise ~{part_duration}s par partie (toujours entre {min_part}s et {max_part}s).
 3. COUPURES CLIFFHANGER : ne coupe JAMAIS au milieu d'un mot ou d'une phrase. Pour les Parties 1 à {part_count - 1}, termine sur un moment de suspense, une révélation en cours ou une question forte qui oblige le spectateur à cliquer sur la Partie suivante !
-4. LANGUE : Français naturel, percutant, style TikTok reportage/enquête.
-5. TITRE DE SÉRIE : garde un titre de série court et marquant (3 à 6 mots, ex: "{series_title_hint or 'INFILTRATION DANS LE CARTEL'}").
+4. LANGUE & ORTHOGRAPHE IMPECCABLES : Français naturel, vivant, sans faute d'orthographe, style comptes reportage TikTok à 2M+ vues (@actus.magazine / @reportagefr8).
+5. TITRE DE SÉRIE VIRAL (TRÈS IMPORTANT) : écris un titre narratif naturel en **phrase normale (PAS tout en majuscules !)** de 45 à 88 caractères qui résume l'enjeu humain, le conflit ou un chiffre concret (ex: "Il s'est fait voler 1600€ sur son compte CPF et décide d'aller confronter les escros", "Au cœur d'une prison pour femmes en France", "{series_title_hint or 'Une enquête choc en caméra cachée'}").
 
 Retourne UNIQUEMENT un objet JSON valide :
 {{
-  "series_title": "TITRE COURT DE LA SÉRIE",
+  "series_title": "Phrase narrative virale naturelle (45-88 caractères, majuscule seulement au début)",
   "arc_summary": "Résumé en 1 phrase du fil conducteur de cette série",
   "parts": [
     {{
       "part_number": 1,
       "start_time": {arc_start:.1f},
       "end_time": {arc_start + part_duration:.1f},
-      "episode_hook": "ACCROCHE COURTE 3-5 MOTS",
+      "episode_hook": "Accroche courte naturelle de cet épisode",
       "viral_score": 95,
       "score_breakdown": {{"hook": 96, "retention": 95, "emotion": 93, "pacing": 92}},
-      "caption_text": "Partie 1/{part_count} — Phrase courte qui accroche. La suite dans la Partie 2 👇",
+      "caption_text": "Partie 1/{part_count} — Phrase courte qui accroche. Partie 2 déjà postée sur le profil 👇",
       "hashtags": ["#reportage", "#enquete", "#partie1", "#pourtoi", "#fyp", "#storytime"],
       "cliffhanger_reason": "Pourquoi la fin de cette partie donne envie de voir la Partie 2"
     }}
@@ -647,23 +659,27 @@ def _normalize_and_validate_parts(
             )
         ep_hook = ep_hook[:48]
 
-        badge_text = f"PARTIE {p_num} / {part_count}" if show_part_badge else ""
+        badge_text = f"Partie {p_num}" if show_part_badge else ""
         if show_next_part_cta:
             outro_cta = (
-                f"SUITE EN PARTIE {p_num + 1}  ›"
+                f"Partie {p_num + 1} déjà postée"
                 if p_num < part_count
-                else "FIN DE LA SÉRIE • ABONNE-TOI"
+                else "Fin de la série • Abonne-toi"
             )
         else:
             outro_cta = ""
 
-        # Top video banner stays super clean: series title (plus episode subtitle if short)
-        banner_hook = series_title if series_title else ep_hook
+        # Top video card carries the clean natural French story hook + inline (Partie N)
+        banner_hook = (
+            f"{series_title} (Partie {p_num})"
+            if (series_title and show_part_badge)
+            else (series_title or ep_hook)
+        )
 
         default_caption = (
-            f"Partie {p_num}/{part_count} — {series_title.capitalize()} : {ep_hook.lower()}. "
+            f"Partie {p_num}/{part_count} — {series_title} "
             + (
-                f"La suite juste après dans la Partie {p_num + 1} 👇 Abonne-toi pour ne rien rater !"
+                f"Partie {p_num + 1} déjà sur le profil 👇 Abonne-toi pour ne rien rater !"
                 if p_num < part_count
                 else "Fin de la série ! Dis-moi ce que tu en as pensé en commentaire 👇"
             )

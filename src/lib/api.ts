@@ -567,6 +567,7 @@ export async function startClipJob(
       max_duration: config.maxDuration,
       clip_count: config.clipCount,
       caption_style: config.captionStyle,
+      visual_look: config.visualLook || "auto",
       framing_mode: config.framingMode,
       pacing_speed: config.pacingSpeed,
       add_hook_banner: config.addHookBanner,
@@ -1277,6 +1278,7 @@ export async function startReportageSeriesJob(
           ? parseTimecodeToSeconds(config.startTimeInput)
           : 0,
       series_title: config.seriesTitle.trim(),
+      visual_style: config.visualStyle || "viral_white_card",
       caption_style: config.captionStyle,
       framing_mode: config.framingMode,
       pacing_speed: config.pacingSpeed,

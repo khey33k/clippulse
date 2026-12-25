@@ -235,6 +235,16 @@ export const CAPTION_STYLES = [
     highlightClass: "text-yellow-300 scale-110",
   },
   {
+    id: "luxury_white" as const,
+    name: "Mindset Luxe",
+    previewWords: ["Reste", "focus", "toujours"],
+    highlightIndex: 1,
+    bg: "from-zinc-700/35 to-amber-500/15",
+    wordClass:
+      "font-extrabold tracking-tight text-white drop-shadow-[0_3px_6px_rgba(0,0,0,0.95)]",
+    highlightClass: "text-amber-300",
+  },
+  {
     id: "mrbeast" as const,
     name: "MrBeast Pop",
     previewWords: ["TU", "VAS", "HALLUCINER"],

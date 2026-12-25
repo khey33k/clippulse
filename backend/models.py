@@ -15,7 +15,9 @@ def _check_youtube(value: str, *, required: bool) -> str:
     return v
 
 
-CaptionStyle = Literal["hormozi", "mrbeast", "neon", "minimal", "none"]
+CaptionStyle = Literal["hormozi", "luxury_white", "mrbeast", "neon", "minimal", "none"]
+ClipVisualLook = Literal["auto", "dark_mindset", "noir_bw", "podcast_card", "natural"]
+ReportageVisualStyle = Literal["viral_white_card", "dark_matte_serie", "docu_immersif"]
 FramingMode = Literal["auto_9_16", "blur_cinema", "split_screen"]
 TargetPlatform = Literal["tiktok", "reels", "shorts"]
 TitleOverlayMode = Literal["hook_3s", "full_video", "none"]
@@ -116,12 +118,13 @@ class CreateJobRequest(BaseModel):
     min_duration: int = Field(default=25, ge=8, le=180)
     max_duration: int = Field(default=45, ge=10, le=240)
     clip_count: int = Field(default=3, ge=1, le=8)
-    caption_style: CaptionStyle = "hormozi"
+    caption_style: CaptionStyle = "luxury_white"
+    visual_look: ClipVisualLook = "auto"
     framing_mode: FramingMode = "auto_9_16"
     pacing_speed: float = Field(default=1.05, ge=1.0, le=1.25)
     add_hook_banner: bool = True
     title_overlay_mode: TitleOverlayMode = "hook_3s"
-    watermark_text: str = "@clip.rd"
+    watermark_text: str = "@clip.rd54"
     auto_zoom: bool = True
     enhance_audio: bool = True
     target_platform: TargetPlatform = "tiktok"
@@ -264,13 +267,14 @@ class CreateReportageSeriesRequest(BaseModel):
     focus_topic: str = ""
     start_time_sec: float = Field(default=0.0, ge=0.0, le=21600.0)
     series_title: str = ""
+    visual_style: ReportageVisualStyle = "viral_white_card"
     caption_style: CaptionStyle = "hormozi"
     framing_mode: FramingMode = "blur_cinema"
     pacing_speed: float = Field(default=1.0, ge=1.0, le=1.2)
     title_overlay_mode: TitleOverlayMode = "full_video"
     show_part_badge: bool = True
     show_next_part_cta: bool = True
-    watermark_text: str = "@clip.rd"
+    watermark_text: str = "@clip.rd54"
     enhance_audio: bool = True
     face_tracking: bool = True
     active_speaker: bool = True

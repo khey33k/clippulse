@@ -1,0 +1,47 @@
+{
+  "version": "2.0",
+  "trained_packs": {
+    "music_breakdown": {
+      "reference_count": 9,
+      "benchmark_style": "@decode.rap",
+      "formula": [
+        "2s curiosity question hook -> immediate Karaoke Lyric Break #1 at 00:03",
+        "Word-by-word double-meaning / etymology / official album vinyl reveal",
+        "Mandatory retention loop around 25% ('Et reste jusqu'au bout parce que...')",
+        "2-3 distinct synced karaoke lyric breaks + archival Polaroids + B&W portrait stats + red stamps + calendar dates",
+        "Thesis payoff + animated cursor-click Subscribe CTA ('Propose ton son en commentaire')"
+      ]
+    },
+    "best_moments": {
+      "reference_count": 6,
+      "benchmark_creators": ["@ghost_mentality490", "@milliardaire.mindset", "@mindset_dev77", "@succes.et.vision"],
+      "visual_looks": {
+        "dark_mindset": "High-contrast dark moody cinema grading (contrast 1.22, brightness -0.07, saturation 0.58) + soft radial vignette + subtle push-in zoom",
+        "noir_bw": "Crisp high-contrast luxury black & white (hue s=0, contrast 1.30, brightness -0.04) + vignette",
+        "podcast_card": "Clean vivid framing + native white rounded TikTok hook card at top + punchy 2-word karaoke subtitles",
+        "natural": "Clean natural HD framing without color tint"
+      },
+      "editorial_rules": [
+        "Start directly on the explosive opening punchline (zero filler warmup)",
+        "Prioritize hard truths about mindset, money, discipline, focus, psychology, and emotional confessions",
+        "Keep subtitles ultra-clean 1-2 words with soft shadow (luxury_white) or crisp 2-word gold karaoke (hormozi)",
+        "Use natural sentence-case French curiosity hooks in white rounded card (never garish all-caps pink bars)"
+      ]
+    },
+    "reportage_series": {
+      "reference_count": 7,
+      "benchmark_creators": ["@actus.magazine", "@reportagefr8", "@documentaire2026"],
+      "visual_styles": {
+        "viral_white_card": "Native white rounded TikTok story card at top with '(Partie N)' inline + silky blur cinema or 9:16 + chunky 2-word gold/white karaoke captions + bottom retention callout",
+        "dark_matte_serie": "Deep dark charcoal matte backdrop around full uncropped 16:9 TV frame + soft rounded story card above + matte 'Partie N' pill below frame + 'Partie N+1 déjà postée' profile-click trigger",
+        "docu_immersif": "Clean full-screen 9:16 crop + white rounded TikTok title sticker for first 4s only then full visual immersion"
+      },
+      "editorial_rules": [
+        "Natural sentence-case French story hook (45-95 chars) naming concrete stakes, human conflict, or exact numbers (e.g. '1600€', 'prison pour femmes')",
+        "Zero grammar/spelling errors; never scream in truncated all-caps",
+        "Preserve original TV dialogue clarity by default (music_preset='none')",
+        "Cut every part strictly at peak cliffhanger tension so Part k+1 resumes on the exact next word"
+      ]
+    }
+  }
+}
