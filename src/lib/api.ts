@@ -537,6 +537,8 @@ export async function startMusicBreakdownJob(
       target_duration: config.targetDuration,
       voice_key: config.voiceKey,
       audio_mode: config.audioMode,
+      visual_theme: config.visualTheme || "auto",
+      include_subscribe_cta: config.includeSubscribeCta ?? true,
       music_preset: config.musicPreset,
       music_volume: config.musicVolume,
       caption_style: config.captionStyle,

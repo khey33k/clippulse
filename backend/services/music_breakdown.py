@@ -38,6 +38,12 @@ from services.breakdown_renderer import (
     render_clip_overlay_scene_mp4,
     render_motion_graphics_scene_mp4,
 )
+from services.breakdown_themes import (
+    VALID_MOTIFS,
+    VALID_THEMES,
+    fetch_album_cover,
+    resolve_theme_name,
+)
 from services.editor import resolve_ffmpeg_bin
 from services.morale_svg_art import generate_layered_morale_svgs
 from services.music import prepare_background_music
@@ -57,10 +63,15 @@ VALID_SCENE_TYPES = {
     "polaroid_photo",
     "portrait_stat",
     "dual_compare",
+    "album_vinyl",
+    "calendar_date",
+    "red_stamp",
+    "clip_icons",
     "quote_card",
     "typography_reveal",
     "vector_motion",
     "outro_question",
+    "subscribe_cta",
 }
 
 VALID_VECTOR_TEMPLATES = {
@@ -71,6 +82,9 @@ VALID_VECTOR_TEMPLATES = {
     "broken_chain",
     "crown_throne",
     "clock_hourglass",
+    "padlock_reveal",
+    "phone_lockscreen",
+    "speedometer_dial",
     "custom_svg",
 }
 
@@ -78,8 +92,11 @@ MOTION_SCENE_TYPES = {
     "polaroid_photo",
     "portrait_stat",
     "dual_compare",
+    "album_vinyl",
+    "calendar_date",
     "typography_reveal",
     "vector_motion",
+    "subscribe_cta",
 }
 
 _FR_STOPWORDS = {
@@ -102,13 +119,13 @@ def _norm_tokens(text: str) -> List[str]:
 
 
 def _estimate_script_duration(scenes: List[Dict[str, Any]], pacing_speed: float = 1.05) -> float:
-    """Calibrated duration estimator matching real Gemini French documentary TTS (~2.08 w/s)."""
+    """Calibrated duration estimator balanced across Gemini TTS & calm Edge Multilingual (~2.32 w/s)."""
     total = 0.0
-    wps = 2.02 * max(0.95, min(1.18, float(pacing_speed)))
+    wps = 2.30 * max(0.95, min(1.18, float(pacing_speed)))
     for sc in scenes:
         st = str(sc.get("scene_type") or "clip_scene").strip().lower()
         if st == "lyric_break":
-            total += max(2.8, min(4.2, float(sc.get("duration_sec") or 3.6)))
+            total += max(2.8, min(4.2, float(sc.get("duration_sec") or 3.8)))
         else:
             words = len(str(sc.get("narration") or "").split())
             total += max(2.4, (words / wps) + 0.22)
@@ -216,6 +233,20 @@ def _synthesize_fallback_narration(sc: Dict[str, Any], song_label: str) -> str:
             return f"Sur ce point précis, {pt.lower()}, la symbolique visuelle du clip répond exactement aux paroles."
     if st == "outro_question":
         return "Et toi, quel autre morceau tu veux qu'on décrypte dans le prochain épisode ?"
+    if st == "subscribe_cta":
+        return "Abonne-toi et j'analyserai le son le plus liké en commentaire."
+    if st == "album_vinyl":
+        alb = str(sc.get("pill_text") or sc.get("album_query") or song_label).strip()
+        return f"À sa sortie, ce projet autour de {alb} a marqué toute une génération d'auditeurs."
+    if st == "calendar_date":
+        yr = str(sc.get("calendar_year") or "").strip()
+        mo = str(sc.get("calendar_month") or "").strip()
+        return f"Cette date précise, {mo} {yr}, donne aujourd'hui un tout autre poids à ce passage."
+    if st == "red_stamp":
+        st_txt = str(sc.get("stamp_text") or "ce détail caché").strip()
+        return f"C'est précisément ce point, {st_txt.lower()}, que presque tout le monde rate à la première écoute."
+    if st == "clip_icons":
+        return "Regarde bien ce plan précis du clip : la mise en scène confirme mot pour mot ce qu'il raconte."
     return f"Regarde bien ce détail caché dans {song_label}, presque personne ne le remarque à la première écoute."
 
 
@@ -286,15 +317,16 @@ def _enforce_breakdown_variety(
     video_duration: float,
     target_duration: int = 55,
     segs: Optional[List[TranscriptSegment]] = None,
+    visual_theme: str = "auto",
+    include_subscribe_cta: bool = True,
 ) -> Dict[str, Any]:
     """
-    Guarantees a dynamic, @decode.rap-grade visual rhythm, duration fidelity & synced lyrics:
-    - Never drops motion scenes due to empty narration (synthesizes clean editorial narration)
+    Guarantees a dynamic, @decode.rap++-grade visual rhythm, duration fidelity & synced lyrics:
+    - Resolves bespoke per-song visual_theme & top-right signature motif_icon
+    - Never drops motion scenes due to empty narration
     - Aligns EVERY lyric_break directly onto the real timestamped transcript (zero wrong audio!)
-    - Guarantees >= 50% rich starry-navy motion/documentary scenes (zero clip-only videos!)
-    - Deduplicates repeated photo_query values and consecutive identical templates
-    - Keeps valid timestamps inside [0.5, video_duration - 5]
-    - Ensures opening is clip_hook and closing is outro_question
+    - Guarantees >= 52% rich themed motion/documentary scenes (zero clip-only videos!)
+    - Ends cleanly with animated subscribe_cta (or outro_question if disabled)
     """
     scenes = script.get("scenes") or []
     if not scenes:
@@ -303,6 +335,18 @@ def _enforce_breakdown_variety(
     if not str(script.get("song_label") or "").strip():
         script["song_label"] = _clean_song_label(source_title, channel)
     song_label = str(script["song_label"])
+
+    # Resolve theme (respect explicit user override, else AI suggestion, else smart song-title match)
+    ai_theme = str(script.get("visual_theme") or "").strip().lower()
+    if visual_theme and visual_theme != "auto" and visual_theme in VALID_THEMES:
+        script["visual_theme"] = visual_theme
+    elif ai_theme in VALID_THEMES:
+        script["visual_theme"] = ai_theme
+    else:
+        script["visual_theme"] = resolve_theme_name("auto", f"{source_title} {song_label}")
+
+    ai_motif = str(script.get("motif_icon") or "").strip().lower()
+    script["motif_icon"] = ai_motif if ai_motif in VALID_MOTIFS else "crown"
 
     max_ts = max(5.0, video_duration - 6.0)
     max_lyric_breaks = 1 if target_duration <= 35 else (2 if target_duration <= 72 else 3)
@@ -314,12 +358,15 @@ def _enforce_breakdown_variety(
     lyric_breaks = 0
 
     vector_cycle = [
-        "spotlight_podium",
-        "city_skyline",
+        "padlock_reveal",
         "crown_throne",
+        "city_skyline",
+        "speedometer_dial",
         "open_book",
+        "phone_lockscreen",
         "group_highlight",
         "clock_hourglass",
+        "spotlight_podium",
         "broken_chain",
         "custom_svg",
     ]
@@ -340,7 +387,7 @@ def _enforce_breakdown_variety(
         if idx == 0:
             st = "clip_hook"
         elif idx == len(scenes) - 1:
-            st = "outro_question"
+            st = "subscribe_cta" if include_subscribe_cta else "outro_question"
 
         # Normalize narration early so no valid scene is ever dropped downstream
         narr = _extract_narration(sc)
@@ -528,14 +575,22 @@ def analyze_music_video_with_vision(
     keyframes: List[Tuple[float, Path]],
     lyrics_excerpt: str,
     angle: str = "all_secrets",
-    target_duration: int = 55,
+    target_duration: int = 90,
     custom_focus: str = "",
     segs: Optional[List[TranscriptSegment]] = None,
+    visual_theme: str = "auto",
+    include_subscribe_cta: bool = True,
 ) -> Dict[str, Any]:
     """
-    Uses Gemini 2.5 Flash Multimodal Vision + timestamped lyrics to author an authentic
-    @decode.rap-style French TikTok documentary breakdown calibrated precisely to
-    target_duration (30s / 45s / 65s / 90s) with automatic expansion if too short!
+    Uses Gemini 2.5 Flash Multimodal Vision + timestamped lyrics to author a next-gen
+    viral rap documentary breakdown (learned from 9 trending @decode.rap benchmarks!):
+    - Beat 1: 2s question hook -> IMMEDIATE Karaoke Lyric Break #1!
+    - Beat 2: Word-by-word double-meaning / etymology / album vinyl reveal
+    - Beat 3: Mandatory retention loop at ~25% ('Et reste jusqu'au bout parce que...')
+    - Beat 4: Escalating acts (2 more synced Karaoke Lyric Breaks, Polaroids, B&W portrait stats,
+      dual circular compare, red stamps, calendar dates, floating clip icons, bespoke 2D vectors)
+    - Beat 5: Thesis payoff tying all clues together
+    - Beat 6: Animated cursor-click Subscribe CTA ('Propose ton son en commentaire')
     """
     angle_desc = ANGLE_PROMPTS.get(angle, ANGLE_PROMPTS["all_secrets"])
     song_label = _clean_song_label(source_title, channel)
@@ -543,104 +598,140 @@ def analyze_music_video_with_vision(
     scene_count = max(6, min(15, round(target_duration / 6.0)))
     spoken_scenes_goal = max(4, scene_count - lyric_break_goal)
     spoken_budget_sec = max(16.0, float(target_duration) - lyric_break_goal * 3.8)
-    target_words = max(48, int(round(spoken_budget_sec * 2.02)))
+    target_words = max(54, int(round(spoken_budget_sec * 2.32)))
     words_per_scene_min = max(9, int(round((target_words / spoken_scenes_goal) * 0.85)))
     words_per_scene_max = max(words_per_scene_min + 4, int(round((target_words / spoken_scenes_goal) * 1.18)))
     ts_summary = ", ".join(f"Image {i+1} = {ts}s" for i, (ts, _) in enumerate(keyframes))
+    closing_type = "subscribe_cta" if include_subscribe_cta else "outro_question"
 
-    prompt = f"""Tu es le réalisateur & scénariste de la chaîne TikTok virale "@decode.rap" (vidéos documentaires à 2M+ vues qui décodent les paroles, samples d'interviews, références historiques/cinéma, doubles sens et plans cachés de Ninho, PNL, Damso, Booba, SCH, Orelsan, Travis Scott...).
+    prompt = f"""Tu es le directeur créatif & scénariste #1 mondial des décryptages rap viraux TikTok (format "@decode.rap" amélioré, vidéos à 2M–8M de vues qui décortiquent les doubles sens, jeux de mots, samples d'interviews, références historiques/cinéma et plans cachés de Ninho, PNL, Werenoi, Bouss, Damso, Booba, SCH, Orelsan...).
 
 MORCEAU / CLIP ANALYSÉ :
 - Titre : "{source_title}"
 - Artiste / Chaîne : "{channel}"
 - Pilule chanson : "{song_label}"
 - Durée du clip : {video_duration:.0f}s
-- Durée CIBLE IMPÉRATIVE du décryptage : **{target_duration} secondes** (~{target_words} mots narrés au total + {lyric_break_goal} Lyric Break(s)!)
+- Durée CIBLE IMPÉRATIVE du décryptage : **{target_duration} secondes** (~{target_words} mots narrés au total + {lyric_break_goal} Lyric Break(s) Karaoké!)
 - Angle demandé : {angle_desc}
 {f"- Précision utilisateur : {custom_focus}" if custom_focus else ""}
 {f"- Paroles & dialogues horodatés extraits :{chr(10)}{lyrics_excerpt[:6500]}" if lyrics_excerpt else ""}
 - Images clés du clip (jointes ci-dessous) : {ts_summary}
 
-MISSION CRITIQUE (RESPECTE LA DURÉE DE {target_duration}s !) :
-Écris un décryptage **ULTRA-CAPTIVANT, CULTUREL, DOCUMENTÉ ET RYTHMÉ** d'une durée réelle de **~{target_duration} secondes** composé d'EXACTEMENT **{scene_count} scènes** :
-- **{spoken_scenes_goal} scènes narrées** (avec OBLIGATOIREMENT un champ `"narration"` non vide de **{words_per_scene_min} à {words_per_scene_max} mots** par scène, soit ~{target_words} mots au total !)
-- **{lyric_break_goal} scènes `"lyric_break"`** espacées dans la vidéo (chacune sur un passage DIFFÉRENT et marquant des paroles horodatées ci-dessus !).
-- **AU MOINS LA MOITIÉ DES SCÈNES ({max(4, scene_count // 2)}+ scènes)** DOIVENT être des visuels documentaires bleu nuit étoilé (`polaroid_photo`, `portrait_stat`, `dual_compare`, `typography_reveal`, `vector_motion`, `quote_card`) — JAMAIS uniquement des extraits bruts du clip !
+STRUCTURE NARRATIVE VIRALE EN 6 TEMPS (OBLIGATOIRE — C'EST CE QUI FAIT EXPLOSER LE WATCH-TIME) :
+1. **SCÈNE 1 (`clip_hook`) — Question choc ultra-courte (2–3s)** : Ex: "Pourquoi Ninho a appelé ce son Jefe ?" ou "Pourquoi PNL se dit seul sous la capuche ?".
+2. **SCÈNE 2 (`lyric_break` #1 IMMÉDIAT !)** : Dès la 3e seconde, laisse entrer le VRAI son à 100 % avec les paroles karaoké géantes de la phrase qui pose l'énigme !
+3. **SCÈNES 3–4 — Décorticage chirurgical** : Décortique le 1er double sens mot par mot (`typography_reveal` `split_word`/`transform`, `album_vinyl` ou `vector_motion`).
+4. **SCÈNE 5 — BOUCLE DE RÉTENTION OBLIGATOIRE** : Glisse naturellement dans la narration une accroche de rétention du style : *"Et reste jusqu'au bout parce que [le sample caché / le deuxième couplet / la toute fin du son] cache encore un secret que presque personne n'a capté."*
+5. **SCÈNES 6 à {scene_count - 2} — Escalade culturelle & révélations** : Alterne 1 à {max(1, lyric_break_goal - 1)} autres `lyric_break`s différents, des visuels documentaires d'archive (`polaroid_photo`, `portrait_stat`, `dual_compare`, `album_vinyl`, `calendar_date`), des effets cinéma sur le clip (`red_stamp`, `clip_icons`, `quote_card`) et des métaphores 2D animées (`vector_motion`, `typography_reveal`) !
+6. **AVANT-DERNIÈRE SCÈNE — Payoff / Révélation finale** : Relie TOUS les indices dans une phrase finale brillante ("Alors [Titre], ce n'est pas juste X, c'est...").
+7. **DERNIÈRE SCÈNE (`{closing_type}`)** : Call-to-action final court et efficace ("Abonne-toi et j'analyserai le son le plus liké en commentaire.").
 
-INTELLIGENCE CULTURELLE & AUTHENTICITÉ (TRÈS IMPORTANT) :
-- **Samples / Interviews / Voix dans le morceau** : Regarde attentivement s'il y a un extrait parlé, une interview ou une citation célèbre dans les paroles (par exemple Charles Aznavour dans *Jefe*, un film culte, un discours historique). Identifie la personnalité réelle si tu la reconnais avec certitude et consacre-lui 2 à 3 scènes (Polaroïd Wikipédia + portrait chiffré + comparaison circulaire avec l'artiste) !
+DIRECTION ARTISTIQUE SUR-MESURE POUR CE MORCEAU :
+- Choisis `"visual_theme"` adapté à l'ambiance exacte du son parmi :
+  - `"midnight_navy"` (nuit, rue, mélancolie, PNL, Malcolm, classique)
+  - `"luxury_espresso"` (luxe, mode, Fendi, Jefe, succès sombre, richesse)
+  - `"crimson_noir"` (guerre, tragédie, trahison, hommage, intensité, Boussole)
+  - `"sunburst_gold"` (voiture de luxe, couronne, or, diamant, pyramide, C63, sommet)
+  - `"cosmic_cyan"` (planète, espace, pluie, ciel, émotion, Uranus, Angela)
+  - `"emerald_noir"` (argent, billets, business, indépendance, biff)
+- Choisis `"motif_icon"` (petit badge discret en haut à droite) parmi : `"moon"`, `"crown"`, `"mic"`, `"pyramid"`, `"diamond"`, `"flame"`, `"sprout"`, `"music"`.
+
+INTELLIGENCE CULTURELLE & AUTHENTICITÉ :
+- **Samples / Interviews / Voix dans le morceau** : Repère en priorité tout extrait parlé / interview / film présent dans la transcription (ex: Charles Aznavour dans *Jefe*). Identifie la personnalité réelle avec certitude et consacre-lui Polaroïd + comparaison circulaire `dual_compare` !
 - **ZÉRO piège sur les fautes d'auto-transcription YouTube** : Les sous-titres automatiques déforment parfois l'argot, les prénoms ou les mots anglais. Ignore complètement ces fautes d'écoute (ne les cite jamais et ne fais JAMAIS de blague ni de jeu de mots dessus) — analyse uniquement les VRAIES paroles, la vraie étymologie du titre, les vraies références culturelles et les vrais plans visibles sur les images !
-- **ZÉRO répétition** : Chaque `photo_query` (nom exact Wikipédia FR/EN) et chaque `lyric_break` doivent être UNIQUES !
+- **ZÉRO répétition** : Chaque `lyric_break` utilise un passage DIFFÉRENT et copié fidèlement des paroles horodatées.
 
-TYPES DE SCÈNES DISPONIBLES (`scene_type`) — VARIE AU MAXIMUM (ZÉRO RÉPÉTITION CONSÉCUTIVE) :
-1. `"clip_hook"` (OBLIGATOIRE en scène 1) : Question choc d'accroche sur le vrai clip (`narration` obligatoire).
-2. `"lyric_break"` ({lyric_break_goal} fois dans la vidéo, passages DIFFÉRENTS !) : La voix-off s'arrête ~3,6 s et laisse jouer le VRAI morceau à 100 % au `clip_timestamp` EXACT où ces paroles apparaissent dans la transcription ci-dessus ! Mets `narration: ""`, `duration_sec: 3.6`, et `lyric_lines: ["Ligne 1 exacte copiée des paroles", "Ligne 2 exacte"]`.
-3. `"polaroid_photo"` : Photo d'archive style Polaroïd inclinée sur fond bleu nuit étoilé + `narration` obligatoire ! Indique `photo_query` (nom exact Wikipédia FR/EN d'une vraie figure historique, personnalité samplée, lieu précis ou film culte — ex: `"Charles Aznavour"`, `"Malcolm X"`, `"Al Pacino"`, `"Avenue des Champs-Élysées"`) et `photo_caption` (court texte manuscrit).
-4. `"portrait_stat"` : Portrait plein écran N&B dramatique + GROS CHIFFRE / MOT OR & BLANC ultra-court en haut (`stat_gold` + `stat_white`, MAX 1 mot chacun ex: `"39"` + `"ANS"`, `"1ER"` + `"ALBUM"`, `"DIAMANT"` + `""`, `strike_first` bool) + `photo_query` + `narration` obligatoire !
-5. `"dual_compare"` : Deux portraits circulaires dorés côte à côte sur fond bleu nuit étoilé (gauche = `photo_query`, droite = l'artiste tiré du clip) + `narration` obligatoire !
-6. `"quote_card"` : Plan sombre du clip + carte citation vitrée en haut (`quote_text`, `quote_highlight`) + `narration` obligatoire !
-7. `"typography_reveal"` : Révélation typographique géante sur fond bleu nuit étoilé + `narration` obligatoire ! Choisis `typo_mode` :
-   - `"transform"` : `word_top` ↓ `word_bottom` (ex: `JEFE` ↓ `CHEF`, `NINHO` ↓ `NIÑO`)
-   - `"strike_x"` : `word_top` barré d'une grande croix rouge `X` (rejet / rupture / sacrifice)
-   - `"pair"` : deux mots/noms empilés `word_top` (blanc) / `word_bottom` (or)
-8. `"vector_motion"` : Scène vectorielle 2D minimaliste animée sur fond bleu nuit étoilé + pilule en haut (`pill_text`, `pill_style`: `"dark"` ou `"crimson"`) + `narration` obligatoire ! Choisis `vector_template` parmi :
-   - `"spotlight_podium"` (discours, scène, prise de parole, interview, micro)
-   - `"group_highlight"` (trahison, jalousie, entourage, isolement face à la foule)
-   - `"city_skyline"` (quartier, ville, Paris, Champs-Élysées, ascension urbaine)
-   - `"open_book"` (apprentissage, écriture, sagesse, savoir, transmission)
-   - `"broken_chain"` (libération, indépendance financière, rupture)
-   - `"crown_throne"` (trône, roi, chef, couronne, pouvoir, prix du sommet)
-   - `"clock_hourglass"` (temps, patience, destin, longévité, héritage)
-   - `"custom_svg"` (pour toute autre métaphore concrète -> `art_prompt` en anglais style flat 2D minimaliste bleu nuit/or, sans texte)
-9. `"clip_scene"` : Plan réel du clip commentant la réalisation/mise en scène ou introduisant un `lyric_break` (`narration` obligatoire).
-10. `"outro_question"` (OBLIGATOIRE en dernière scène) : Question finale engageante (`outro_top: "QUEL SON"`, `outro_bottom: "APRÈS ?"`, `narration` obligatoire).
+CATALOGUE COMPLET DES 14 TYPES DE SCÈNES (`scene_type`) — VARIE AU MAXIMUM (ZÉRO RÉPÉTITION CONSÉCUTIVE) :
+1. `"clip_hook"` (scène 1) : Question choc d'accroche sur le vrai clip (`narration` obligatoire).
+2. `"lyric_break"` ({lyric_break_goal} fois, passages DIFFÉRENTS !) : Son réel à 100 % + **KARAOKÉ GÉANT MOT-PAR-MOT** ! `narration: ""`, `duration_sec: 3.8`, `lyric_lines: ["Ligne 1 exacte des paroles", "Ligne 2 exacte"]`, `clip_timestamp` EXACT tiré de la transcription !
+3. `"album_vinyl"` (TRÈS VIRAL !) : Vraie pochette officielle de l'album/single + **disque vinyle noir qui sort et tourne à 30fps** ! Indique `album_query` (ex: `"Ninho Jefe"`, `"PNL Deux Frères"`, `"Werenoi Pyramide"`), `pill_text` (ex: `"ALBUM • JEFE"`), `narration` obligatoire !
+4. `"polaroid_photo"` : Photo d'archive style Polaroïd inclinée sur fond thématique (`photo_query` nom exact Wikipédia FR/EN ex: `"Charles Aznavour"`, `"Malcolm X"`, `"Al Pacino"`, `photo_caption`, `narration` obligatoire).
+5. `"portrait_stat"` : Portrait plein écran N&B dramatique + GROS CHIFFRE / MOT OR & BLANC ultra-court en haut (`stat_gold` + `stat_white`, MAX 1 mot chacun ex: `"39"` + `"ANS"`, `"1ER"` + `"ALBUM"`, `"DIAMANT"` + `""`, `strike_first` bool) + `photo_query` + `narration` obligatoire.
+6. `"dual_compare"` : Deux portraits circulaires dorés côte à côte (gauche = `photo_query`, droite = l'artiste) + `narration` obligatoire.
+7. `"calendar_date"` : Carte calendrier blanche à en-tête rouge qui pop à l'écran (`calendar_month`: `"DÉC"` / `"MAI"` / `"1965"`, `calendar_year`: `"2021"` / `"2025"`, `pill_text` optionnel) + `narration` obligatoire (idéal pour sortie d'album, date clé, hommage !).
+8. `"red_stamp"` : Plan réel du clip en N&B dramatique + **TAMPON ROUGE QUI CLAQUE À L'ÉCRAN** (`stamp_text` court en majuscules ex: `"DOUBLE SENS"`, `"CACHÉ"`, `"SANS PITIÉ"`, `"LE PRIX DU TRÔNE"`) + `narration` obligatoire !
+9. `"clip_icons"` : Plan sombre réel du clip + **icônes animées qui flottent sur l'image** (`clip_icon` parmi `"eyes"` pour regards/jalousie, `"padlock"` pour secret/isolement/prison, `"crown"` pour trône/pouvoir, `"diamond"` pour luxe/certification) + `narration` obligatoire !
+10. `"quote_card"` : Plan sombre du clip + carte citation vitrée (`quote_text`, `quote_highlight`, optionnel `source_pill` ex `"SELON SOCIETY"` ou `compare_left`/`compare_right` ex `"DISQUE D'OR"` / `"DISQUE DE DIAMANT"`) + `narration` obligatoire.
+11. `"typography_reveal"` : Révélation typographique cinétique sur fond thématique (`narration` obligatoire). Modes `typo_mode` :
+    - `"split_word"` : Un seul mot coupé en 2 couleurs (`word_top`: `"ANGE"`, `word_bottom`: `"LA"` ou `"JE"`, `"FE"`!)
+    - `"transform"` : `word_top` ↓ `word_bottom` (ex: `JEFE` ↓ `CHEF`)
+    - `"strike_bar"` : Icône silhouette + mot barré d'une ligne rouge (`word_top`: `"FAUX AMIS"` ou `"3AMI"`)
+    - `"stacked_serif"` : Gros titre impact + ligne italique dorée dessous (`word_top`: `"LA PHRASE"`, `word_bottom`: `"qui change tout"`)
+    - `"strike_x"` : Mot barré d'une grande croix rouge `X`
+    - `"pair"` : Deux mots empilés blanc / accent
+12. `"vector_motion"` : Scène vectorielle 2D minimaliste animée + pilule en haut (`pill_text`, `pill_style`: `"dark"` ou `"crimson"`, optionnel `source_pill` blanc au-dessus) + `narration` obligatoire. Templates `vector_template` :
+    - `"padlock_reveal"` (secret, verrou, prison, isolement, protection)
+    - `"phone_lockscreen"` (réseaux sociaux, likes, notifications, célébrité, nuit `clock_text`: `"03:12"`)
+    - `"speedometer_dial"` (vitesse, compteur, voiture, montre, chiffres `dial_value`: `"250 KM/H"`)
+    - `"crown_throne"` (trône, roi, chef, couronne, pouvoir, prix du sommet)
+    - `"spotlight_podium"` (discours, scène, interview, micro)
+    - `"group_highlight"` (jalousie, entourage, trahison, isolement face à la foule)
+    - `"city_skyline"` (Paris, quartier, ville, Champs-Élysées, ascension)
+    - `"open_book"` (apprentissage, sagesse, savoir, proverbe, transmission)
+    - `"clock_hourglass"` (temps, destin, patience, héritage)
+    - `"broken_chain"` (libération, indépendance, rupture)
+    - `"custom_svg"` (métaphore unique -> `art_prompt` EN ANGLAIS style flat 2D minimaliste sans texte)
+13. `"clip_scene"` : Plan réel du clip avec `pill_text` optionnel ou `compare_left`/`compare_right` (`narration` obligatoire).
+14. `"{closing_type}"` (OBLIGATOIRE en dernière scène !) :
+    - Si `"subscribe_cta"` : `cta_top: "Propose ton son"`, `cta_bottom: "en commentaire"`, `narration: "Abonne-toi et j'analyserai le son le plus liké en commentaire."`
+    - Si `"outro_question"` : `outro_top: "QUEL SON"`, `outro_bottom: "APRÈS ?"`, `narration: "Et toi, quel son tu veux qu'on décode après ?"`
 
 RÈGLES DE QUALITÉ ABSOLUE :
-- Français oral **naturel, posé, profond, style documentaire rap** — SANS emojis ni astérisques dans `narration`.
-- **TOUTE scène autre que `lyric_break` DOIT avoir une `narration` riche ({words_per_scene_min} à {words_per_scene_max} mots)** ! Ne laisse JAMAIS `narration` vide sur un Polaroïd, un portrait ou une animation !
+- Français oral **naturel, posé, incisif, style documentaire rap** — SANS emojis ni astérisques dans `narration`.
+- **TOUTE scène autre que `lyric_break` DOIT avoir une `narration` fluide de {words_per_scene_min} à {words_per_scene_max} mots** (~{target_words} mots au total !).
+- **AU MOINS {max(4, scene_count // 2)} scènes** doivent être des scènes motion-graphics / archives (`album_vinyl`, `polaroid_photo`, `portrait_stat`, `dual_compare`, `calendar_date`, `typography_reveal`, `vector_motion`, `subscribe_cta`).
 - `highlight_words` : 1 à 2 mots clés exacts tirés de `narration`.
 - `clip_timestamp` : timestamp RÉEL entre 2 et {max(10, int(video_duration - 8))} s.
 
 Réponds UNIQUEMENT en JSON valide contenant EXACTEMENT {scene_count} scènes dans `"scenes"` :
 {{
-  "title": "Titre viral court (ex: Le secret caché dans Jefe de Ninho)",
+  "title": "Pourquoi [Artiste] a caché ce secret dans [Titre]",
   "song_label": "{song_label}",
+  "visual_theme": "luxury_espresso",
+  "motif_icon": "crown",
+  "album_query": "{song_label.replace('•', '').strip()}",
   "hook_text": "ACCROCHE COURTE",
-  "viral_score": 97,
-  "score_breakdown": {{"hook": 98, "retention": 97, "emotion": 96, "pacing": 96}},
-  "caption_text": "Légende courte + question pour les commentaires 👇",
+  "viral_score": 98,
+  "score_breakdown": {{"hook": 99, "retention": 98, "emotion": 97, "pacing": 97}},
+  "caption_text": "Tu avais capté ce secret dans {song_label} ? Propose le prochain son en commentaire 👇",
   "hashtags": ["#pourtoi", "#fyp", "#decryptage", "#rapfrancais", "#clip", "#cliprd"],
-  "reason": "Décryptage documentaire rythmé style @decode.rap avec extraits audio réels et visuels d'archive.",
+  "reason": "Décryptage documentaire viral en 6 temps avec karaoké synchronisé, boucle de rétention, vinyle d'album et visuels thématiques.",
   "scenes": [
     {{
       "scene_type": "clip_hook",
       "clip_timestamp": 12.0,
-      "narration": "Question d'accroche complète de {words_per_scene_min} à {words_per_scene_max} mots qui intrigue immédiatement l'auditeur sur le secret caché du morceau.",
-      "highlight_words": ["secret", "morceau"]
+      "narration": "Question courte et percutante de {words_per_scene_min} à {words_per_scene_max} mots qui intrigue dès la première seconde.",
+      "highlight_words": ["secret"]
     }},
     {{
       "scene_type": "lyric_break",
-      "clip_timestamp": 32.0,
-      "duration_sec": 3.6,
+      "clip_timestamp": 30.7,
+      "duration_sec": 3.8,
       "narration": "",
-      "lyric_lines": ["Première ligne réelle extraite des paroles", "Deuxième ligne réelle"]
+      "lyric_lines": ["Première ligne exacte des paroles", "Deuxième ligne exacte"]
     }},
     {{
-      "scene_type": "typography_reveal",
+      "scene_type": "album_vinyl",
       "clip_timestamp": 44.0,
-      "typo_mode": "transform",
-      "word_top": "MOT",
-      "word_bottom": "SENS",
-      "narration": "Explication complète et fluide de {words_per_scene_min} à {words_per_scene_max} mots sur le double sens du titre ou de cette punchline précise.",
-      "highlight_words": ["double", "punchline"]
+      "album_query": "{song_label.replace('•', '').strip()}",
+      "pill_text": "LE PROJET",
+      "narration": "Analyse fluide de {words_per_scene_min} à {words_per_scene_max} mots expliquant la genèse du morceau et son double sens.",
+      "highlight_words": ["double", "sens"]
     }},
     {{
-      "scene_type": "polaroid_photo",
-      "clip_timestamp": 78.0,
-      "photo_query": "Nom exact Wikipédia",
-      "photo_caption": "Légende courte",
-      "narration": "Explication complète de {words_per_scene_min} à {words_per_scene_max} mots sur cette figure culturelle ou historique liée directement au morceau.",
-      "highlight_words": ["figure", "morceau"]
+      "scene_type": "red_stamp",
+      "clip_timestamp": 65.0,
+      "stamp_text": "DOUBLE SENS",
+      "narration": "Et reste jusqu'au bout parce que le passage suivant cache une référence encore plus folle que presque personne n'a captée.",
+      "highlight_words": ["référence", "captée"]
+    }},
+    {{
+      "scene_type": "{closing_type}",
+      "clip_timestamp": {max(10, int(video_duration - 10))}.0,
+      "cta_top": "Propose ton son",
+      "cta_bottom": "en commentaire",
+      "narration": "Abonne-toi et j'analyserai le son le plus liké en commentaire.",
+      "highlight_words": ["commentaire"]
     }}
   ]
 }}
@@ -686,6 +777,8 @@ Réponds UNIQUEMENT en JSON valide contenant EXACTEMENT {scene_count} scènes da
                                 video_duration,
                                 target_duration=target_duration,
                                 segs=segs,
+                                visual_theme=visual_theme,
+                                include_subscribe_cta=include_subscribe_cta,
                             )
                             break
             except Exception:
@@ -740,6 +833,8 @@ Enrichis et complète ce scénario JSON pour atteindre **EXACTEMENT {scene_count
                                         video_duration,
                                         target_duration=target_duration,
                                         segs=segs,
+                                        visual_theme=visual_theme,
+                                        include_subscribe_cta=include_subscribe_cta,
                                     )
                                     if _estimate_script_duration(expanded_clean["scenes"]) > est_dur:
                                         return expanded_clean
@@ -834,6 +929,8 @@ Enrichis et complète ce scénario JSON pour atteindre **EXACTEMENT {scene_count
         video_duration,
         target_duration=target_duration,
         segs=segs,
+        visual_theme=visual_theme,
+        include_subscribe_cta=include_subscribe_cta,
     )
 
 
@@ -943,14 +1040,18 @@ def render_music_breakdown_video(
     output_mp4: Path,
     output_thumb: Path,
     work_dir: Path,
+    visual_theme: str = "auto",
 ) -> Tuple[Path, Path, float]:
     """
-    Renders a studio-grade @decode.rap Music Video Breakdown MP4:
-    - Single-batch human French voiceover (Gemini 2.5 Flash Preview TTS + 44.1kHz mastered Edge fallback)
-    - Real full-volume Lyric Breaks synced 1:1 with the music video audio + golden italic lyrics
-    - Archival Wikipedia Polaroids, B&W portrait stats, twin circular comparisons, frosted quote cards,
-      kinetic word transforms, and 30fps starry-navy 2D vectors / bespoke 3-layer SVGs
-    - Smooth cinema crossfades + synced micro-SFX + Apple Silicon VideoToolbox hardware encoding!
+    Renders a studio-grade @decode.rap++ Music Video Breakdown MP4:
+    - Bespoke per-song atmospheric theme (Midnight Navy, Luxury Espresso, Crimson Noir,
+      Sunburst Gold, Cosmic Cyan, Emerald Noir) + top-right signature motif badge
+    - Batch human French voiceover (Gemini 2.5 Flash Preview TTS + 44.1kHz mastered Edge fallback)
+    - Real full-volume Lyric Breaks synced 1:1 with animated word-by-word Impact Karaoke
+    - Official iTunes album cover + spinning vinyl disc, Wikipedia archival Polaroids,
+      B&W portrait stats, twin circular comparisons, spring calendar cards, slamming red stamps,
+      floating clip icons, kinetic etymology typography, 10 animated 2D vectors & 3-layer SVGs
+    - Animated cursor-click Subscribe CTA screen + synced micro-SFX + VideoToolbox encoding!
     """
     from services.sfx import mix_sfx_events_into_wav
     from services.transitions import stitch_clips_with_transitions
@@ -959,7 +1060,6 @@ def render_music_breakdown_video(
     low_mem = os.getenv("LOW_MEMORY_MODE") == "1"
     out_w, out_h = (720, 1280) if low_mem else (1080, 1920)
     scale = out_w / 1080.0
-    fonts = load_breakdown_fonts(scale)
     work_dir.mkdir(parents=True, exist_ok=True)
 
     raw_scenes = script.get("scenes") or []
@@ -967,6 +1067,13 @@ def render_music_breakdown_video(
         raise RuntimeError("Aucune séquence de décryptage générée.")
 
     song_label = str(script.get("song_label") or script.get("title") or "DÉCRYPTAGE").strip()
+    active_theme = resolve_theme_name(
+        visual_theme if (visual_theme and visual_theme != "auto") else str(script.get("visual_theme") or "auto"),
+        song_label,
+    )
+    active_motif = str(script.get("motif_icon") or "crown").strip().lower()
+    if active_motif not in VALID_MOTIFS:
+        active_motif = "crown"
 
     # Keep ALL valid scenes (never silently drop motion scenes if narration was omitted!)
     scenes: List[Dict[str, Any]] = []
@@ -1014,20 +1121,30 @@ def render_music_breakdown_video(
     ) or clip_fallback_portrait
 
     photo_jobs: List[Tuple[int, str, Path]] = []
+    album_jobs: List[Tuple[int, str, Path]] = []
     svg_targets: List[Tuple[str, int, Dict[str, Any]]] = []
+    default_album_q = str(script.get("album_query") or song_label.replace("•", " ")).strip()
     for idx, sc in enumerate(scenes):
         st = str(sc.get("scene_type") or "")
         pq = str(sc.get("photo_query") or "").strip()
         if st in ("polaroid_photo", "portrait_stat", "dual_compare") and pq:
             photo_jobs.append((idx, pq, photos_dir / f"arch_{idx:02d}.jpg"))
+        if st == "album_vinyl":
+            aq = str(sc.get("album_query") or default_album_q).strip()
+            album_jobs.append((idx, aq, photos_dir / f"album_{idx:02d}.jpg"))
         if st == "vector_motion" and str(sc.get("vector_template") or "") == "custom_svg":
             svg_targets.append((f"bd_svg_{idx:02d}", idx, {**sc, "mood": "cool"}))
 
+    album_map: Dict[int, Path] = {}
     svg_cache: Dict[str, Dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=4) as pool:
         photo_futs = [
             (idx, pool.submit(fetch_archival_photo, pq, dst, artist_portrait_path))
             for idx, pq, dst in photo_jobs
+        ]
+        album_futs = [
+            (idx, pool.submit(fetch_album_cover, aq, dst, artist_portrait_path))
+            for idx, aq, dst in album_jobs
         ]
         svg_fut = (
             pool.submit(
@@ -1045,6 +1162,13 @@ def render_music_breakdown_video(
                 p_res = fut.result(timeout=20)
                 if p_res and p_res.exists():
                     photo_map[idx] = p_res
+            except Exception:
+                pass
+        for idx, fut in album_futs:
+            try:
+                a_res = fut.result(timeout=18)
+                if a_res and a_res.exists():
+                    album_map[idx] = a_res
             except Exception:
                 pass
         if svg_fut is not None:
@@ -1075,7 +1199,7 @@ def render_music_breakdown_video(
     sfx_events: List[Tuple[float, str, float]] = [(0.03, "boom", 0.30)]
 
     timeline_offset = 0.0
-    motion_types = {"polaroid_photo", "portrait_stat", "dual_compare", "typography_reveal", "vector_motion"}
+    motion_types = MOTION_SCENE_TYPES
     render_tasks: List[Dict[str, Any]] = []
 
     for idx, sc in enumerate(scenes):
@@ -1116,12 +1240,15 @@ def render_music_breakdown_video(
         safe_ts = max(0.0, min(max(0.0, video_duration - seg_dur - 0.8), clip_ts))
 
         if st in motion_types:
-            if st == "typography_reveal" and str(sc.get("typo_mode") or "") == "strike_x":
+            if st == "typography_reveal" and str(sc.get("typo_mode") or "") in ("strike_x", "strike_bar"):
                 sfx_events.append((round(timeline_offset + seg_dur * 0.28, 3), "boom", 0.36))
-            elif st in ("polaroid_photo", "dual_compare"):
+            elif st in ("polaroid_photo", "dual_compare", "album_vinyl"):
                 sfx_events.append((round(timeline_offset + 0.05, 3), "shutter", 0.30))
-            elif st == "portrait_stat":
+            elif st in ("portrait_stat", "calendar_date"):
                 sfx_events.append((round(timeline_offset + 0.04, 3), "pop", 0.32))
+            elif st == "subscribe_cta":
+                # Crisp click pop right when the animated cursor clicks 'S'abonner' -> 'Abonné ✓'!
+                sfx_events.append((round(timeline_offset + seg_dur * 0.52, 3), "pop", 0.38))
             render_tasks.append(
                 {
                     "idx": idx,
@@ -1135,6 +1262,8 @@ def render_music_breakdown_video(
                 }
             )
         else:
+            if st == "red_stamp":
+                sfx_events.append((round(timeline_offset + 0.14, 3), "boom", 0.38))
             render_tasks.append(
                 {
                     "idx": idx,
@@ -1171,6 +1300,9 @@ def render_music_breakdown_video(
                 photo_path=photo_map.get(t_idx),
                 artist_photo_path=artist_portrait_path,
                 svg_layers=svg_cache.get(f"bd_svg_{t_idx:02d}"),
+                theme_name=active_theme,
+                motif_icon=active_motif,
+                album_cover_path=album_map.get(t_idx),
             )
         else:
             out_p = render_clip_overlay_scene_mp4(
@@ -1187,6 +1319,8 @@ def render_music_breakdown_video(
                 out_mp4=task["seg_mp4"],
                 work_dir=work_dir,
                 idx=t_idx,
+                theme_name=active_theme,
+                motif_icon=active_motif,
             )
         return t_idx, out_p
 

@@ -86,6 +86,15 @@ VoiceKey = Literal["henri", "remy", "denise", "vivienne"]
 StoryAnimationStyle = Literal["animated_character", "ai_cinematic", "comic_dark", "youtube_broll"]
 BreakdownAngle = Literal["all_secrets", "hidden_symbols", "cinema_refs", "story_theory"]
 BreakdownAudioMode = Literal["original_clip_audio", "royalty_free_bed"]
+BreakdownVisualTheme = Literal[
+    "auto",
+    "midnight_navy",
+    "luxury_espresso",
+    "crimson_noir",
+    "sunburst_gold",
+    "cosmic_cyan",
+    "emerald_noir",
+]
 RetentionBgPreset = Literal[
     "none",
     "gta_drive",
@@ -181,15 +190,17 @@ class CreateMusicBreakdownRequest(BaseModel):
     youtube_url: str
     angle: BreakdownAngle = "all_secrets"
     custom_focus: str = ""
-    target_duration: int = Field(default=45, ge=20, le=120)
+    target_duration: int = Field(default=90, ge=20, le=120)
     voice_key: VoiceKey = "henri"
     audio_mode: BreakdownAudioMode = "original_clip_audio"
+    visual_theme: BreakdownVisualTheme = "auto"
+    include_subscribe_cta: bool = True
     music_preset: MusicPreset = "luxury_trap"
     music_volume: float = Field(default=0.2, ge=0.05, le=0.45)
     caption_style: CaptionStyle = "hormozi"
     pacing_speed: float = Field(default=1.05, ge=1.0, le=1.2)
     title_overlay_mode: TitleOverlayMode = "full_video"
-    watermark_text: str = "@clip.rd"
+    watermark_text: str = "@clip.rd54"
 
     @field_validator("youtube_url")
     @classmethod

@@ -31,6 +31,18 @@ import httpx
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
+from services.breakdown_themes import (
+    build_vinyl_disc_rgba,
+    draw_calendar_date_card,
+    draw_corner_motif,
+    draw_extra_vector_template,
+    draw_floating_clip_icons,
+    draw_red_stamp_on_rgba,
+    draw_subscribe_cta_card,
+    fetch_album_cover,
+    get_theme_palette,
+    make_themed_backdrop_frame,
+)
 from services.editor import _find_bold_font_path, ffmpeg_supports_videotoolbox, resolve_ffmpeg_bin
 from services.morale_renderer import _composite_rgba_layer, clamp01, ease_out_cubic, lerp
 
@@ -99,12 +111,14 @@ def load_breakdown_fonts(scale: float) -> Dict[str, Any]:
         "pill": _f(bold_p, 26),
         "pill_lg": _f(bold_p, 32),
         "lyric": _f(serif_p, 42),
+        "lyric_karaoke": _f(impact_p, 60),
         "quote": _f(serif_p, 44),
         "quote_sub": _f(bold_p, 20),
         "polaroid": _f(serif_p, 30),
         "stat": _f(impact_p, 126),
         "typo_xl": _f(impact_p, 134),
         "typo_lg": _f(impact_p, 108),
+        "typo_serif": _f(serif_p, 66),
         "outro": _f(impact_p, 118),
         "wm": _f(bold_p, 26),
     }
@@ -364,6 +378,7 @@ def _draw_editorial_subtitle(
     font: Any,
     scale: float,
     y_ratio: float = 0.675,
+    accent_rgb: Tuple[int, int, int] = GOLD,
 ) -> None:
     """
     Signature @decode.rap clean editorial subtitles:
@@ -410,7 +425,7 @@ def _draw_editorial_subtitle(
         for idx, wd in enumerate(ln):
             w_norm = wd.strip(".,!?;:\"'«»()").lower()
             is_hi = w_norm in hi_set or any(len(hw) >= 4 and hw in w_norm for hw in hi_set)
-            fill = (*GOLD, 255) if is_hi else (255, 255, 255, 255)
+            fill = (*accent_rgb, 255) if is_hi else (255, 255, 255, 255)
             # Clean soft shadow + subtle crisp stroke (no clunky cartoon outline!)
             draw.text((x, y + sh), wd, font=font, fill=(0, 0, 0, 195), stroke_width=max(2, int(3 * scale)), stroke_fill=(0, 0, 0, 170))
             draw.text((x, y), wd, font=font, fill=fill, stroke_width=max(1, int(2 * scale)), stroke_fill=(0, 0, 0, 165))
@@ -495,8 +510,10 @@ def _draw_vector_template(
     h: int,
     scale: float,
     svg_layers: Optional[Dict[str, np.ndarray]] = None,
+    accent_rgb: Tuple[int, int, int] = GOLD,
+    scene: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Renders minimalist @decode.rap 30fps flat 2D vector scenes onto the starry navy stage."""
+    """Renders minimalist @decode.rap 30fps flat 2D vector scenes onto the themed documentary stage."""
     cx = w // 2
     cy = int(h * 0.435)
     intro = ease_out_cubic(clamp01(p / 0.25))
@@ -516,6 +533,8 @@ def _draw_vector_template(
         return
 
     tpl = (template or "spotlight_podium").strip().lower()
+    if draw_extra_vector_template(frame_rgb, tpl, p, abs_t, w, h, scale, accent_rgb, scene or {}):
+        return
 
     if tpl == "spotlight_podium":
         # Volumetric golden spotlight cone shining down on minimalist podium + mic (00:12 ref!)
@@ -737,6 +756,37 @@ def _draw_vector_template(
                 cv2.circle(frame_rgb, (int(cx + math.cos(ang) * dist), int(cy + math.sin(ang) * dist)), max(3, int(6 * scale)), GOLD, -1, cv2.LINE_AA)
 
 
+def _build_smooth_vertical_vignette(
+    out_w: int,
+    out_h: int,
+    top_ratio: float,
+    top_alpha: int,
+    top_pow: float,
+    bot_ratio: float,
+    bot_alpha: int,
+    bot_pow: float,
+    rgb: Tuple[int, int, int] = (5, 9, 20),
+) -> Image.Image:
+    """Pixel-smooth per-row NumPy vertical gradient vignette (0% stair-step banding!)."""
+    arr = np.zeros((out_h, out_w, 4), dtype=np.uint8)
+    arr[:, :, 0] = rgb[0]
+    arr[:, :, 1] = rgb[1]
+    arr[:, :, 2] = rgb[2]
+
+    top_h = max(1, int(out_h * top_ratio))
+    t_curve = (np.linspace(1.0, 0.0, top_h, dtype=np.float32) ** top_pow) * float(top_alpha)
+    arr[:top_h, :, 3] = np.clip(t_curve, 0, 255).astype(np.uint8)[:, None]
+
+    bot_y0 = max(0, min(out_h - 1, int(out_h * (1.0 - bot_ratio))))
+    bot_h = out_h - bot_y0
+    b_curve = (np.linspace(0.0, 1.0, bot_h, dtype=np.float32) ** bot_pow) * float(bot_alpha)
+    arr[bot_y0:, :, 3] = np.maximum(
+        arr[bot_y0:, :, 3],
+        np.clip(b_curve, 0, 255).astype(np.uint8)[:, None],
+    )
+    return Image.fromarray(arr, mode="RGBA")
+
+
 def _encode_video_args(low_mem: bool) -> List[str]:
     if not low_mem and ffmpeg_supports_videotoolbox():
         return ["-c:v", "h264_videotoolbox", "-b:v", "5200k", "-allow_sw", "1"]
@@ -768,10 +818,14 @@ def render_motion_graphics_scene_mp4(
     photo_path: Optional[Path] = None,
     artist_photo_path: Optional[Path] = None,
     svg_layers: Optional[Dict[str, np.ndarray]] = None,
+    theme_name: str = "midnight_navy",
+    motif_icon: str = "music",
+    album_cover_path: Optional[Path] = None,
 ) -> Path:
     """
-    Renders a single 30fps @decode.rap motion-graphics scene MP4 (polaroid_photo,
-    portrait_stat, dual_compare, typography_reveal, vector_motion) piped directly into FFmpeg.
+    Renders a single 30fps @decode.rap++ motion-graphics scene MP4 (polaroid_photo,
+    portrait_stat, dual_compare, album_vinyl, calendar_date, subscribe_cta,
+    typography_reveal, vector_motion) piped directly into FFmpeg.
     """
     ffmpeg_bin = resolve_ffmpeg_bin()
     low_mem = os.getenv("LOW_MEMORY_MODE") == "1"
@@ -780,6 +834,11 @@ def render_motion_graphics_scene_mp4(
     n_frames = max(12, int(round(scene_dur * fps)))
     vtype = str(scene.get("scene_type") or "vector_motion").strip().lower()
     hi_words = list(scene.get("highlight_words") or [])
+    pal = get_theme_palette(theme_name)
+    accent_rgb: Tuple[int, int, int] = tuple(pal["accent"])  # type: ignore[assignment]
+    impact_p = _find_condensed_impact_font() or _find_bold_font_path()
+    bold_p = _find_bold_font_path()
+    ghost_word = song_label.split("•")[-1].strip() if "•" in song_label else song_label
 
     # Pre-load reusable PIL images ONCE before frame loop!
     photo_pil: Optional[Image.Image] = None
@@ -797,6 +856,29 @@ def render_motion_graphics_scene_mp4(
                 artist_pil = aim.convert("RGB").copy()
         except Exception:
             artist_pil = None
+
+    album_sleeve_rgba: Optional[Image.Image] = None
+    vinyl_disc_rgba: Optional[Image.Image] = None
+    if vtype == "album_vinyl":
+        cov_src = album_cover_path if (album_cover_path and album_cover_path.exists()) else (photo_path or artist_photo_path)
+        cov_pil: Optional[Image.Image] = None
+        if cov_src and cov_src.exists():
+            try:
+                with Image.open(cov_src) as cim:
+                    cov_pil = cim.convert("RGB").copy()
+            except Exception:
+                cov_pil = None
+        cov_pil = cov_pil or artist_pil or photo_pil
+        if cov_pil is not None:
+            sl_sz = int(out_w * 0.44)
+            sq = _fit_cover_pil(cov_pil, sl_sz, sl_sz, zoom=1.02).convert("RGBA")
+            # Rounded corners + sleek border
+            mask_r = Image.new("L", (sl_sz, sl_sz), 0)
+            ImageDraw.Draw(mask_r).rounded_rectangle([0, 0, sl_sz - 1, sl_sz - 1], radius=int(18 * scale), fill=255)
+            album_sleeve_rgba = Image.new("RGBA", (sl_sz, sl_sz), (0, 0, 0, 0))
+            album_sleeve_rgba.paste(sq, (0, 0), mask_r)
+            ImageDraw.Draw(album_sleeve_rgba).rounded_rectangle([0, 0, sl_sz - 1, sl_sz - 1], radius=int(18 * scale), outline=(255, 255, 255, 115), width=max(2, int(2 * scale)))
+            vinyl_disc_rgba = build_vinyl_disc_rgba(int(sl_sz * 0.92), accent_rgb)
 
     polaroid_card: Optional[Image.Image] = None
     if vtype == "polaroid_photo":
@@ -827,22 +909,13 @@ def render_motion_graphics_scene_mp4(
         if src_p is not None:
             bw = ImageEnhance.Contrast(src_p.convert("L")).enhance(1.22).convert("RGB")
             bw_portrait_base = ImageEnhance.Brightness(bw).enhance(0.76)
-            # Precompute silky smooth top & bottom editorial gradient vignette ONCE (zero hard edges!)
-            portrait_vig = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
-            pvd = ImageDraw.Draw(portrait_vig)
-            steps = 28
-            for ys in range(steps):
-                t_top = 1.0 - (ys / float(steps))
-                a_top = int((t_top ** 1.6) * 185)
-                ty0 = int(ys * (out_h * 0.34) / steps)
-                ty1 = int((ys + 1) * (out_h * 0.34) / steps)
-                pvd.rectangle([0, ty0, out_w, ty1], fill=(4, 7, 14, a_top))
-
-                t_bot = (ys + 1) / float(steps)
-                a_bot = int((t_bot ** 1.45) * 215)
-                by0 = int(out_h * 0.54 + ys * (out_h * 0.46) / steps)
-                by1 = int(out_h * 0.54 + (ys + 1) * (out_h * 0.46) / steps)
-                pvd.rectangle([0, by0, out_w, by1], fill=(4, 7, 14, a_bot))
+            # Precompute pixel-smooth top & bottom editorial gradient vignette ONCE (0% banding!)
+            portrait_vig = _build_smooth_vertical_vignette(
+                out_w, out_h,
+                top_ratio=0.34, top_alpha=185, top_pow=1.6,
+                bot_ratio=0.46, bot_alpha=215, bot_pow=1.45,
+                rgb=(4, 7, 14),
+            )
 
     proc = subprocess.Popen(
         [
@@ -900,10 +973,10 @@ def render_motion_graphics_scene_mp4(
                     if st_white:
                         parts_stat.append((st_white, (*WHITE, 255), True))
                     if st_gold:
-                        parts_stat.append((st_gold, (*GOLD, 255), False))
+                        parts_stat.append((st_gold, (*accent_rgb, 255), False))
                 else:
                     if st_gold:
-                        parts_stat.append((st_gold, (*GOLD, 255), False))
+                        parts_stat.append((st_gold, (*accent_rgb, 255), False))
                     if st_white:
                         parts_stat.append((st_white, (*WHITE, 255), False))
 
@@ -932,7 +1005,14 @@ def render_motion_graphics_scene_mp4(
                         draw.line([(sx - int(10 * scale), mid_y), (sx + tw + int(10 * scale), mid_y)], fill=(140, 190, 255, 255), width=max(6, int(10 * scale)))
                     sx += tw + gap
             else:
-                frame_rgb = make_starry_frame(out_w, out_h, abs_t)
+                frame_rgb = make_themed_backdrop_frame(
+                    out_w,
+                    out_h,
+                    abs_t,
+                    theme_name=theme_name,
+                    ghost_word=ghost_word,
+                    impact_font_path=impact_p,
+                )
 
                 if vtype == "vector_motion":
                     _draw_vector_template(
@@ -944,12 +1024,70 @@ def render_motion_graphics_scene_mp4(
                         out_h,
                         scale,
                         svg_layers=svg_layers,
+                        accent_rgb=accent_rgb,
+                        scene=scene,
                     )
 
                 pil_frame = Image.fromarray(frame_rgb).convert("RGBA")
                 draw = ImageDraw.Draw(pil_frame)
 
-                if vtype == "polaroid_photo" and polaroid_card is not None:
+                if vtype == "album_vinyl" and album_sleeve_rgba is not None:
+                    sl_w, sl_h = album_sleeve_rgba.size
+                    sc_s = lerp(0.84, 1.0, intro)
+                    sw = max(64, int(sl_w * sc_s))
+                    sh = max(64, int(sl_h * sc_s))
+                    cy_a = int(out_h * 0.36 + math.sin(abs_t * 1.8) * 6 * scale)
+                    # Slide spinning black vinyl record smoothly out behind right edge of album sleeve!
+                    if vinyl_disc_rgba is not None:
+                        slide_u = ease_out_cubic(clamp01((p - 0.12) / 0.42))
+                        vd_sz = max(48, int(sw * 0.92))
+                        v_rot = vinyl_disc_rgba.resize((vd_sz, vd_sz), Image.Resampling.BILINEAR).rotate(
+                            -(abs_t * 48.0) % 360.0, resample=Image.Resampling.BILINEAR
+                        )
+                        vx = int(out_w * 0.46 - vd_sz // 2 + slide_u * sw * 0.46)
+                        vy = cy_a - vd_sz // 2
+                        pil_frame.alpha_composite(v_rot, (vx, vy))
+                    sl_scaled = album_sleeve_rgba.resize((sw, sh), Image.Resampling.BILINEAR)
+                    sx_a = int(out_w * 0.46 - sw // 2)
+                    sy_a = cy_a - sh // 2
+                    pil_frame.alpha_composite(sl_scaled, (sx_a, sy_a))
+                    alb_pill = str(scene.get("pill_text") or scene.get("album_label") or "").strip()
+                    if alb_pill:
+                        _draw_top_capsule_pill(draw, out_w, out_h, alb_pill, fonts["pill_lg"], scale, style="dark", y_ratio=0.175)
+
+                elif vtype == "calendar_date":
+                    draw_calendar_date_card(
+                        pil_frame,
+                        month_label=str(scene.get("calendar_month") or "DATE"),
+                        year_label=str(scene.get("calendar_year") or scene.get("stat_gold") or "2025"),
+                        p=p,
+                        abs_t=abs_t,
+                        out_w=out_w,
+                        out_h=out_h,
+                        scale=scale,
+                        impact_font_path=impact_p,
+                        bold_font_path=bold_p,
+                    )
+                    draw = ImageDraw.Draw(pil_frame)
+                    cal_pill = str(scene.get("pill_text") or "").strip()
+                    if cal_pill:
+                        _draw_top_capsule_pill(draw, out_w, out_h, cal_pill, fonts["pill_lg"], scale, style="dark", y_ratio=0.165)
+
+                elif vtype == "subscribe_cta":
+                    draw_subscribe_cta_card(
+                        draw,
+                        out_w=out_w,
+                        out_h=out_h,
+                        p=p,
+                        abs_t=abs_t,
+                        accent_rgb=accent_rgb,
+                        scale=scale,
+                        fonts=fonts,
+                        top_line=str(scene.get("cta_top") or "Propose ton son"),
+                        bottom_line=str(scene.get("cta_bottom") or "en commentaire"),
+                    )
+
+                elif vtype == "polaroid_photo" and polaroid_card is not None:
                     ang = lerp(-5.5, -1.8, p) + math.sin(abs_t * 1.4) * 0.8
                     sc_card = lerp(0.88, 1.02, intro) * lerp(0.98, 1.03, p)
                     cw = max(32, int(polaroid_card.width * sc_card))
@@ -975,20 +1113,45 @@ def render_motion_graphics_scene_mp4(
                             pil_frame.alpha_composite(c2, (int(out_w * 0.73) - sz2 // 2, cy_c - sz2 // 2))
 
                 elif vtype == "vector_motion":
+                    src_pill = str(scene.get("source_pill") or "").strip()
                     pill_txt = str(scene.get("pill_text") or scene.get("badge") or "").strip()
                     pill_st = str(scene.get("pill_style") or "dark").strip().lower()
+                    if src_pill:
+                        # Clean white editorial source pill ("SELON SOCIETY") stacked above main pill!
+                        bb_s = draw.textbbox((0, 0), src_pill.upper()[:28], font=fonts["pill"])
+                        sw_p, sh_p = bb_s[2] - bb_s[0], bb_s[3] - bb_s[1]
+                        cx_p, cy_p = out_w // 2, int(out_h * 0.135)
+                        draw.rounded_rectangle(
+                            [cx_p - sw_p // 2 - int(26 * scale), cy_p - sh_p // 2 - int(10 * scale), cx_p + sw_p // 2 + int(26 * scale), cy_p + sh_p // 2 + int(10 * scale)],
+                            radius=int(24 * scale),
+                            fill=(248, 248, 250, 248),
+                        )
+                        draw.text((cx_p - sw_p // 2 - bb_s[0], cy_p - sh_p // 2 - bb_s[1]), src_pill.upper()[:28], font=fonts["pill"], fill=(20, 22, 32, 255))
                     if pill_txt:
-                        _draw_top_capsule_pill(draw, out_w, out_h, pill_txt, fonts["pill_lg"], scale, style=pill_st, y_ratio=0.195)
+                        _draw_top_capsule_pill(draw, out_w, out_h, pill_txt, fonts["pill_lg"], scale, style=pill_st, y_ratio=0.205 if src_pill else 0.195)
+
+                    # Extra crisp digital readout overlay for phone_lockscreen & speedometer_dial
+                    vtpl_cur = str(scene.get("vector_template") or "").strip().lower()
+                    if vtpl_cur == "phone_lockscreen":
+                        clk_txt = str(scene.get("clock_text") or "03:12").strip()[:8]
+                        f_clk = ImageFont.truetype(bold_p, max(24, int(74 * scale))) if bold_p else fonts["stat"]
+                        bbc = draw.textbbox((0, 0), clk_txt, font=f_clk)
+                        draw.text(((out_w - (bbc[2] - bbc[0])) // 2 - bbc[0], int(out_h * 0.305) - bbc[1]), clk_txt, font=f_clk, fill=(240, 244, 252, 245))
+                    elif vtpl_cur == "speedometer_dial":
+                        spd_txt = str(scene.get("dial_value") or "250 KM/H").strip().upper()[:14]
+                        f_spd = ImageFont.truetype(impact_p, max(20, int(52 * scale))) if impact_p else fonts["pill_lg"]
+                        bbs = draw.textbbox((0, 0), spd_txt, font=f_spd)
+                        draw.text(((out_w - (bbs[2] - bbs[0])) // 2 - bbs[0], int(out_h * 0.545) - bbs[1]), spd_txt, font=f_spd, fill=(225, 228, 236, 230))
 
                 elif vtype == "typography_reveal":
                     t_mode = str(scene.get("typo_mode") or "transform").strip().lower()
-                    w_top = str(scene.get("word_top") or scene.get("badge") or "SECRET").strip().upper()[:18]
-                    w_bot = str(scene.get("word_bottom") or "").strip().upper()[:18]
-                    impact_p = _find_condensed_impact_font() or _find_bold_font_path()
+                    w_top = str(scene.get("word_top") or scene.get("badge") or "SECRET").strip().upper()[:20]
+                    w_bot = str(scene.get("word_bottom") or "").strip()
+                    w_bot_up = w_bot.upper()[:20]
 
                     def _fit_typo_font(word: str, base_px: int):
                         sz = base_px
-                        while sz >= 48:
+                        while sz >= 46:
                             fnt_try = ImageFont.truetype(impact_p, max(20, int(round(sz * scale)))) if impact_p else fonts["typo_lg"]
                             bb_t = draw.textbbox((0, 0), word, font=fnt_try)
                             if (bb_t[2] - bb_t[0]) <= int(out_w * 0.84):
@@ -998,9 +1161,63 @@ def render_motion_graphics_scene_mp4(
 
                     fnt_xl = _fit_typo_font(w_top, 134)
                     fnt_lg = _fit_typo_font(w_top, 108)
-                    fnt_bot = _fit_typo_font(w_bot or w_top, 134 if t_mode != "pair" else 108)
+                    fnt_bot = _fit_typo_font(w_bot_up or w_top, 134 if t_mode != "pair" else 108)
 
-                    if t_mode == "strike_x":
+                    if t_mode == "split_word" and w_bot_up:
+                        # Single compound word split visually into 2 contrasting halves (ANGE + LA, UR + ANUS)!
+                        combined = w_top + w_bot_up
+                        f_sp = _fit_typo_font(combined, 136)
+                        bb_a = draw.textbbox((0, 0), w_top, font=f_sp)
+                        bb_b = draw.textbbox((0, 0), w_bot_up, font=f_sp)
+                        wa, wb = bb_a[2] - bb_a[0], bb_b[2] - bb_b[0]
+                        split_gap = int(lerp(0, 14 * scale, ease_out_cubic(clamp01((p - 0.20) / 0.25))))
+                        tx0 = (out_w - (wa + wb + split_gap)) // 2
+                        ty0 = int(out_h * 0.34 - (bb_a[3] - bb_a[1]) // 2 - bb_a[1] + lerp(22 * scale, 0.0, intro))
+                        draw.text((tx0 - bb_a[0], ty0), w_top, font=f_sp, fill=(*accent_rgb, 255))
+                        draw.text((tx0 + wa + split_gap - bb_b[0], ty0), w_bot_up, font=f_sp, fill=(*WHITE, 255))
+
+                    elif t_mode == "strike_bar":
+                        # Minimalist person icon above + bold word slashed by horizontal crimson bar (3AMI ref!)
+                        cx_i, cy_i = out_w // 2, int(out_h * 0.255)
+                        hr = int(38 * scale * intro)
+                        draw.ellipse([cx_i - hr, cy_i - hr - int(22 * scale), cx_i + hr, cy_i + hr - int(22 * scale)], fill=(*CREAM, 245))
+                        draw.pieslice([cx_i - int(72 * scale * intro), cy_i + int(22 * scale), cx_i + int(72 * scale * intro), cy_i + int(140 * scale)], 180, 360, fill=(*CREAM, 245))
+                        bb = draw.textbbox((0, 0), w_top, font=fnt_xl)
+                        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+                        tx = (out_w - tw) // 2 - bb[0]
+                        ty = int(out_h * 0.425 - th // 2 - bb[1])
+                        draw.text((tx, ty), w_top, font=fnt_xl, fill=(*WHITE, 255))
+                        if p > 0.24:
+                            bu = ease_out_cubic(clamp01((p - 0.24) / 0.22))
+                            bar_x0 = (out_w - tw) // 2 - int(24 * scale)
+                            bar_x1 = bar_x0 + int((tw + int(48 * scale)) * bu)
+                            bar_y = int(out_h * 0.425)
+                            draw.line([(bar_x0, bar_y), (bar_x1, bar_y)], fill=(239, 68, 68, 255), width=max(10, int(16 * scale)))
+
+                    elif t_mode == "stacked_serif" and w_bot:
+                        # Giant impact uppercase headline + elegant golden italic serif line beneath (LA PHRASE / qui fait mal!)
+                        bb1 = draw.textbbox((0, 0), w_top, font=fnt_lg)
+                        tw1 = bb1[2] - bb1[0]
+                        y1 = int(out_h * 0.30 - bb1[1] + lerp(22 * scale, 0.0, intro))
+                        # Highlight last word in accent color if 2+ words!
+                        ws_top = w_top.split()
+                        if len(ws_top) >= 2:
+                            sp_t = int(16 * scale)
+                            w_ws = [draw.textbbox((0, 0), wd, font=fnt_lg)[2] - draw.textbbox((0, 0), wd, font=fnt_lg)[0] for wd in ws_top]
+                            xt = (out_w - (sum(w_ws) + sp_t * (len(ws_top) - 1))) // 2
+                            for wi, wd in enumerate(ws_top):
+                                draw.text((xt, y1), wd, font=fnt_lg, fill=(*accent_rgb, 255) if wi == len(ws_top) - 1 else (*WHITE, 255))
+                                xt += w_ws[wi] + sp_t
+                        else:
+                            draw.text(((out_w - tw1) // 2 - bb1[0], y1), w_top, font=fnt_lg, fill=(*WHITE, 255))
+                        if p > 0.18:
+                            u2 = ease_out_cubic(clamp01((p - 0.18) / 0.25))
+                            f_sf = fonts["typo_serif"]
+                            bb2 = draw.textbbox((0, 0), w_bot[:26], font=f_sf)
+                            tw2 = bb2[2] - bb2[0]
+                            draw.text(((out_w - tw2) // 2 - bb2[0], int(out_h * 0.405 - bb2[1] + lerp(18 * scale, 0.0, u2))), w_bot[:26], font=f_sf, fill=(*pal["accent_soft"], 245))
+
+                    elif t_mode == "strike_x":
                         # Giant bold word + bold animated red X slamming on top (01:04 ref!)
                         bb = draw.textbbox((0, 0), w_top, font=fnt_xl)
                         tw, th = bb[2] - bb[0], bb[3] - bb[1]
@@ -1015,37 +1232,37 @@ def render_motion_graphics_scene_mp4(
                             draw.line([(cx_x - rad, cy_x - rad), (cx_x + rad, cy_x + rad)], fill=(*CRIMSON, 255), width=lw)
                             draw.line([(cx_x + rad, cy_x - rad), (cx_x - rad, cy_x + rad)], fill=(*CRIMSON, 255), width=lw)
 
-                    elif t_mode == "pair" and w_bot:
+                    elif t_mode == "pair" and w_bot_up:
                         # Stacked bold names (00:50 "MALCOLM X" / "NINHO"!)
                         bb1 = draw.textbbox((0, 0), w_top, font=fnt_lg)
                         tw1 = bb1[2] - bb1[0]
                         draw.text(((out_w - tw1) // 2 - bb1[0], int(out_h * 0.24 - bb1[1] + lerp(24 * scale, 0.0, intro))), w_top, font=fnt_lg, fill=(*WHITE, 255))
                         if p > 0.18:
                             u2 = ease_out_cubic(clamp01((p - 0.18) / 0.26))
-                            bb2 = draw.textbbox((0, 0), w_bot, font=fnt_bot)
+                            bb2 = draw.textbbox((0, 0), w_bot_up, font=fnt_bot)
                             tw2 = bb2[2] - bb2[0]
-                            draw.text(((out_w - tw2) // 2 - bb2[0], int(out_h * 0.39 - bb2[1] + lerp(24 * scale, 0.0, u2))), w_bot, font=fnt_bot, fill=(*GOLD, 255))
+                            draw.text(((out_w - tw2) // 2 - bb2[0], int(out_h * 0.39 - bb2[1] + lerp(24 * scale, 0.0, u2))), w_bot_up, font=fnt_bot, fill=(*accent_rgb, 255))
                     else:
                         # Transform mode: WORD_TOP -> golden down arrow -> WORD_BOTTOM (00:56 "NINHO ↓ NIÑO"!)
                         bb1 = draw.textbbox((0, 0), w_top, font=fnt_xl)
                         tw1 = bb1[2] - bb1[0]
                         y1 = int(out_h * 0.24 - bb1[1] + lerp(22 * scale, 0.0, intro))
                         draw.text(((out_w - tw1) // 2 - bb1[0], y1), w_top, font=fnt_xl, fill=(*WHITE, 255))
-                        if w_bot and p > 0.22:
+                        if w_bot_up and p > 0.22:
                             u2 = ease_out_cubic(clamp01((p - 0.22) / 0.24))
-                            # Golden downward arrow between top and bottom words
                             ay0, ay1 = int(out_h * 0.335), int(out_h * 0.365)
-                            draw.line([(out_w // 2, ay0), (out_w // 2, ay1)], fill=(*GOLD, 255), width=max(5, int(9 * scale)))
+                            draw.line([(out_w // 2, ay0), (out_w // 2, ay1)], fill=(*accent_rgb, 255), width=max(5, int(9 * scale)))
                             ah = int(16 * scale)
-                            draw.polygon([(out_w // 2, ay1 + ah), (out_w // 2 - ah, ay1 - 2), (out_w // 2 + ah, ay1 - 2)], fill=(*GOLD, 255))
-                            bb2 = draw.textbbox((0, 0), w_bot, font=fnt_bot)
+                            draw.polygon([(out_w // 2, ay1 + ah), (out_w // 2 - ah, ay1 - 2), (out_w // 2 + ah, ay1 - 2)], fill=(*accent_rgb, 255))
+                            bb2 = draw.textbbox((0, 0), w_bot_up, font=fnt_bot)
                             tw2 = bb2[2] - bb2[0]
                             y2 = int(out_h * 0.395 - bb2[1] + lerp(22 * scale, 0.0, u2))
-                            draw.text(((out_w - tw2) // 2 - bb2[0], y2), w_bot, font=fnt_bot, fill=(*GOLD, 255))
+                            draw.text(((out_w - tw2) // 2 - bb2[0], y2), w_bot_up, font=fnt_bot, fill=(*accent_rgb, 255))
 
-            # Crisp editorial subtitles + subtle bottom watermark
+            # Top-right signature motif icon + crisp themed editorial subtitles + subtle bottom watermark
+            draw_corner_motif(draw, out_w, out_h, motif_icon, accent_rgb, scale, abs_t=abs_t)
             active_txt = _active_block_for_time(blocks, local_t)
-            _draw_editorial_subtitle(draw, out_w, out_h, active_txt, hi_words, fonts["sub"], scale, y_ratio=0.69)
+            _draw_editorial_subtitle(draw, out_w, out_h, active_txt, hi_words, fonts["sub"], scale, y_ratio=0.69, accent_rgb=accent_rgb)
             _draw_watermark(draw, out_w, out_h, watermark, fonts["wm"], scale)
 
             proc.stdin.write(pil_frame.convert("RGB").tobytes())
@@ -1080,71 +1297,58 @@ def render_clip_overlay_scene_mp4(
     out_mp4: Path,
     work_dir: Path,
     idx: int,
+    theme_name: str = "midnight_navy",
+    motif_icon: str = "music",
 ) -> Path:
     """
-    Renders real music-video scenes (clip_hook, clip_scene, lyric_break, quote_card, outro_question)
-    at 30fps with dark cinema grading, sleek top song pill / frosted quote card / golden italic lyrics /
-    editorial subtitles / giant outro question!
+    Renders real music-video scenes (clip_hook, clip_scene, lyric_break, quote_card,
+    red_stamp, clip_icons, outro_question) at 30fps with dark cinema grading, sleek top song pill,
+    TRUE word-by-word gold-sweeping Impact karaoke on lyric_break, slamming red rubber stamps,
+    floating animated icons, frosted quote cards & comparison pills!
     """
     ffmpeg_bin = resolve_ffmpeg_bin()
     low_mem = os.getenv("LOW_MEMORY_MODE") == "1"
     scale = out_w / 1080.0
     vtype = str(scene.get("scene_type") or "clip_scene").strip().lower()
     hi_words = list(scene.get("highlight_words") or [])
+    pal = get_theme_palette(theme_name)
+    accent_rgb: Tuple[int, int, int] = tuple(pal["accent"])  # type: ignore[assignment]
+    impact_p = _find_condensed_impact_font() or _find_bold_font_path()
 
-    # 1. Build a crisp static RGBA HUD PNG for this scene (pill / quote card / italic lyrics / outro question / watermark)
-    hud = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+    # 1. Build a crisp static RGBA HUD PNG starting with a pixel-smooth vertical cinema vignette!
+    hud = _build_smooth_vertical_vignette(
+        out_w, out_h,
+        top_ratio=0.25, top_alpha=135, top_pow=1.45,
+        bot_ratio=0.42, bot_alpha=240, bot_pow=1.35,
+        rgb=(5, 9, 20),
+    )
     hd = ImageDraw.Draw(hud)
-
-    # Subtle cinematic dark top & deeper bottom vignette (also masks any residual burned-in video subs!)
-    for y_step in range(18):
-        a_top = int((1.0 - y_step / 18.0) * 130)
-        y0 = int(y_step * (out_h * 0.24) / 18.0)
-        y1 = int((y_step + 1) * (out_h * 0.24) / 18.0)
-        hd.rectangle([0, y0, out_w, y1], fill=(5, 8, 16, a_top))
-
-        frac = y_step / 17.0
-        a_bot = int((frac ** 1.25) * 238)
-        by0 = int(out_h * 0.60 + y_step * (out_h * 0.40) / 18.0)
-        by1 = int(out_h * 0.60 + (y_step + 1) * (out_h * 0.40) / 18.0)
-        hd.rectangle([0, by0, out_w, by1], fill=(5, 9, 20, a_bot))
 
     if vtype in ("clip_hook", "lyric_break"):
         _draw_song_pill(hd, out_w, out_h, song_label, fonts["pill"], scale, y_ratio=0.145)
 
-    if vtype == "lyric_break":
-        # Golden-ivory italic serif lyric lines at lower third (00:06 / 00:24 / 00:44 ref!)
-        raw_lines = scene.get("lyric_lines") or []
-        if isinstance(raw_lines, str):
-            raw_lines = [ln.strip() for ln in raw_lines.split("\n") if ln.strip()]
-        if not raw_lines:
-            raw_lines = [str(scene.get("quote_text") or scene.get("narration") or "").strip()]
-        fnt_lyr = fonts["lyric"]
-        wrapped: List[str] = []
-        for raw_ln in raw_lines[:3]:
-            cur: List[str] = []
-            for wd in str(raw_ln).split():
-                cand = " ".join(cur + [wd])
-                bb = hd.textbbox((0, 0), cand, font=fnt_lyr)
-                if (bb[2] - bb[0]) <= int(out_w * 0.84) or not cur:
-                    cur.append(wd)
-                else:
-                    wrapped.append(" ".join(cur))
-                    cur = [wd]
-            if cur:
-                wrapped.append(" ".join(cur))
-        wrapped = wrapped[:3]
-        lh = int(58 * scale)
-        ly = int(out_h * 0.72) - (lh * len(wrapped)) // 2
-        for ln in wrapped:
-            bb = hd.textbbox((0, 0), ln, font=fnt_lyr)
-            tw = bb[2] - bb[0]
-            lx = (out_w - tw) // 2 - bb[0]
-            hd.text((lx, ly + int(3 * scale)), ln, font=fnt_lyr, fill=(0, 0, 0, 200))
-            hd.text((lx, ly), ln, font=fnt_lyr, fill=(*GOLD_SOFT, 255))
-            ly += lh
+    # Optional context pill on clip_scene / quote_card (e.g. "CE QUE JE FAIS", "PRISON")
+    if vtype in ("clip_scene", "quote_card"):
+        ctx_pill = str(scene.get("pill_text") or scene.get("source_pill") or "").strip()
+        if ctx_pill and vtype == "clip_scene":
+            _draw_top_capsule_pill(hd, out_w, out_h, ctx_pill, fonts["pill"], scale, style=str(scene.get("pill_style") or "dark"), y_ratio=0.175)
+        # Optional twin white floating comparison pills (e.g. "DISQUE D'OR" vs "DISQUE DE DIAMANT"!)
+        c_left = str(scene.get("compare_left") or "").strip().upper()[:22]
+        c_right = str(scene.get("compare_right") or "").strip().upper()[:22]
+        if c_left and c_right:
+            for txt_c, xf, yf in ((c_left, 0.28, 0.34), (c_right, 0.66, 0.43)):
+                bbc = hd.textbbox((0, 0), txt_c, font=fonts["pill"])
+                cw_p, ch_p = bbc[2] - bbc[0], bbc[3] - bbc[1]
+                cx_p, cy_p = int(out_w * xf), int(out_h * yf)
+                px_p, py_p = int(26 * scale), int(12 * scale)
+                hd.rounded_rectangle(
+                    [cx_p - cw_p // 2 - px_p, cy_p - ch_p // 2 - py_p, cx_p + cw_p // 2 + px_p, cy_p + ch_p // 2 + py_p],
+                    radius=int(26 * scale),
+                    fill=(248, 248, 250, 245),
+                )
+                hd.text((cx_p - cw_p // 2 - bbc[0], cy_p - ch_p // 2 - bbc[1]), txt_c, font=fonts["pill"], fill=(18, 22, 32, 255))
 
-    elif vtype == "quote_card":
+    if vtype == "quote_card":
         # Sleek frosted rounded glass editorial quote box at top (00:42 ref!)
         q_txt = str(scene.get("quote_text") or scene.get("narration") or "").strip()[:76]
         q_hi = str(scene.get("quote_highlight") or "").strip().lower()
@@ -1152,7 +1356,6 @@ def render_clip_overlay_scene_mp4(
             disp = f"« {q_txt} »"
             fnt_q = fonts["quote"]
             fnt_qs = fonts["quote_sub"]
-            # Wrap into max 2 lines
             q_words = disp.split()
             q_lines: List[List[str]] = []
             cur_q: List[str] = []
@@ -1176,8 +1379,8 @@ def render_clip_overlay_scene_mp4(
             hd.rounded_rectangle(
                 [bx0, by0, bx0 + box_w, by0 + box_h],
                 radius=int(24 * scale),
-                fill=(10, 14, 22, 185),
-                outline=(255, 255, 255, 75),
+                fill=(10, 14, 22, 190),
+                outline=(255, 255, 255, 80),
                 width=2,
             )
             qy = by0 + int(22 * scale)
@@ -1188,18 +1391,16 @@ def render_clip_overlay_scene_mp4(
                 qx = (out_w - tw_q) // 2
                 for wi, wd in enumerate(ql):
                     is_qhi = bool(q_hi) and q_hi in wd.lower()
-                    hd.text((qx, qy), wd, font=fnt_q, fill=(*GOLD, 255) if is_qhi else (*WHITE, 245))
+                    hd.text((qx, qy), wd, font=fnt_q, fill=(*accent_rgb, 255) if is_qhi else (*WHITE, 245))
                     qx += ws_q[wi] + sw_q
                 qy += ql_h
-            # Small credit below quote
-            cred = (song_label or "").upper()[:34]
+            cred = (str(scene.get("source_pill") or song_label)).upper()[:34]
             if cred:
                 cbb = hd.textbbox((0, 0), cred, font=fnt_qs)
                 cw_c = cbb[2] - cbb[0]
-                hd.text(((out_w - cw_c) // 2 - cbb[0], by0 + box_h - int(32 * scale)), cred, font=fnt_qs, fill=(210, 218, 232, 175))
+                hd.text(((out_w - cw_c) // 2 - cbb[0], by0 + box_h - int(32 * scale)), cred, font=fnt_qs, fill=(210, 218, 232, 180))
 
     elif vtype == "outro_question":
-        # Giant stacked bold engagement question (01:12 "QUEL SON / APRÈS ?" ref!)
         line1 = str(scene.get("outro_top") or "QUEL SON").strip().upper()[:18]
         line2 = str(scene.get("outro_bottom") or "APRÈS ?").strip().upper()[:18]
         fnt_o = fonts["outro"]
@@ -1213,13 +1414,134 @@ def render_clip_overlay_scene_mp4(
         tw2 = bb2[2] - bb2[0]
         y2 = y1 + int(124 * scale)
         hd.text(((out_w - tw2) // 2 - bb2[0], y2 + int(5 * scale)), line2, font=fnt_o, fill=(0, 0, 0, 210), stroke_width=max(3, int(6 * scale)), stroke_fill=(0, 0, 0, 210))
-        hd.text(((out_w - tw2) // 2 - bb2[0], y2), line2, font=fnt_o, fill=(*GOLD, 255), stroke_width=max(2, int(4 * scale)), stroke_fill=(0, 0, 0, 190))
+        hd.text(((out_w - tw2) // 2 - bb2[0], y2), line2, font=fnt_o, fill=(*accent_rgb, 255), stroke_width=max(2, int(4 * scale)), stroke_fill=(0, 0, 0, 190))
 
+    draw_corner_motif(hd, out_w, out_h, motif_icon, accent_rgb, scale, abs_t=float(idx))
     _draw_watermark(hd, out_w, out_h, watermark, fonts["wm"], scale)
     hud_png = work_dir / f"bd_hud_{idx:02d}.png"
     hud.save(hud_png, compress_level=1)
 
-    # 2. Build tight subtitle ffconcat strip ONLY for spoken scenes (NOT lyric_break!)
+    # 2A. Animated word-by-word Impact Karaoke strip for lyric_break (exact @decode.rap signature!)
+    fx_concat: Optional[Path] = None
+    fx_y0 = int(out_h * 0.44)
+    if vtype == "lyric_break":
+        raw_lines = scene.get("lyric_lines") or []
+        if isinstance(raw_lines, str):
+            raw_lines = [ln.strip() for ln in raw_lines.split("\n") if ln.strip()]
+        if not raw_lines:
+            raw_lines = [str(scene.get("quote_text") or song_label).strip()]
+        fnt_k = fonts["lyric_karaoke"]
+        # Wrap uppercase lyrics cleanly into 2-5 tight punchy lines
+        k_lines: List[List[str]] = []
+        for raw_ln in raw_lines[:3]:
+            cur_k: List[str] = []
+            for wd in str(raw_ln).upper().split():
+                cand = " ".join(cur_k + [wd])
+                bb = hd.textbbox((0, 0), cand, font=fnt_k)
+                if (bb[2] - bb[0]) <= int(out_w * 0.84) or not cur_k:
+                    cur_k.append(wd)
+                else:
+                    k_lines.append(cur_k)
+                    cur_k = [wd]
+            if cur_k:
+                k_lines.append(cur_k)
+        k_lines = k_lines[:5]
+        all_words = [wd for ln in k_lines for wd in ln]
+
+        if all_words:
+            k_dir = work_dir / f"bd_karaoke_{idx:02d}"
+            k_dir.mkdir(parents=True, exist_ok=True)
+            k_band_h = max(120, int(out_h * 0.36) // 2 * 2)
+            fx_y0 = int(out_h * 0.46)
+            # Weight each word duration proportionally to length for smooth lip-synced sweep
+            wts = [max(2.0, float(len(re.sub(r"[^\w]", "", w)))) for w in all_words]
+            tot_w = sum(wts) or 1.0
+            lines_ff = ["ffconcat version 1.0"]
+            lh_k = int(74 * scale)
+            sp_k = int(15 * scale)
+            start_y = (k_band_h - lh_k * len(k_lines)) // 2
+            sh_k = max(3, int(5 * scale))
+
+            last_img_p: Optional[Path] = None
+            for step_i in range(len(all_words)):
+                fdur = max(0.06, scene_dur * (wts[step_i] / tot_w))
+                k_img = Image.new("RGBA", (out_w, k_band_h), (0, 0, 0, 0))
+                kd = ImageDraw.Draw(k_img)
+                cy_k = start_y
+                w_global = 0
+                for ln in k_lines:
+                    ws_l = [kd.textbbox((0, 0), w, font=fnt_k)[2] - kd.textbbox((0, 0), w, font=fnt_k)[0] for w in ln]
+                    lx_k = (out_w - (sum(ws_l) + sp_k * max(0, len(ln) - 1))) // 2
+                    for wi, wd in enumerate(ln):
+                        # Progressive gold/accent karaoke sweep (spoken + active word lit in theme accent!)
+                        lit = w_global <= step_i
+                        col = (*accent_rgb, 255) if lit else (250, 252, 255, 245)
+                        kd.text((lx_k, cy_k + sh_k), wd, font=fnt_k, fill=(0, 0, 0, 220), stroke_width=max(3, int(5 * scale)), stroke_fill=(0, 0, 0, 210))
+                        kd.text((lx_k, cy_k), wd, font=fnt_k, fill=col, stroke_width=max(2, int(3 * scale)), stroke_fill=(0, 0, 0, 195))
+                        lx_k += ws_l[wi] + sp_k
+                        w_global += 1
+                    cy_k += lh_k
+                kp = k_dir / f"k_{step_i:03d}.png"
+                k_img.save(kp, compress_level=1)
+                sp_k_str = str(kp.resolve()).replace("'", "'\\''")
+                lines_ff.append(f"file '{sp_k_str}'")
+                lines_ff.append(f"duration {fdur:.4f}")
+                last_img_p = kp
+            if last_img_p is not None:
+                sp_last = str(last_img_p.resolve()).replace("'", "'\\''")
+                lines_ff.append(f"file '{sp_last}'")
+                fx_concat = k_dir / "karaoke.ffconcat"
+                fx_concat.write_text("\n".join(lines_ff) + "\n", encoding="utf-8")
+
+    # 2B. Animated slamming red rubber stamp OR floating glowing clip icons overlay!
+    elif vtype in ("red_stamp", "clip_icons"):
+        fx_dir = work_dir / f"bd_fx_{idx:02d}"
+        fx_dir.mkdir(parents=True, exist_ok=True)
+        fx_y0 = 0
+        steps = 8 if vtype == "red_stamp" else 12
+        lines_ff = ["ffconcat version 1.0"]
+        last_fp: Optional[Path] = None
+        for si in range(steps):
+            p_f = si / float(max(1, steps - 1))
+            fdur = (0.045 if (vtype == "red_stamp" and si < steps - 1) else max(0.08, scene_dur / float(steps)))
+            if vtype == "red_stamp" and si == steps - 1:
+                fdur = max(0.3, scene_dur - 0.045 * (steps - 1))
+            ov_im = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+            if vtype == "red_stamp":
+                draw_red_stamp_on_rgba(
+                    ov_im,
+                    str(scene.get("stamp_text") or scene.get("pill_text") or "CACHÉ"),
+                    p_f,
+                    out_w,
+                    out_h,
+                    scale,
+                    impact_p,
+                )
+            else:
+                od = ImageDraw.Draw(ov_im)
+                draw_floating_clip_icons(
+                    od,
+                    str(scene.get("clip_icon") or "eyes"),
+                    p_f,
+                    p_f * scene_dur,
+                    out_w,
+                    out_h,
+                    scale,
+                    accent_rgb,
+                )
+            fp = fx_dir / f"fx_{si:02d}.png"
+            ov_im.save(fp, compress_level=1)
+            sp_f = str(fp.resolve()).replace("'", "'\\''")
+            lines_ff.append(f"file '{sp_f}'")
+            lines_ff.append(f"duration {fdur:.4f}")
+            last_fp = fp
+        if last_fp is not None:
+            sp_last = str(last_fp.resolve()).replace("'", "'\\''")
+            lines_ff.append(f"file '{sp_last}'")
+            fx_concat = fx_dir / "fx.ffconcat"
+            fx_concat.write_text("\n".join(lines_ff) + "\n", encoding="utf-8")
+
+    # 2C. Build tight subtitle ffconcat strip ONLY for spoken scenes (NOT lyric_break!)
     sub_concat: Optional[Path] = None
     band_y0 = int(out_h * 0.62)
     band_h = max(64, int(out_h * 0.18) // 2 * 2)
@@ -1246,7 +1568,7 @@ def render_clip_overlay_scene_mp4(
             cursor += fdur
             s_img = Image.new("RGBA", (out_w, band_h), (0, 0, 0, 0))
             sd = ImageDraw.Draw(s_img)
-            _draw_editorial_subtitle(sd, out_w, band_h, btxt, hi_words, fonts["sub"], scale, y_ratio=0.50)
+            _draw_editorial_subtitle(sd, out_w, band_h, btxt, hi_words, fonts["sub"], scale, y_ratio=0.50, accent_rgb=accent_rgb)
             s_p = sub_dir / f"s_{bi:03d}.png"
             s_img.save(s_p, compress_level=1)
             _push(s_p, fdur)
@@ -1258,19 +1580,16 @@ def render_clip_overlay_scene_mp4(
         sub_concat = sub_dir / "subs.ffconcat"
         sub_concat.write_text("\n".join(lines_ff) + "\n", encoding="utf-8")
 
-    # 3. Cut & cinema-grade real clip footage + composite HUD + strip subtitles in ONE fast FFmpeg pass!
+    # 3. Cut & cinema-grade real clip footage + composite HUD + FX/Karaoke + subtitles in ONE fast FFmpeg pass!
     grade = (
-        "hue=s=0.18,eq=contrast=1.18:brightness=-0.06"
-        if vtype == "outro_question"
+        "hue=s=0.14,eq=contrast=1.20:brightness=-0.06"
+        if vtype in ("outro_question", "red_stamp")
         else (
-            "eq=contrast=1.10:brightness=-0.10:saturation=0.82"
-            if vtype in ("quote_card", "lyric_break")
+            "eq=contrast=1.12:brightness=-0.11:saturation=0.78"
+            if vtype in ("quote_card", "lyric_break", "clip_icons")
             else "eq=contrast=1.08:brightness=-0.04:saturation=1.06"
         )
     )
-    # Use real 1.0x timing on lyric_break so lips & music stay 100% synced!
-    # Scale 1.20x + upward crop bias (0.14) cleanly removes burned-in bottom YouTube subtitles
-    # & letterbox bars while keeping the artist centered!
     speed_pts = "setpts=PTS-STARTPTS" if vtype == "lyric_break" else "setpts=1.06*(PTS-STARTPTS)"
     base_vf = (
         f"[0:v]fps=30,{speed_pts},"
@@ -1295,10 +1614,18 @@ def render_clip_overlay_scene_mp4(
         "[v0][1:v]overlay=0:0:repeatlast=1:eof_action=repeat[vhud]",
     ]
     last_v = "vhud"
+    in_idx = 2
+
+    if fx_concat is not None and fx_concat.exists():
+        cmd.extend(["-f", "concat", "-safe", "0", "-i", str(fx_concat)])
+        filter_parts.append(f"[{in_idx}:v]fps=30[fxv]")
+        filter_parts.append(f"[{last_v}][fxv]overlay=0:{fx_y0}:eof_action=pass[vfx]")
+        last_v = "vfx"
+        in_idx += 1
 
     if sub_concat is not None and sub_concat.exists():
         cmd.extend(["-f", "concat", "-safe", "0", "-i", str(sub_concat)])
-        filter_parts.append("[2:v]fps=30[subv]")
+        filter_parts.append(f"[{in_idx}:v]fps=30[subv]")
         filter_parts.append(f"[{last_v}][subv]overlay=0:{band_y0}:eof_action=pass[vsub]")
         last_v = "vsub"
 

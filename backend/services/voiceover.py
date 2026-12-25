@@ -429,8 +429,8 @@ def synthesize_french_voiceover(
     if not used_gemini:
         # 2. Fallback: Edge Multilingual Neural + Broadcast Studio Vocal Mastering (warm, 44.1kHz, 192k!)
         voice_id = resolve_voice_id(voice_key)
-        base_offset = -2 if voice_key == "henri" else (2 if voice_key == "remy" else 0)
-        pct = max(-6, min(10, int(round((speed_multiplier - 1.0) * 100)) + base_offset))
+        base_offset = -8 if voice_key == "henri" else (-2 if voice_key == "remy" else -4)
+        pct = max(-12, min(8, int(round((speed_multiplier - 1.0) * 100)) + base_offset))
         rate_str = f"{pct:+d}%"
         raw_edge = out_mp3.with_suffix(".edge.mp3")
         try:

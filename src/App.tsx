@@ -105,15 +105,17 @@ const DEFAULT_BREAKDOWN_CONFIG: MusicBreakdownConfig = {
   youtubeUrl: "",
   angle: "all_secrets",
   customFocus: "",
-  targetDuration: 45,
+  targetDuration: 90,
   voiceKey: "henri",
   audioMode: "original_clip_audio",
+  visualTheme: "auto",
+  includeSubscribeCta: true,
   musicPreset: "luxury_trap",
   musicVolume: 0.2,
   captionStyle: "hormozi",
   pacingSpeed: 1.05,
   titleOverlayMode: "full_video",
-  watermarkText: "@clip.rd",
+  watermarkText: "@clip.rd54",
 };
 
 const DEFAULT_MORALE_CONFIG: MoraleGenerationConfig = {

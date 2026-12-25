@@ -61,12 +61,15 @@ class MusicBreakdownTests(unittest.TestCase):
             video_duration=178.0,
             target_duration=65,
             segs=self.segs,
+            visual_theme="auto",
+            include_subscribe_cta=True,
         )
         scenes = cleaned["scenes"]
         self.assertEqual(len(scenes), 7)
         self.assertEqual(scenes[0]["scene_type"], "clip_hook")
-        self.assertEqual(scenes[-1]["scene_type"], "outro_question")
-        # Empty narrations on polaroid_photo & outro_question must be auto-filled (never dropped!)
+        self.assertEqual(scenes[-1]["scene_type"], "subscribe_cta")
+        self.assertEqual(cleaned["visual_theme"], "luxury_espresso")
+        # Empty narrations on polaroid_photo & subscribe_cta must be auto-filled (never dropped!)
         for sc in scenes:
             if sc["scene_type"] != "lyric_break":
                 self.assertTrue(len(sc["narration"].strip()) > 10)
@@ -77,6 +80,20 @@ class MusicBreakdownTests(unittest.TestCase):
         inner = scenes[1:-1]
         motion_ct = sum(1 for s in inner if s["scene_type"] in MOTION_SCENE_TYPES)
         self.assertGreaterEqual(motion_ct, 3)
+
+        # Verify outro_question is preserved when subscribe CTA is disabled
+        cleaned_outro = _enforce_breakdown_variety(
+            {**raw_script, "scenes": [dict(s) for s in raw_script["scenes"]]},
+            "PNL - Capuche",
+            "PNL",
+            video_duration=178.0,
+            target_duration=65,
+            segs=self.segs,
+            visual_theme="midnight_navy",
+            include_subscribe_cta=False,
+        )
+        self.assertEqual(cleaned_outro["scenes"][-1]["scene_type"], "outro_question")
+        self.assertEqual(cleaned_outro["visual_theme"], "midnight_navy")
 
     def test_unmatched_lyric_break_converts_to_quote_card(self) -> None:
         raw_script = {

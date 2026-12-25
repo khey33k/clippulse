@@ -271,6 +271,15 @@ export type BreakdownAngle =
 
 export type BreakdownAudioMode = "original_clip_audio" | "royalty_free_bed";
 
+export type BreakdownVisualTheme =
+  | "auto"
+  | "midnight_navy"
+  | "luxury_espresso"
+  | "crimson_noir"
+  | "sunburst_gold"
+  | "cosmic_cyan"
+  | "emerald_noir";
+
 export interface StoryIdea {
   id: string;
   category: string;
@@ -306,6 +315,8 @@ export interface MusicBreakdownConfig {
   targetDuration: number;
   voiceKey: VoiceKey;
   audioMode: BreakdownAudioMode;
+  visualTheme: BreakdownVisualTheme;
+  includeSubscribeCta: boolean;
   musicPreset: MusicPreset;
   musicVolume: number;
   captionStyle: CaptionStyle;

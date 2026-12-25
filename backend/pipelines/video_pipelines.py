@@ -341,6 +341,8 @@ def run_music_breakdown_pipeline(
             target_duration=req.target_duration,
             custom_focus=req.custom_focus,
             segs=segs,
+            visual_theme=req.visual_theme,
+            include_subscribe_cta=req.include_subscribe_cta,
         )
 
         update_job(
@@ -369,6 +371,7 @@ def run_music_breakdown_pipeline(
             output_mp4=out_mp4,
             output_thumb=out_thumb,
             work_dir=job_work_dir,
+            visual_theme=req.visual_theme,
         )
 
         sb = script.get("score_breakdown") or {}
