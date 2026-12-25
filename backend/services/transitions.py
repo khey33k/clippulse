@@ -3,7 +3,7 @@ import subprocess
 from pathlib import Path
 from typing import List, Tuple
 
-from services.editor import resolve_ffmpeg_bin
+from services.editor import ffmpeg_supports_videotoolbox, resolve_ffmpeg_bin
 
 DYNAMIC_TRANSITIONS = [
     "zoomin",
@@ -88,13 +88,10 @@ def stitch_clips_with_transitions(
         )
         prev_label = out_label
 
-    cmd.extend(
-        [
-            "-filter_complex",
-            ";".join(filter_parts),
-            "-map",
-            "[vout]",
-            "-an",
+    if not low_mem and ffmpeg_supports_videotoolbox():
+        v_enc = ["-c:v", "h264_videotoolbox", "-b:v", "5500k", "-allow_sw", "1"]
+    else:
+        v_enc = [
             "-threads",
             "2" if low_mem else "0",
             "-c:v",
@@ -103,6 +100,16 @@ def stitch_clips_with_transitions(
             "ultrafast" if low_mem else "veryfast",
             "-crf",
             "21",
+        ]
+
+    cmd.extend(
+        [
+            "-filter_complex",
+            ";".join(filter_parts),
+            "-map",
+            "[vout]",
+            "-an",
+            *v_enc,
             "-pix_fmt",
             "yuv420p",
             str(out_mp4),
@@ -110,7 +117,7 @@ def stitch_clips_with_transitions(
     )
 
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=180)
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=240)
         if res.returncode == 0 and out_mp4.exists() and out_mp4.stat().st_size > 10000:
             return out_mp4, transition_timestamps
     except subprocess.TimeoutExpired:

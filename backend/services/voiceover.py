@@ -191,7 +191,7 @@ def _try_gemini_tts(
         _GEMINI_TTS_LAST_TS = time.time()
 
     try:
-        with httpx.Client(timeout=32.0) as client:
+        with httpx.Client(timeout=60.0) as client:
             r = client.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={api_key}",
                 json={
@@ -459,28 +459,18 @@ def synthesize_french_voiceover(
     return out_mp3, duration, phrases
 
 
-def synthesize_scenes_voiceover(
-    narrations: List[str],
+def _synthesize_batch_chunk(
+    clean_texts: List[str],
     out_mp3s: List[Path],
-    voice_key: str = "henri",
-    speed_multiplier: float = 1.03,
+    voice_key: str,
+    speed_multiplier: float,
+    chunk_tag: str,
 ) -> List[Tuple[Path, float, List[TranscriptSegment]]]:
-    """
-    Quota-smart multi-scene French voiceover engine:
-    - First synthesizes the ENTIRE multi-scene narration in ONE single Gemini 2.5 Flash Preview TTS
-      call (6x-8x less quota, zero mid-video 429 switches, continuous human breathing & prosody!)
-      and splits it cleanly at detected paragraph breath pauses.
-    - Seamlessly falls back to studio-mastered Edge Multilingual Neural (192k / 44.1kHz warm EQ)
-      whenever Gemini TTS quota is exhausted.
-    """
-    if not narrations:
-        return []
-    if len(narrations) == 1:
-        return [synthesize_french_voiceover(narrations[0], out_mp3s[0], voice_key, speed_multiplier)]
+    if len(clean_texts) == 1:
+        return [synthesize_french_voiceover(clean_texts[0], out_mp3s[0], voice_key, speed_multiplier)]
 
-    clean_texts = [re.sub(r"\s+", " ", t).strip() or "Regarde bien." for t in narrations]
     joined = "\n\n...\n\n".join(clean_texts)
-    full_mp3 = out_mp3s[0].parent / "_batch_gemini_voice.mp3"
+    full_mp3 = out_mp3s[0].parent / f"_batch_gemini_voice_{chunk_tag}.mp3"
     full_mp3.parent.mkdir(parents=True, exist_ok=True)
 
     if _try_gemini_tts(
@@ -491,14 +481,16 @@ def synthesize_scenes_voiceover(
         out_mp3=full_mp3,
     ):
         total_dur = probe_audio_duration(full_mp3)
-        if total_dur >= max(2.5, len(clean_texts) * 1.1):
+        total_words = sum(len(t.split()) for t in clean_texts)
+        min_expected = max(2.5, len(clean_texts) * 1.1, total_words / 4.2)
+        if total_dur >= min_expected:
             ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
             sd = subprocess.run(
                 [ffmpeg, "-i", str(full_mp3), "-af", "silencedetect=noise=-34dB:d=0.18", "-f", "null", "-"],
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=20,
+                timeout=25,
             )
             pauses: List[Tuple[float, float]] = []
             for m in re.finditer(
@@ -524,7 +516,6 @@ def synthesize_scenes_voiceover(
                     if abs(mid - expected) <= win and mid > cuts[-1] + 0.8 and mid < total_dur - 0.8
                 ]
                 if candidates:
-                    # Prefer longer pauses close to expected timestamp
                     best_mid = max(
                         candidates,
                         key=lambda x: x[1] - 0.12 * abs(x[0] - expected),
@@ -570,6 +561,9 @@ def synthesize_scenes_voiceover(
                     all_ok = False
                     break
                 actual_dur = probe_audio_duration(out_p)
+                if actual_dur < max(0.8, len(txt.split()) / 5.2):
+                    all_ok = False
+                    break
                 wsegs = _build_weighted_word_timings(txt, actual_dur)
                 results.append((out_p, actual_dur, _group_words_to_phrases(wsegs)))
 
@@ -584,3 +578,40 @@ def synthesize_scenes_voiceover(
         synthesize_french_voiceover(txt, out_p, voice_key=voice_key, speed_multiplier=speed_multiplier)
         for txt, out_p in zip(clean_texts, out_mp3s)
     ]
+
+
+def synthesize_scenes_voiceover(
+    narrations: List[str],
+    out_mp3s: List[Path],
+    voice_key: str = "henri",
+    speed_multiplier: float = 1.03,
+) -> List[Tuple[Path, float, List[TranscriptSegment]]]:
+    """
+    Quota-smart multi-scene French voiceover engine:
+    - Chunks multi-scene narrations into safe <=6-scene Gemini 2.5 Flash Preview TTS batches
+      (so even 18-scene 90s documentaries stay well under API audio duration limits while keeping
+      continuous studio-natural breathing & prosody!)
+    - Seamlessly falls back to studio-mastered Edge Multilingual Neural (192k / 44.1kHz warm EQ)
+      whenever Gemini TTS quota is exhausted.
+    """
+    if not narrations:
+        return []
+    if len(narrations) == 1:
+        return [synthesize_french_voiceover(narrations[0], out_mp3s[0], voice_key, speed_multiplier)]
+
+    clean_texts = [re.sub(r"\s+", " ", t).strip() or "Regarde bien." for t in narrations]
+    chunk_size = 6
+    all_results: List[Tuple[Path, float, List[TranscriptSegment]]] = []
+    for c_idx, start in enumerate(range(0, len(clean_texts), chunk_size)):
+        sub_texts = clean_texts[start : start + chunk_size]
+        sub_paths = out_mp3s[start : start + chunk_size]
+        all_results.extend(
+            _synthesize_batch_chunk(
+                sub_texts,
+                sub_paths,
+                voice_key=voice_key,
+                speed_multiplier=speed_multiplier,
+                chunk_tag=f"c{c_idx}",
+            )
+        )
+    return all_results

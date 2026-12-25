@@ -325,12 +325,12 @@ def run_music_breakdown_pipeline(
             progress=48,
             step_label="Analyse IA (Gemini Vision + paroles) → scénario @decode.rap...",
         )
-        # Preserve real timestamps on lyrics so Gemini places Lyric Breaks on the EXACT bars!
+        # Preserve full real timestamps on lyrics so Gemini places Lyric Breaks on the EXACT bars!
         lyrics_excerpt = "\n".join(
             f"[{int(s.start // 60)}:{int(s.start % 60):02d} | {s.start:.1f}s] {s.text.strip()}"
             for s in segs
             if s.text.strip()
-        )[:3800]
+        )[:6800]
         script = analyze_music_video_with_vision(
             source_title=str(meta.get("title") or "Clip Musical"),
             channel=str(meta.get("channel") or "Artiste"),
@@ -340,6 +340,7 @@ def run_music_breakdown_pipeline(
             angle=req.angle,
             target_duration=req.target_duration,
             custom_focus=req.custom_focus,
+            segs=segs,
         )
 
         update_job(

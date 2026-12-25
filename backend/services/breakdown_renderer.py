@@ -638,6 +638,90 @@ def _draw_vector_template(
             lx1 = lx0 + int(lmax * lp)
             cv2.line(frame_rgb, (lx0, ly), (lx1, ly), (44, 42, 48), max(4, int(9 * scale)), cv2.LINE_AA)
 
+    elif tpl == "crown_throne":
+        # Golden floating crown above dark regal throne pedestal + soft radial glow + rising sparks!
+        for r_mult, alpha_g in ((1.35, 0.035), (1.0, 0.055), (0.68, 0.075)):
+            glow_ov = frame_rgb.copy()
+            cv2.circle(glow_ov, (cx, cy - int(32 * scale)), int(190 * scale * r_mult * intro), (244, 185, 59), -1, cv2.LINE_AA)
+            frame_rgb[:] = cv2.addWeighted(glow_ov, alpha_g * intro, frame_rgb, 1.0 - alpha_g * intro, 0)
+
+        # Minimalist throne base silhouette
+        ty_base = int(h * 0.54 + lerp(30 * scale, 0.0, intro))
+        ped_pts = np.array(
+            [
+                (cx - int(155 * scale), ty_base),
+                (cx - int(125 * scale), ty_base - int(90 * scale)),
+                (cx + int(125 * scale), ty_base - int(90 * scale)),
+                (cx + int(155 * scale), ty_base),
+            ],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(frame_rgb, [ped_pts], (20, 32, 58), cv2.LINE_AA)
+        cv2.polylines(frame_rgb, [ped_pts], True, (70, 92, 138), max(2, int(3 * scale)), cv2.LINE_AA)
+
+        # Floating animated golden 3-point crown
+        c_dy = int(lerp(42 * scale, 0.0, intro) + math.sin(abs_t * 2.6) * 10 * scale)
+        cy_c = ty_base - int(145 * scale) + c_dy
+        cw = int(132 * scale)
+        ch = int(95 * scale)
+        crown_pts = np.array(
+            [
+                (cx - cw, cy_c),
+                (cx - int(cw * 1.12), cy_c - ch),
+                (cx - int(cw * 0.44), cy_c - int(ch * 0.42)),
+                (cx, cy_c - int(ch * 1.28)),
+                (cx + int(cw * 0.44), cy_c - int(ch * 0.42)),
+                (cx + int(cw * 1.12), cy_c - ch),
+                (cx + cw, cy_c),
+            ],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(frame_rgb, [crown_pts], GOLD, cv2.LINE_AA)
+        cv2.rectangle(frame_rgb, (cx - cw, cy_c - int(18 * scale)), (cx + cw, cy_c + int(12 * scale)), GOLD_SOFT, -1)
+        for tip_x, tip_y in [
+            (cx - int(cw * 1.12), cy_c - ch),
+            (cx, cy_c - int(ch * 1.28)),
+            (cx + int(cw * 1.12), cy_c - ch),
+        ]:
+            cv2.circle(frame_rgb, (tip_x, tip_y - int(6 * scale)), max(6, int(11 * scale)), CREAM, -1, cv2.LINE_AA)
+        # Rising golden dust motes
+        for si in range(8):
+            sp_phase = (p * 1.4 + si * 0.17) % 1.0
+            sx = cx + int(math.sin(si * 2.1 + abs_t) * 155 * scale)
+            sy = int(ty_base - int(60 * scale) - sp_phase * 260 * scale)
+            sr = max(2, int((5 - sp_phase * 3) * scale))
+            cv2.circle(frame_rgb, (sx, sy), sr, GOLD_SOFT, -1, cv2.LINE_AA)
+
+    elif tpl == "clock_hourglass":
+        # Minimalist luxury golden hourglass with flowing sand & subtle pulse
+        hw = int(118 * scale * lerp(0.84, 1.0, intro))
+        hh = int(172 * scale * lerp(0.84, 1.0, intro))
+        top_y, bot_y = cy - hh, cy + hh
+        # Top & bottom golden caps
+        cap_h = int(18 * scale)
+        cv2.rectangle(frame_rgb, (cx - hw - int(14 * scale), top_y - cap_h), (cx + hw + int(14 * scale), top_y), GOLD, -1)
+        cv2.rectangle(frame_rgb, (cx - hw - int(14 * scale), bot_y), (cx + hw + int(14 * scale), bot_y + cap_h), GOLD, -1)
+        # Glass outline
+        top_tri = np.array([(cx - hw, top_y), (cx + hw, top_y), (cx, cy)], dtype=np.int32)
+        bot_tri = np.array([(cx - hw, bot_y), (cx + hw, bot_y), (cx, cy)], dtype=np.int32)
+        cv2.fillPoly(frame_rgb, [top_tri], (20, 36, 66), cv2.LINE_AA)
+        cv2.fillPoly(frame_rgb, [bot_tri], (20, 36, 66), cv2.LINE_AA)
+        # Draining upper sand & filling lower sand
+        rem = clamp01(1.0 - p * 0.85)
+        u_h = int(hh * 0.78 * math.sqrt(rem))
+        u_w = int(hw * 0.78 * math.sqrt(rem))
+        if u_h > 6:
+            sand_top = np.array([(cx - u_w, cy - u_h), (cx + u_w, cy - u_h), (cx, cy - int(6 * scale))], dtype=np.int32)
+            cv2.fillPoly(frame_rgb, [sand_top], GOLD, cv2.LINE_AA)
+        fill = clamp01(0.18 + p * 0.82)
+        b_h = int(hh * 0.72 * fill)
+        sand_bot = np.array([(cx - int(hw * 0.86), bot_y - int(4 * scale)), (cx + int(hw * 0.86), bot_y - int(4 * scale)), (cx, bot_y - b_h)], dtype=np.int32)
+        cv2.fillPoly(frame_rgb, [sand_bot], GOLD_SOFT, cv2.LINE_AA)
+        # Thin falling golden sand stream
+        cv2.line(frame_rgb, (cx, cy), (cx, bot_y - b_h + int(6 * scale)), GOLD, max(2, int(4 * scale)), cv2.LINE_AA)
+        cv2.polylines(frame_rgb, [top_tri], True, CREAM, max(3, int(5 * scale)), cv2.LINE_AA)
+        cv2.polylines(frame_rgb, [bot_tri], True, CREAM, max(3, int(5 * scale)), cv2.LINE_AA)
+
     else:
         # broken_chain: twin silver metallic chain links breaking in the middle (01:02 ref!)
         snapped = p > 0.42
@@ -737,11 +821,28 @@ def render_motion_graphics_scene_mp4(
             circ_right = _prepare_circular_portrait(artist_pil or photo_pil, diam, bpx)  # type: ignore[arg-type]
 
     bw_portrait_base: Optional[Image.Image] = None
+    portrait_vig: Optional[Image.Image] = None
     if vtype == "portrait_stat":
         src_p = photo_pil or artist_pil
         if src_p is not None:
             bw = ImageEnhance.Contrast(src_p.convert("L")).enhance(1.22).convert("RGB")
             bw_portrait_base = ImageEnhance.Brightness(bw).enhance(0.76)
+            # Precompute silky smooth top & bottom editorial gradient vignette ONCE (zero hard edges!)
+            portrait_vig = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+            pvd = ImageDraw.Draw(portrait_vig)
+            steps = 28
+            for ys in range(steps):
+                t_top = 1.0 - (ys / float(steps))
+                a_top = int((t_top ** 1.6) * 185)
+                ty0 = int(ys * (out_h * 0.34) / steps)
+                ty1 = int((ys + 1) * (out_h * 0.34) / steps)
+                pvd.rectangle([0, ty0, out_w, ty1], fill=(4, 7, 14, a_top))
+
+                t_bot = (ys + 1) / float(steps)
+                a_bot = int((t_bot ** 1.45) * 215)
+                by0 = int(out_h * 0.54 + ys * (out_h * 0.46) / steps)
+                by1 = int(out_h * 0.54 + (ys + 1) * (out_h * 0.46) / steps)
+                pvd.rectangle([0, by0, out_w, by1], fill=(4, 7, 14, a_bot))
 
     proc = subprocess.Popen(
         [
@@ -783,20 +884,16 @@ def render_motion_graphics_scene_mp4(
             if vtype == "portrait_stat" and bw_portrait_base is not None:
                 z = lerp(1.02, 1.12, p)
                 pil_frame = _fit_cover_pil(bw_portrait_base, out_w, out_h, zoom=z).convert("RGBA")
-                # Subtle dark top & bottom editorial gradient vignette
-                vig = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
-                vd = ImageDraw.Draw(vig)
-                vd.rectangle([0, 0, out_w, int(out_h * 0.30)], fill=(0, 0, 0, 125))
-                vd.rectangle([0, int(out_h * 0.56), out_w, out_h], fill=(0, 0, 0, 155))
-                pil_frame = Image.alpha_composite(pil_frame, vig)
+                if portrait_vig is not None:
+                    pil_frame = Image.alpha_composite(pil_frame, portrait_vig)
                 draw = ImageDraw.Draw(pil_frame)
 
-                # Giant GOLD + WHITE impact stat at top (e.g. "39 ANS" or "LITTLE X")
-                st_gold = str(scene.get("stat_gold") or "").strip().upper()[:14]
-                st_white = str(scene.get("stat_white") or "").strip().upper()[:14]
+                # Giant GOLD + WHITE impact stat at top (auto-fitted so words NEVER truncate or overflow!)
+                st_gold = str(scene.get("stat_gold") or "").strip().upper()[:20]
+                st_white = str(scene.get("stat_white") or "").strip().upper()[:20]
                 strike_first = bool(scene.get("strike_first"))
                 if not st_gold and not st_white:
-                    st_gold = str(scene.get("badge") or "SECRET").upper()[:12]
+                    st_gold = str(scene.get("badge") or "SECRET").upper()[:16]
 
                 parts_stat: List[Tuple[str, Tuple[int, int, int, int], bool]] = []
                 if strike_first:
@@ -810,8 +907,16 @@ def render_motion_graphics_scene_mp4(
                     if st_white:
                         parts_stat.append((st_white, (*WHITE, 255), False))
 
-                gap = int(24 * scale)
+                gap = int(22 * scale)
+                impact_p = _find_condensed_impact_font() or _find_bold_font_path()
                 fnt = fonts["stat"]
+                if impact_p:
+                    for sz_try in range(126, 54, -8):
+                        f_try = ImageFont.truetype(impact_p, max(20, int(round(sz_try * scale))))
+                        ws_try = [draw.textbbox((0, 0), txt, font=f_try)[2] - draw.textbbox((0, 0), txt, font=f_try)[0] for txt, _, _ in parts_stat]
+                        if sum(ws_try) + gap * max(0, len(parts_stat) - 1) <= int(out_w * 0.86):
+                            fnt = f_try
+                            break
                 ws = [draw.textbbox((0, 0), txt, font=fnt)[2] - draw.textbbox((0, 0), txt, font=fnt)[0] for txt, _, _ in parts_stat]
                 tot_w = sum(ws) + gap * max(0, len(parts_stat) - 1)
                 sx = (out_w - tot_w) // 2
@@ -991,17 +1096,18 @@ def render_clip_overlay_scene_mp4(
     hud = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
     hd = ImageDraw.Draw(hud)
 
-    # Subtle cinematic dark top & bottom vignette baked into HUD for effortless legibility
+    # Subtle cinematic dark top & deeper bottom vignette (also masks any residual burned-in video subs!)
     for y_step in range(18):
-        a_top = int((1.0 - y_step / 18.0) * 125)
+        a_top = int((1.0 - y_step / 18.0) * 130)
         y0 = int(y_step * (out_h * 0.24) / 18.0)
         y1 = int((y_step + 1) * (out_h * 0.24) / 18.0)
         hd.rectangle([0, y0, out_w, y1], fill=(5, 8, 16, a_top))
 
-        a_bot = int((y_step / 18.0) * 165)
-        by0 = int(out_h * 0.62 + y_step * (out_h * 0.38) / 18.0)
-        by1 = int(out_h * 0.62 + (y_step + 1) * (out_h * 0.38) / 18.0)
-        hd.rectangle([0, by0, out_w, by1], fill=(5, 8, 16, a_bot))
+        frac = y_step / 17.0
+        a_bot = int((frac ** 1.25) * 238)
+        by0 = int(out_h * 0.60 + y_step * (out_h * 0.40) / 18.0)
+        by1 = int(out_h * 0.60 + (y_step + 1) * (out_h * 0.40) / 18.0)
+        hd.rectangle([0, by0, out_w, by1], fill=(5, 9, 20, a_bot))
 
     if vtype in ("clip_hook", "lyric_break"):
         _draw_song_pill(hd, out_w, out_h, song_label, fonts["pill"], scale, y_ratio=0.145)
@@ -1163,11 +1269,13 @@ def render_clip_overlay_scene_mp4(
         )
     )
     # Use real 1.0x timing on lyric_break so lips & music stay 100% synced!
+    # Scale 1.20x + upward crop bias (0.14) cleanly removes burned-in bottom YouTube subtitles
+    # & letterbox bars while keeping the artist centered!
     speed_pts = "setpts=PTS-STARTPTS" if vtype == "lyric_break" else "setpts=1.06*(PTS-STARTPTS)"
     base_vf = (
         f"[0:v]fps=30,{speed_pts},"
-        f"scale={int(out_w * 1.08)}:{int(out_h * 1.08)}:force_original_aspect_ratio=increase:flags=fast_bilinear,"
-        f"crop={out_w}:{out_h}:(iw-{out_w})/2:(ih-{out_h})/2,{grade}[v0]"
+        f"scale={int(out_w * 1.20)}:{int(out_h * 1.20)}:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+        f"crop={out_w}:{out_h}:(iw-{out_w})/2:(ih-{out_h})*0.14,{grade}[v0]"
     )
 
     cmd = [
