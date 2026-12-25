@@ -30,7 +30,7 @@ from services.editor import (
     resolve_ffmpeg_bin,
 )
 from services.music import prepare_background_music
-from services.voiceover import synthesize_french_voiceover
+from services.voiceover import synthesize_french_voiceover, synthesize_scenes_voiceover
 from services.youtube import _ytdlp_cookie_args, _ytdlp_js_args
 
 CURATED_STORY_IDEAS: List[Dict[str, Any]] = [
@@ -359,7 +359,9 @@ def _create_procedural_scene_art(
     return out_png
 
 
-def _save_valid_image_as_jpg(raw_bytes: bytes, out_jpg: Path) -> Optional[Path]:
+def _save_valid_image_as_jpg(
+    raw_bytes: bytes, out_jpg: Path, crop_bottom_pct: float = 0.0
+) -> Optional[Path]:
     """Validates image bytes with Pillow (min 300px) and writes a clean RGB JPEG."""
     if not raw_bytes or len(raw_bytes) < 8000:
         return None
@@ -372,6 +374,9 @@ def _save_valid_image_as_jpg(raw_bytes: bytes, out_jpg: Path) -> Optional[Path]:
             w, h = im.size
             if w < 300 or h < 300:
                 return None
+            if crop_bottom_pct > 0.0:
+                keep_h = max(256, int(h * (1.0 - min(0.18, crop_bottom_pct))))
+                im = im.crop((0, 0, w, keep_h))
             im.convert("RGB").save(out_jpg, format="JPEG", quality=93)
         return out_jpg
     except Exception:
@@ -513,7 +518,7 @@ def try_fetch_ai_illustration(
                 _POLLINATIONS_LAST_TS = time.time()
             url = (
                 f"https://image.pollinations.ai/prompt/{encoded}"
-                f"?width=768&height=1344&nologo=true&seed={seed + attempt * 31}"
+                f"?width=768&height=1344&model=flux&nologo=true&seed={seed + attempt * 31}"
             )
             try:
                 with httpx.Client(
@@ -529,7 +534,7 @@ def try_fetch_ai_illustration(
                         time.sleep(2.5)
                         continue
                     if res.status_code == 200 and "image" in res.headers.get("content-type", ""):
-                        saved = _save_valid_image_as_jpg(res.content, out_img)
+                        saved = _save_valid_image_as_jpg(res.content, out_img, crop_bottom_pct=0.09)
                         if saved:
                             return saved
             except Exception:
@@ -933,16 +938,20 @@ def render_animated_story_video(
         used_char_scenes.add(chosen_c)
         assigned_chars.append(chosen_c)
 
+    # Pre-synthesize ALL story scene voiceovers in ONE Gemini TTS batch (or studio-mastered Edge fallback!)
+    story_narrations = [str(sc.get("narration") or "").strip() for sc in valid_scenes]
+    story_voice_paths = [work_dir / f"voice_{idx:02d}.mp3" for idx in range(len(valid_scenes))]
+    pre_voices = synthesize_scenes_voiceover(
+        narrations=story_narrations,
+        out_mp3s=story_voice_paths,
+        voice_key=voice_key,
+        speed_multiplier=pacing_speed,
+    )
+
     def _build_single_scene(idx: int) -> Tuple[int, Path, float, List[TranscriptSegment], Path]:
         scene = valid_scenes[idx]
-        narration = str(scene.get("narration") or "").strip()
-        v_mp3 = work_dir / f"voice_{idx:02d}.mp3"
-        _, seg_dur, seg_phrases = synthesize_french_voiceover(
-            text=narration,
-            out_mp3=v_mp3,
-            voice_key=voice_key,
-            speed_multiplier=pacing_speed,
-        )
+        narration = story_narrations[idx]
+        v_mp3, seg_dur, seg_phrases = pre_voices[idx]
         scene_dur = round(seg_dur + 0.14, 3)
 
         seg_mp4 = work_dir / f"scene_{idx:02d}.mp4"

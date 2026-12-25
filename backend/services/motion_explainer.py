@@ -13,8 +13,9 @@ from PIL import Image, ImageFont
 from models import MusicPreset
 from services.editor import _find_bold_font_path, resolve_ffmpeg_bin
 from services.morale_renderer import render_morale_scene_frame
+from services.morale_svg_art import generate_layered_morale_svgs
 from services.music import prepare_background_music
-from services.voiceover import synthesize_french_voiceover
+from services.voiceover import synthesize_scenes_voiceover
 
 CURATED_MORALE_IDEAS: List[Dict[str, Any]] = [
     {
@@ -119,6 +120,8 @@ def _extract_json(raw: str) -> Dict[str, Any]:
 
 
 def _call_llm_morale(prompt: str) -> Dict[str, Any]:
+    import time as _t
+
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
 
@@ -132,10 +135,22 @@ def _call_llm_morale(prompt: str) -> Dict[str, Any]:
                 "responseMimeType": "application/json",
             },
         }
-        with httpx.Client(timeout=45.0) as client:
-            r = client.post(url, json=payload)
-            r.raise_for_status()
-            return _extract_json(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+        last_err: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                with httpx.Client(timeout=45.0) as client:
+                    r = client.post(url, json=payload)
+                    if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                        _t.sleep(1.8 * (attempt + 1))
+                        continue
+                    r.raise_for_status()
+                    return _extract_json(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+            except Exception as exc:
+                last_err = exc
+                if attempt < 2:
+                    _t.sleep(1.5)
+        if not openai_key and last_err is not None:
+            raise last_err
 
     if openai_key:
         model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
@@ -224,10 +239,12 @@ def _detect_topic_signature_visual(topic: str) -> Optional[str]:
 
 def _enforce_story_visual_fit(topic: str, script: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Semantic safety net guaranteeing 100% alignment between the story and the 2D animation:
-    - NEVER allows 'boiling_pot' (frog in water) unless the topic is actually about a frog/boiling water!
-    - Guarantees signature parables (crabs, elephant, overflowing glass, eagle, butterfly, bamboo...)
-      actually depict their exact animated visual with proper multi-phase progression!
+    Semantic & anti-repetition guard guaranteeing 100% alignment between EVERY spoken sentence
+    and its 2D visual — with ZERO repetitive scenes:
+    - NEVER allows 'boiling_pot' (frog in water) unless the topic is literally about a frog/water.
+    - Guarantees NO two consecutive scenes repeat the same visual_type, and no built-in vector
+      scene repeats unnecessarily — turning every real-life beat into bespoke Kurzgesagt 'ai_story_art'
+      literally illustrating THAT exact spoken sentence!
     """
     scenes = script.get("scenes") or []
     if not scenes:
@@ -237,49 +254,64 @@ def _enforce_story_visual_fit(topic: str, script: Dict[str, Any]) -> Dict[str, A
     is_frog_topic = any(k in low for k in ("grenouille", "frog", "eau bouillante", "eau qui chauffe", "casserole"))
     sig = _detect_topic_signature_visual(topic)
 
-    # HARD GUARD: never show a frog in a pot on a non-frog story; prefer bespoke 'ai_story_art'
-    # for custom stories with no built-in metaphor so every scene visually matches the exact sentence!
-    for idx, sc in enumerate(scenes):
-        vt = str(sc.get("visual_type") or "").strip()
-        if vt not in VALID_VISUAL_TYPES:
-            vt = sig or "ai_story_art"
-        if vt == "boiling_pot" and not is_frog_topic:
-            vt = sig if (sig and sig != "boiling_pot") else "ai_story_art"
-        if not sig and vt in ("stacked_pills", "energy_gauge") and idx < 2:
-            # For custom topics without a built-in parable, illustrate the opening scenes literally!
-            vt = "ai_story_art"
-        if vt == "ai_story_art" and not sc.get("art_prompt"):
-            sc["art_prompt"] = (
-                f"Kurzgesagt minimalist 2D flat vector illustration literally depicting: "
-                f"{sc.get('narration', topic)[:140]} (theme: {topic[:70]})"
-            )
-        sc["visual_type"] = vt
-
-    # Guarantee signature hero visual leads scene 0 & plays out its story arc!
+    # First ensure signature hero metaphor opens scene 0 if applicable
     if sig and not any(sc.get("visual_type") == sig for sc in scenes):
         scenes[0]["visual_type"] = sig
         if sig == "crab_bucket":
             scenes[0]["phase"] = "climb"
-            if len(scenes) >= 2:
-                scenes[1]["visual_type"] = "crab_bucket"
-                scenes[1]["phase"] = "pull_down"
-                scenes[1]["mood"] = "danger"
-            if len(scenes) >= 4:
-                scenes[-1]["visual_type"] = "crab_bucket"
-                scenes[-1]["phase"] = "escape"
-                scenes[-1]["mood"] = "gold"
         elif sig == "elephant_rope":
             scenes[0]["phase"] = "trapped"
-            if len(scenes) >= 3:
-                scenes[-1]["visual_type"] = "elephant_rope"
-                scenes[-1]["phase"] = "break_free"
-                scenes[-1]["mood"] = "gold"
         elif sig == "overflowing_glass":
             scenes[0]["phase"] = "filling"
-            if len(scenes) >= 2:
-                scenes[1]["visual_type"] = "overflowing_glass"
-                scenes[1]["phase"] = "overflow"
-                scenes[1]["mood"] = "danger"
+
+    seen_vectors: Dict[str, int] = {}
+    seen_phases: Dict[str, set] = {}
+    seen_prompts: List[str] = []
+    prev_vtype = ""
+
+    for idx, sc in enumerate(scenes):
+        vt = str(sc.get("visual_type") or "").strip()
+        narration = str(sc.get("narration") or "").strip()
+        phase = str(sc.get("phase") or "").strip().lower()
+        if vt not in VALID_VISUAL_TYPES:
+            vt = "ai_story_art"
+
+        # HARD GUARD: never show a frog in a pot on a non-frog story!
+        if vt == "boiling_pot" and not is_frog_topic:
+            vt = "ai_story_art"
+
+        # ANTI-REPETITION GUARD:
+        # Never allow consecutive duplicate visual_type (except valid 2-phase signature transitions),
+        # never repeat the same phase of a signature visual, and never reuse any built-in generic
+        # visual more than ONCE in the same video!
+        if vt != "ai_story_art":
+            count = seen_vectors.get(vt, 0)
+            used_ph = seen_phases.setdefault(vt, set())
+            is_sig_pair = (
+                vt == sig
+                and count == 1
+                and vt in ("crab_bucket", "elephant_rope", "overflowing_glass")
+                and bool(phase)
+                and phase not in used_ph
+            )
+            if (vt == prev_vtype and not is_sig_pair) or (count >= 1 and not is_sig_pair):
+                vt = "ai_story_art"
+            else:
+                seen_vectors[vt] = count + 1
+                if phase:
+                    used_ph.add(phase)
+
+        if vt == "ai_story_art":
+            raw_ap = str(sc.get("art_prompt") or "").strip()
+            norm_ap = raw_ap.lower()[:90]
+            if len(raw_ap) < 18 or any(norm_ap == sp for sp in seen_prompts):
+                sc["art_prompt"] = (
+                    f"Minimalist Kurzgesagt flat 2D editorial vector illustration literally depicting this moment: "
+                    f"{narration[:160]} (context: {topic[:70]}), distinct composition #{idx + 1}, single clear visual metaphor, no text"
+                )
+            seen_prompts.append(str(sc.get("art_prompt") or "").strip().lower()[:90])
+        sc["visual_type"] = vt
+        prev_vtype = vt
 
     return script
 
@@ -497,47 +529,52 @@ def generate_morale_script(
     topic: str, target_duration: int = 50, source_context: str = ""
 ) -> Dict[str, Any]:
     target_words = max(75, int(target_duration * 2.5))
-    scene_count = max(4, min(6, round(target_duration / 10)))
+    # Dynamic rhythm: 5 to 8 unique scenes (~6.5s per scene) so visuals evolve on EVERY sentence!
+    scene_count = max(5, min(8, round(target_duration / 6.8)))
 
     prompt = f"""
-Écris un script TikTok/Shorts en français EXACTEMENT dans le style de la chaîne virale "MoraleCachée" / "Kurzgesagt" (narration calme, profonde, percutante, phrases courtes qui frappent l'esprit, animation 2D PARFAITEMENT ADAPTÉE à chaque moment de l'histoire).
+Écris un script TikTok/Shorts en français dans le style studio de "MoraleCachée" / "Kurzgesagt" (narration humaine, calme, profonde, phrases courtes qui frappent l'esprit, et un VISUEL 100 % UNIQUE ET ADAPTÉ à chaque scène — ZERO RÉPÉTITION !).
 
 SUJET : "{topic}"
 {f"CONTEXTE SOURCE : {source_context[:4500]}" if source_context else ""}
 
-DURÉE CIBLE : ~{target_duration} secondes (~{target_words} mots), découpé en {scene_count} scènes progressives.
+DURÉE CIBLE : ~{target_duration} secondes (~{target_words} mots), découpé en EXACTEMENT {scene_count} scènes distinctes.
 
-CATALOGUE D'ANIMATIONS 2D STUDIO (CHOISIS UNIQUEMENT DES VISUELS QUI CORRESPONDENT LITTÉRALEMENT À L'HISTOIRE !) :
-- "crab_bucket" : seau métallique 3D avec 4 crabes animés (phases: "climb" = un crabe grimpe, "pull_down" = les autres le tirent vers le fond, "escape" = le crabe s'échappe en or) — OBLIGATOIRE pour toute histoire de crabes / seau !
-- "elephant_rope" : éléphant géant de 5 tonnes attaché à un petit piquet par une fine corde (phases: "trapped" ou "break_free" où la corde casse en étincelles dorées) — OBLIGATOIRE pour l'éléphant et la corde !
-- "overflowing_glass" : verre en cristal qui se remplit goutte à goutte avec vagues et ondes jusqu'à déborder (phases: "filling" ou "overflow") — OBLIGATOIRE pour "la goutte qui fait déborder le vase" / personnes trop gentilles !
-- "boiling_pot" : casserole en verre sur flammes + grenouille + thermomètre — STRICTEMENT INTERDIT sauf si le sujet parle littéralement de GRENOUILLE ou d'EAU QUI CHAUFFE !
-- "eagle_crow" : aigle royal qui monte haut dans les nuages pendant que le corbeau tombe (critiques, haters, prendre de la hauteur)
-- "butterfly_cocoon" : cocon lumineux qui se fissure puis papillon monarque qui déploie ses ailes (épreuves qui rendent fort)
-- "seed_roots" : coupe de terre avec immenses racines dorées invisibles puis pousse de bambou/arbre qui explose vers le ciel (bambou chinois, patience, fondations)
-- "weight_backpack" : personnage qui porte un lourd sac de pierres puis le lâche (phases: "carrying" ou "release" — charge mentale, rancune, passé)
-- "mirror_shadow" : personnage devant un miroir doré qui reflète un géant couronné (confiance en soi, potentiel caché)
-- "stacked_pills" : personnage + 3 badges d'excuses/critiques rouges qui surgissent + thermomètre
-- "energy_gauge" : personnage + grande batterie 3D en verre lumineux (énergie, motivation, épuisement)
-- "growth_curve" : graphique exponentiel doré lumineux (règle du 1%, effet cumulé, discipline)
-- "iceberg_hidden" : sommet d'iceberg 10% visible vs immense base 90% cachée sous l'eau
-- "hourglass_time" : sablier doré de précision dont le sable s'écoule
-- "dopamine_brain" : cerveau lumineux avec synapses électriques néon (dopamine, téléphone, anxiété)
-- "broken_chain" : grosse chaîne métallique 3D qui se tend et explose en étincelles dorées
-- "stairs_failure" : escalier 3D lumineux où le personnage monte, trébuche puis saute au sommet
-- "social_mask" : masque souriant en porcelaine qui se soulève pour révéler la vraie émotion dessous
-- "compass_direction" : boussole dorée qui s'affole puis se verrouille vers l'étoile du Nord
-- "domino_effect" : rangée de dominos de plus en plus grands en cascade
-- "balance_scale" : balance dorée qui bascule entre 2 concepts courts
-- "choice_paths" : personnage devant 2 portes (ombre vs portail doré lumineux)
-- "ai_story_art" : ILLUSTRATION 2D VECTORIELLE SUR-MESURE (style Kurzgesagt) — UTILISE CE TYPE dès que le sujet mentionne un animal, personnage ou objet précis qui n'est PAS dans la liste ci-dessus (ex: scorpion, lion, loup, pêcheur, samouraï, pot fêlé, échecs, roi...). Quand tu choisis "ai_story_art", écris un `art_prompt` précis en anglais décrivant la scène en style "Kurzgesagt flat 2D vector art on dark midnight slate background, crisp geometric lighting, no text".
+RÈGLE D'OR ANTI-RÉPÉTITION & CORRESPONDANCE EXACTE AU TEXTE :
+- **Chaque scène DOIT avoir un visuel DIFFÉRENT qui montre LITTÉRALEMENT ce que dit la voix-off à cet instant précis !**
+- Utilise un visuel vectoriel intégré UNIQUEMENT quand il correspond mot pour mot à la métaphore de cette scène, et **jamais plus d'1 fois par vidéo** (sauf max 2 phases différentes sur une parabole emblématique comme `crab_bucket` climb puis pull_down).
+- Pour **TOUTES les scènes de vie réelle, psychologie concrète, exemples du quotidien ou morales originales**, utilise **`"visual_type": "ai_story_art"`** avec un **`art_prompt` EN ANGLAIS ultra-précis et 100 % différent à chaque scène** décrivant littéralement l'action/l'objet/le personnage de cette phrase en style Kurzgesagt 2D flat vector (zéro monstre, zéro texte dans l'image) !
 
-RÈGLES STRICTES :
-1. ADAPTE L'ANIMATION À L'HISTOIRE : Si c'est "La mentalité du crabe", utilise "crab_bucket" avec phases "climb" -> "pull_down" -> "escape" ! Ne mets JAMAIS une grenouille ("boiling_pot") sur une autre histoire !
-2. `mood` : "cool" (bleu nuit studio), "warm" (ambre chaleureux), "danger" (rouge bordeaux tension), ou "gold" (doré victoire/morale finale).
-3. `narration` : français oral fluide, SANS emoji ni astérisque.
-4. `highlight_words` : 2 à 4 mots clés présents dans `narration` (surlignés en jaune doré).
-5. `gauge_label` : court label en MAJUSCULES (1-2 mots). `pills` : 2-3 très courts labels MAJUSCULES si pertinent.
+CATALOGUE DES VISUELS VECTORIELS INTÉGRÉS (à utiliser uniquement si correspondance littérale exacte) :
+- "crab_bucket" (phases: "climb", "pull_down", "escape") : UNIQUEMENT si on parle de crabes/seau.
+- "elephant_rope" (phases: "trapped", "break_free") : UNIQUEMENT si on parle d'éléphant et de corde.
+- "overflowing_glass" (phases: "filling", "overflow") : UNIQUEMENT si on parle de verre/vase qui déborde.
+- "boiling_pot" : STRICTEMENT INTERDIT sauf si le sujet parle littéralement de GRENOUILLE ou d'eau qui chauffe !
+- "eagle_crow" : aigle & corbeau (critiques, haters, hauteur d'esprit)
+- "butterfly_cocoon" : cocon → papillon (transformation par l'épreuve)
+- "seed_roots" : racines souterraines → bambou/arbre (patience, fondations)
+- "weight_backpack" (phases: "carrying", "release") : sac de pierres (charge mentale, passé)
+- "mirror_shadow" : miroir reflétant un géant couronné (confiance en soi)
+- "growth_curve" : courbe exponentielle dorée (règle du 1%, effet cumulé)
+- "iceberg_hidden" : 10% visible vs 90% caché sous l'eau
+- "hourglass_time" : sablier doré (temps qui passe, procrastination)
+- "dopamine_brain" : cerveau & synapses néon (dopamine, addiction)
+- "broken_chain" : chaîne métallique qui éclate (se libérer d'une habitude/limite)
+- "stairs_failure" : escalier vers le sommet (persévérance)
+- "social_mask" : masque souriant qui révèle la vraie émotion
+- "compass_direction" : boussole qui trouve le Nord (objectif, clarté)
+- "domino_effect" : cascade de dominos (effet d'entraînement)
+- "balance_scale" : balance dorée entre 2 choix
+- "choice_paths" : personnage devant 2 portes (ombre vs portail doré)
+- "energy_gauge" : batterie 3D (énergie mentale)
+- "stacked_pills" : personnage + 3 critiques/excuses rouges (max 1 fois !)
+- "ai_story_art" : **ILLUSTRATION 2D VECTORIELLE SUR-MESURE** (recommandé pour chaque scène concrète qui n'a pas de visuel exact ci-dessus !). Écris un `art_prompt` concret, simple, lisible et **DIFFÉRENT** à chaque scène (ex: "minimalist flat 2D vector illustration of a lone person sitting on a rooftop at dusk looking at glowing city lights, warm gold and deep midnight blue palette, no text").
+
+AUTRES RÈGLES :
+1. `mood` : varie entre "cool" (bleu nuit), "warm" (ambre), "danger" (rouge bordeaux) et "gold" (or final) pour suivre l'émotion de la phrase !
+2. `narration` : français oral fluide, naturel, SANS emoji ni astérisque.
+3. `highlight_words` : 2 à 4 mots clés présents dans `narration` (surlignés en jaune doré).
+4. `gauge_label` : court label 1-2 mots MAJUSCULES. `pills` : 2-3 très courts labels MAJUSCULES si pertinent.
 
 Réponds UNIQUEMENT en JSON valide :
 {{
@@ -547,21 +584,21 @@ Réponds UNIQUEMENT en JSON valide :
   "score_breakdown": {{"hook": 98, "retention": 97, "emotion": 96, "pacing": 95}},
   "caption_text": "Description courte + question miroir qui fait réagir en commentaire",
   "hashtags": ["#pourtoi", "#fyp", "#psychologie", "#morale", "#mindset", "#cliprd"],
-  "reason": "Parabole visuelle 2D studio parfaitement adaptée à l'histoire.",
+  "reason": "Animation 2D évolutive avec 1 visuel unique parfaitement synchronisé à chaque phrase.",
   "scenes": [
     {{
-      "visual_type": "crab_bucket",
-      "phase": "climb",
+      "visual_type": "ai_story_art",
+      "phase": "",
       "mood": "cool",
       "narration": "Texte parlé fluide.",
       "highlight_words": ["mot1", "mot2"],
-      "gauge_label": "PROGRESSION",
+      "gauge_label": "CLARTÉ",
       "gauge_from": 20,
       "gauge_to": 85,
       "temp_from": 30,
       "temp_to": 70,
       "pills": [],
-      "art_prompt": ""
+      "art_prompt": "Minimalist Kurzgesagt flat 2D vector illustration depicting..."
     }}
   ]
 }}
@@ -576,31 +613,59 @@ Réponds UNIQUEMENT en JSON valide :
     return _enforce_story_visual_fit(topic, _build_topic_fallback_script(topic))
 
 
-def _fetch_bespoke_vector_art(prompt_text: str, scene_idx: int, out_jpg: Path) -> Optional[np.ndarray]:
+def _fetch_bespoke_vector_art(
+    prompt_text: str, scene_idx: int, out_jpg: Path, mood: str = "cool"
+) -> Optional[np.ndarray]:
     """
-    Fetches a bespoke Kurzgesagt-style 2D flat-vector illustration for 'ai_story_art' scenes
-    using our zero-cost FLUX.1 / HF Router generator (reuses story_engine's free pipeline).
-    Returns RGB numpy array or None cleanly if offline.
+    Fetches a pure, clean Kurzgesagt / MoraleCachée 2D flat-vector editorial illustration
+    (NO conflicting 3D/Arcane style suffix!) via serialized Pollinations 0€ generator.
     """
-    styled_prompt = (
-        f"Kurzgesagt flat 2D editorial vector illustration, {prompt_text}, "
-        "clean modern geometric shapes, soft volumetric glow, rich dark midnight slate background, "
-        "minimalist motion design poster aesthetic, razor sharp vector shading, no text, no letters, no watermark"
-    )
-    try:
-        from services.story_engine import try_fetch_ai_illustration
+    import time
+    import urllib.parse
+    from services.story_engine import _POLLINATIONS_LOCK, _save_valid_image_as_jpg
+    import services.story_engine as se
 
-        saved = try_fetch_ai_illustration(
-            visual_prompt=styled_prompt,
-            animation_style="animated_character",
-            scene_idx=scene_idx,
-            out_img=out_jpg,
+    mood_palette = {
+        "cool": "deep midnight navy blue and electric cyan palette",
+        "warm": "warm dark espresso brown and soft amber gold palette",
+        "danger": "deep obsidian crimson and glowing coral red palette",
+        "gold": "rich midnight slate and radiant warm gold palette",
+    }.get(mood, "deep midnight navy blue and warm gold palette")
+
+    styled_prompt = (
+        f"Kurzgesagt minimalist flat 2D vector editorial illustration, {prompt_text}, "
+        f"{mood_palette}, clean geometric shapes, crisp vector silhouettes, soft ambient glow, "
+        "modern psychology explainer art style, centered composition, no text, no letters, no watermark"
+    )
+    encoded = urllib.parse.quote(styled_prompt[:460])
+    seed = 5050 + scene_idx * 211
+
+    for attempt in range(2):
+        with _POLLINATIONS_LOCK:
+            gap = time.time() - se._POLLINATIONS_LAST_TS
+            if gap < 1.25:
+                time.sleep(1.25 - gap)
+            se._POLLINATIONS_LAST_TS = time.time()
+        url = (
+            f"https://image.pollinations.ai/prompt/{encoded}"
+            f"?width=768&height=768&model=flux&nologo=true&seed={seed + attempt * 29}"
         )
-        if saved and saved.exists() and saved.stat().st_size > 8000:
-            im = Image.open(saved).convert("RGB")
-            return np.asarray(im)
-    except Exception:
-        pass
+        try:
+            with httpx.Client(
+                timeout=26.0,
+                follow_redirects=True,
+                headers={"User-Agent": "ClipPulseStudio/3.0"},
+            ) as client:
+                r = client.get(url)
+                if r.status_code == 429:
+                    time.sleep(2.5)
+                    continue
+                if r.status_code == 200 and "image" in r.headers.get("content-type", ""):
+                    saved = _save_valid_image_as_jpg(r.content, out_jpg)
+                    if saved and saved.exists():
+                        return np.asarray(Image.open(saved).convert("RGB"))
+        except Exception:
+            continue
     return None
 
 
@@ -646,44 +711,57 @@ def render_motion_explainer_video(
         "wm": ImageFont.truetype(fp, int(30 * scale)) if fp else ImageFont.load_default(),
     }
 
-    # 0. Pre-fetch any bespoke 'ai_story_art' illustrations in parallel (zero slowdown for pure vector scenes!)
-    art_cache: Dict[str, np.ndarray] = {}
-    art_tasks: List[Tuple[str, str, int, Path]] = []
+    # 0. Pre-generate ALL bespoke 3-layer 2D animated vector scenes ('ai_story_art')
+    # Primary: ONE single Gemini 2.5 Flash layered SVG call (0€, 0 watermark, 0 rate limit, 30fps animated!)
+    # Fallback: Pollinations Flux only if SVG failed for a scene.
+    art_cache: Dict[str, Any] = {}
+    svg_targets: List[Tuple[str, int, Dict[str, Any]]] = []
+    art_tasks: List[Tuple[str, str, int, Path, str]] = []
     for idx, sc in enumerate(scenes):
         if str(sc.get("visual_type") or "") == "ai_story_art":
             akey = f"art_{idx:02d}"
             sc["_art_key"] = akey
             aprompt = str(sc.get("art_prompt") or sc.get("narration") or script.get("title") or "").strip()
+            smood = str(sc.get("mood") or "cool")
+            svg_targets.append((akey, idx, sc))
             if aprompt:
-                art_tasks.append((akey, aprompt, idx, work_dir / f"{akey}.jpg"))
+                art_tasks.append((akey, aprompt, idx, work_dir / f"{akey}.jpg", smood))
 
-    if art_tasks:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            futs = [(k, pool.submit(_fetch_bespoke_vector_art, pr, si, op)) for (k, pr, si, op) in art_tasks]
-            for k, fut in futs:
-                try:
-                    arr = fut.result(timeout=45)
-                    if arr is not None:
-                        art_cache[k] = arr
-                except Exception:
-                    pass
+    if svg_targets:
+        svg_size = max(540, int(800 * scale))
+        svg_layers_map = generate_layered_morale_svgs(
+            art_scenes=svg_targets,
+            topic=str(script.get("title") or ""),
+            size=svg_size,
+            debug_dir=work_dir,
+        )
+        art_cache.update(svg_layers_map)
 
-    # 1. Synthesize neural French voiceover for each scene & collect exact phrase timings
+    missing_art_tasks = [t for t in art_tasks if t[0] not in art_cache]
+    if missing_art_tasks:
+        # At most 1 Pollinations Flux fallback (respects free-tier 1 img/45s limit cleanly!)
+        for k, pr, si, op, sm in missing_art_tasks[:1]:
+            arr = _fetch_bespoke_vector_art(pr, si, op, sm)
+            if arr is not None:
+                art_cache[k] = arr
+
+    # 1. Synthesize studio-grade French voiceover for ALL scenes in 1 single Gemini TTS batch
+    #    (or broadcast-mastered Edge Multilingual Neural fallback!)
+    active_scenes = [sc for sc in scenes if str(sc.get("narration") or "").strip()]
+    narrations = [str(sc.get("narration") or "").strip() for sc in active_scenes]
+    voice_out_paths = [work_dir / f"m_voice_{idx:02d}.mp3" for idx in range(len(active_scenes))]
+    voice_results = synthesize_scenes_voiceover(
+        narrations=narrations,
+        out_mp3s=voice_out_paths,
+        voice_key=voice_key,
+        speed_multiplier=pacing_speed,
+    )
+
     voice_files: List[Path] = []
     scene_timeline: List[Dict[str, Any]] = []
     offset = 0.0
 
-    for idx, sc in enumerate(scenes):
-        narration = str(sc.get("narration") or "").strip()
-        if not narration:
-            continue
-        v_mp3 = work_dir / f"m_voice_{idx:02d}.mp3"
-        _, seg_dur, seg_phrases = synthesize_french_voiceover(
-            text=narration,
-            out_mp3=v_mp3,
-            voice_key=voice_key,
-            speed_multiplier=pacing_speed,
-        )
+    for sc, narration, (v_mp3, seg_dur, seg_phrases) in zip(active_scenes, narrations, voice_results):
         scene_dur = round(seg_dur + 0.24, 3)
 
         display_blocks: List[Tuple[float, float, str]] = []
@@ -891,20 +969,20 @@ def render_motion_explainer_video(
         cmd.extend(["-stream_loop", "-1", "-t", f"{total_duration:.2f}", "-i", str(bgm_file)])
         if music_auto_duck:
             af = (
-                f"[1:a]highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=9,asplit=2[vm][vsc];"
+                f"[1:a]highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=9,aresample=44100,asplit=2[vm][vsc];"
                 f"[2:a]volume={vol:.3f},afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out:.2f}:d=0.8[bm];"
                 f"[bm][vsc]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=260[bd];"
-                f"[vm][bd]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+                f"[vm][bd]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,aresample=44100[aout]"
             )
         else:
             af = (
-                f"[1:a]highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=9[vm];"
+                f"[1:a]highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=9,aresample=44100[vm];"
                 f"[2:a]volume={vol:.3f},afade=t=in:st=0:d=0.2,afade=t=out:st={fade_out:.2f}:d=0.8[bm];"
-                f"[vm][bm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
+                f"[vm][bm]amix=inputs=2:duration=first:dropout_transition=2:normalize=0,aresample=44100[aout]"
             )
         cmd.extend(["-filter_complex", af, "-map", "0:v", "-map", "[aout]"])
     else:
-        cmd.extend(["-filter_complex", "[1:a]highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=9[aout]", "-map", "0:v", "-map", "[aout]"])
+        cmd.extend(["-filter_complex", "[1:a]highpass=f=80,loudnorm=I=-14:TP=-1.5:LRA=9,aresample=44100[aout]", "-map", "0:v", "-map", "[aout]"])
 
     cmd.extend(
         [

@@ -102,6 +102,65 @@ def probe_audio_duration(audio_path: Path) -> float:
     return 4.0
 
 
+def _polish_voice_audio(
+    src_path: Path,
+    out_mp3: Path,
+    voice_key: str = "henri",
+    speed_multiplier: float = 1.0,
+    apply_tempo: bool = False,
+) -> bool:
+    """
+    Studio podcast vocal mastering chain (removes metallic 24kHz/48kbps sheen from TTS):
+    - Trims dead air cleanly
+    - Adds warm studio chest resonance + de-nasal dip + crisp vocal presence + 44.1kHz stereo 192k
+    """
+    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    warm_gain = 2.8 if voice_key == "henri" else 2.0
+    af_parts = [
+        "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB",
+        "areverse,silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB,areverse",
+        "highpass=f=75",
+        f"equalizer=f=175:width_type=o:width=1.2:g={warm_gain:.1f}",
+        "equalizer=f=950:width_type=o:width=1.4:g=-1.5",
+        "equalizer=f=3200:width_type=o:width=1.2:g=1.8",
+        "equalizer=f=8500:width_type=o:width=1.5:g=1.2",
+    ]
+    if apply_tempo:
+        tempo = max(0.92, min(1.16, float(speed_multiplier)))
+        if abs(tempo - 1.0) >= 0.02:
+            af_parts.append(f"atempo={tempo:.2f}")
+    af_parts.append("aresample=44100")
+
+    tmp_out = out_mp3.with_suffix(".pol.mp3")
+    res = subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(src_path),
+            "-af",
+            ",".join(af_parts),
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "192k",
+            str(tmp_out),
+        ],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if res.returncode == 0 and tmp_out.exists() and tmp_out.stat().st_size > 1200:
+        tmp_out.replace(out_mp3)
+        return True
+    tmp_out.unlink(missing_ok=True)
+    return False
+
+
 def _try_gemini_tts(
     text: str,
     voice_key: str,
@@ -132,7 +191,7 @@ def _try_gemini_tts(
         _GEMINI_TTS_LAST_TS = time.time()
 
     try:
-        with httpx.Client(timeout=28.0) as client:
+        with httpx.Client(timeout=32.0) as client:
             r = client.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key={api_key}",
                 json={
@@ -173,44 +232,11 @@ def _try_gemini_tts(
             wf.setframerate(sr)
             wf.writeframes(pcm_bytes)
 
-        ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-        # Trim leading/trailing dead air + warm broadcast vocal polish + gentle pacing
-        tempo = max(0.92, min(1.16, float(speed_multiplier)))
-        af_parts = [
-            "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB",
-            "areverse,silenceremove=start_periods=1:start_silence=0.05:start_threshold=-45dB,areverse",
-            "highpass=f=75",
-            "equalizer=f=180:width_type=o:width=1.2:g=2.0",
-            "equalizer=f=3200:width_type=o:width=1.2:g=1.8",
-        ]
-        if abs(tempo - 1.0) >= 0.02:
-            af_parts.append(f"atempo={tempo:.2f}")
-        af_parts.append("aresample=44100")
-
-        res = subprocess.run(
-            [
-                ffmpeg,
-                "-y",
-                "-i",
-                str(raw_wav),
-                "-af",
-                ",".join(af_parts),
-                "-ar",
-                "44100",
-                "-ac",
-                "2",
-                "-c:a",
-                "libmp3lame",
-                "-b:a",
-                "192k",
-                str(out_mp3),
-            ],
-            capture_output=True,
-            check=False,
-            timeout=25,
+        ok = _polish_voice_audio(
+            raw_wav, out_mp3, voice_key=voice_key, speed_multiplier=speed_multiplier, apply_tempo=True
         )
         raw_wav.unlink(missing_ok=True)
-        return res.returncode == 0 and out_mp3.exists() and out_mp3.stat().st_size > 1500
+        return ok
     except Exception:
         return False
 
@@ -401,20 +427,27 @@ def synthesize_french_voiceover(
     used_gemini = _try_gemini_tts(clean_text, voice_key, speed_multiplier, out_mp3)
 
     if not used_gemini:
-        # 2. Fallback: Edge Multilingual Neural at natural cadence (no robotic +11% speedup)
+        # 2. Fallback: Edge Multilingual Neural + Broadcast Studio Vocal Mastering (warm, 44.1kHz, 192k!)
         voice_id = resolve_voice_id(voice_key)
-        pct = max(-6, min(12, int(round((speed_multiplier - 1.0) * 100))))
+        base_offset = -2 if voice_key == "henri" else (2 if voice_key == "remy" else 0)
+        pct = max(-6, min(10, int(round((speed_multiplier - 1.0) * 100)) + base_offset))
         rate_str = f"{pct:+d}%"
+        raw_edge = out_mp3.with_suffix(".edge.mp3")
         try:
             word_segs = asyncio.run(
                 asyncio.wait_for(
-                    _edge_tts_generate(clean_text, voice_id, rate_str, out_mp3),
+                    _edge_tts_generate(clean_text, voice_id, rate_str, raw_edge),
                     timeout=25.0,
                 )
             )
-            if not out_mp3.exists() or out_mp3.stat().st_size < 1000:
+            if not raw_edge.exists() or raw_edge.stat().st_size < 1000:
                 raise RuntimeError("Empty edge-tts output")
+            if not _polish_voice_audio(raw_edge, out_mp3, voice_key=voice_key, apply_tempo=False):
+                raw_edge.replace(out_mp3)
+            else:
+                raw_edge.unlink(missing_ok=True)
         except Exception:
+            raw_edge.unlink(missing_ok=True)
             out_mp3.unlink(missing_ok=True)
             word_segs = _fallback_macos_say(clean_text, out_mp3)
 
@@ -424,3 +457,130 @@ def synthesize_french_voiceover(
 
     phrases = _group_words_to_phrases(word_segs)
     return out_mp3, duration, phrases
+
+
+def synthesize_scenes_voiceover(
+    narrations: List[str],
+    out_mp3s: List[Path],
+    voice_key: str = "henri",
+    speed_multiplier: float = 1.03,
+) -> List[Tuple[Path, float, List[TranscriptSegment]]]:
+    """
+    Quota-smart multi-scene French voiceover engine:
+    - First synthesizes the ENTIRE multi-scene narration in ONE single Gemini 2.5 Flash Preview TTS
+      call (6x-8x less quota, zero mid-video 429 switches, continuous human breathing & prosody!)
+      and splits it cleanly at detected paragraph breath pauses.
+    - Seamlessly falls back to studio-mastered Edge Multilingual Neural (192k / 44.1kHz warm EQ)
+      whenever Gemini TTS quota is exhausted.
+    """
+    if not narrations:
+        return []
+    if len(narrations) == 1:
+        return [synthesize_french_voiceover(narrations[0], out_mp3s[0], voice_key, speed_multiplier)]
+
+    clean_texts = [re.sub(r"\s+", " ", t).strip() or "Regarde bien." for t in narrations]
+    joined = "\n\n...\n\n".join(clean_texts)
+    full_mp3 = out_mp3s[0].parent / "_batch_gemini_voice.mp3"
+    full_mp3.parent.mkdir(parents=True, exist_ok=True)
+
+    if _try_gemini_tts(
+        "Fais une courte pause silencieuse entre chaque paragraphe, ne lis pas les points de suspension :\n\n"
+        + joined,
+        voice_key=voice_key,
+        speed_multiplier=speed_multiplier,
+        out_mp3=full_mp3,
+    ):
+        total_dur = probe_audio_duration(full_mp3)
+        if total_dur >= max(2.5, len(clean_texts) * 1.1):
+            ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+            sd = subprocess.run(
+                [ffmpeg, "-i", str(full_mp3), "-af", "silencedetect=noise=-34dB:d=0.18", "-f", "null", "-"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=20,
+            )
+            pauses: List[Tuple[float, float]] = []
+            for m in re.finditer(
+                r"silence_start:\s*([\d.]+).*?silence_end:\s*([\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)",
+                sd.stderr,
+                re.S,
+            ):
+                s0, s1, dur_p = float(m.group(1)), float(m.group(2)), float(m.group(3))
+                pauses.append(((s0 + s1) * 0.5, dur_p))
+
+            # Character-proportion expected split times, snapped to deepest nearby breath pause
+            char_lens = [max(8, len(t)) for t in clean_texts]
+            total_chars = float(sum(char_lens))
+            cuts: List[float] = [0.0]
+            cum = 0.0
+            for cl in char_lens[:-1]:
+                cum += cl
+                expected = total_dur * (cum / total_chars)
+                win = max(1.1, (total_dur / len(clean_texts)) * 0.48)
+                candidates = [
+                    (mid, pdur)
+                    for (mid, pdur) in pauses
+                    if abs(mid - expected) <= win and mid > cuts[-1] + 0.8 and mid < total_dur - 0.8
+                ]
+                if candidates:
+                    # Prefer longer pauses close to expected timestamp
+                    best_mid = max(
+                        candidates,
+                        key=lambda x: x[1] - 0.12 * abs(x[0] - expected),
+                    )[0]
+                    cuts.append(round(best_mid, 3))
+                else:
+                    cuts.append(round(max(cuts[-1] + 0.8, min(total_dur - 0.8, expected)), 3))
+            cuts.append(round(total_dur, 3))
+
+            results: List[Tuple[Path, float, List[TranscriptSegment]]] = []
+            all_ok = True
+            for i, (txt, out_p) in enumerate(zip(clean_texts, out_mp3s)):
+                t_a, t_b = cuts[i], cuts[i + 1]
+                seg_d = max(0.5, t_b - t_a)
+                fade_out_st = max(0.05, seg_d - 0.02)
+                res = subprocess.run(
+                    [
+                        ffmpeg,
+                        "-y",
+                        "-ss",
+                        f"{t_a:.3f}",
+                        "-t",
+                        f"{seg_d:.3f}",
+                        "-i",
+                        str(full_mp3),
+                        "-af",
+                        f"afade=t=in:st=0:d=0.015,afade=t=out:st={fade_out_st:.3f}:d=0.02",
+                        "-ar",
+                        "44100",
+                        "-ac",
+                        "2",
+                        "-c:a",
+                        "libmp3lame",
+                        "-b:a",
+                        "192k",
+                        str(out_p),
+                    ],
+                    capture_output=True,
+                    check=False,
+                    timeout=20,
+                )
+                if res.returncode != 0 or not out_p.exists() or out_p.stat().st_size < 1000:
+                    all_ok = False
+                    break
+                actual_dur = probe_audio_duration(out_p)
+                wsegs = _build_weighted_word_timings(txt, actual_dur)
+                results.append((out_p, actual_dur, _group_words_to_phrases(wsegs)))
+
+            full_mp3.unlink(missing_ok=True)
+            if all_ok and len(results) == len(clean_texts):
+                return results
+        else:
+            full_mp3.unlink(missing_ok=True)
+
+    # Fallback: per-scene studio-mastered Edge Multilingual Neural
+    return [
+        synthesize_french_voiceover(txt, out_p, voice_key=voice_key, speed_multiplier=speed_multiplier)
+        for txt, out_p in zip(clean_texts, out_mp3s)
+    ]

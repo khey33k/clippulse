@@ -584,6 +584,68 @@ def draw_studio_thermometer(
     return x, y_top - int(54 * s), f"{int(round(temp_val))}°"
 
 
+def _composite_rgba_layer(
+    dst_rgb: np.ndarray,
+    rgba: np.ndarray,
+    center_x: float,
+    center_y: float,
+    target_size: float,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    alpha_mult: float = 1.0,
+    angle_deg: float = 0.0,
+) -> None:
+    """
+    Subpixel-accurate, alpha-premultiplied compositing of a transparent RGBA vector layer
+    directly onto our 3D studio stage at 30fps (supports scale, drift, rotation & shimmer).
+    """
+    h_dst, w_dst = dst_rgb.shape[:2]
+    sh, sw = rgba.shape[:2]
+    if sw < 2 or sh < 2 or target_size < 4 or alpha_mult <= 0.01:
+        return
+
+    sc = target_size / float(max(sw, sh))
+    if abs(angle_deg) > 0.01:
+        M = cv2.getRotationMatrix2D((sw * 0.5, sh * 0.5), angle_deg, sc)
+        M[0, 2] += (center_x + dx) - sw * 0.5
+        M[1, 2] += (center_y + dy) - sh * 0.5
+    else:
+        M = np.array(
+            [
+                [sc, 0.0, (center_x + dx) - sw * 0.5 * sc],
+                [0.0, sc, (center_y + dy) - sh * 0.5 * sc],
+            ],
+            dtype=np.float32,
+        )
+
+    # Compute tight destination ROI to keep 30fps rendering blazing fast!
+    pad = int(target_size * 0.62) + 8
+    x0 = max(0, int(center_x + dx) - pad)
+    y0 = max(0, int(center_y + dy) - pad)
+    x1 = min(w_dst, int(center_x + dx) + pad)
+    y1 = min(h_dst, int(center_y + dy) + pad)
+    rw, rh = x1 - x0, y1 - y0
+    if rw < 4 or rh < 4:
+        return
+
+    M_roi = M.copy()
+    M_roi[0, 2] -= x0
+    M_roi[1, 2] -= y0
+
+    warped = cv2.warpAffine(
+        rgba,
+        M_roi,
+        (rw, rh),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(0, 0, 0, 0),
+    )
+    a = (warped[:, :, 3].astype(np.float32) * (alpha_mult / 255.0))[:, :, None]
+    roi = dst_rgb[y0:y1, x0:x1]
+    blended = warped[:, :, :3].astype(np.float32) * a + roi.astype(np.float32) * (1.0 - a)
+    roi[:] = np.clip(blended, 0, 255).astype(np.uint8)
+
+
 # ---------------------------------------------------------------------------
 # 22+ Story-Adapted Masterpiece Scenes (Each Returns Overlay Text Requests!)
 # ---------------------------------------------------------------------------
@@ -598,7 +660,7 @@ def render_morale_scene_frame(
     scale: float,
     active_caption: str,
     watermark: str,
-    art_cache: Optional[Dict[str, np.ndarray]] = None,
+    art_cache: Optional[Dict[str, Any]] = None,
 ) -> np.ndarray:
     """
     Renders a single 1080x1920 studio-grade 2D motion-graphics frame (RGB uint8)
@@ -1337,23 +1399,26 @@ def render_morale_scene_frame(
     # 18. SOCIAL MASK (Shaded Porcelain Smile Mask Lifting -> True Face Revealed)
     # =========================================================================
     elif vtype == "social_mask":
-        face_y = int(h * 0.56)
-        _draw_glow(img, cx, face_y, int(190 * s), (96, 165, 250), 0.38)
+        face_y = int(h * 0.52)
+        _draw_glow(img, cx, face_y, int(230 * s), (96, 165, 250), 0.42)
+        # Subtle stylized shoulders & hood silhouette grounding the character on stage
+        cv2.ellipse(img, (cx, floor_y + int(18 * s)), (int(215 * s), int(175 * s)), 0, 180, 360, (28, 36, 56), -1, cv2.LINE_AA)
+        cv2.ellipse(img, (cx, floor_y + int(18 * s)), (int(215 * s), int(175 * s)), 0, 180, 360, (96, 155, 225), max(3, int(4 * s)), cv2.LINE_AA)
         # True face behind mask (somber/vulnerable)
-        cv2.circle(img, (cx, face_y), int(122 * s), (30, 38, 56), -1, cv2.LINE_AA)
-        cv2.circle(img, (cx, face_y), int(122 * s), (125, 155, 210), max(3, int(4 * s)), cv2.LINE_AA)
+        cv2.circle(img, (cx, face_y), int(124 * s), (30, 38, 56), -1, cv2.LINE_AA)
+        cv2.circle(img, (cx, face_y), int(124 * s), (125, 155, 210), max(3, int(4 * s)), cv2.LINE_AA)
         for side in (-1, 1):
             cv2.circle(img, (cx + int(side * 42 * s), face_y - int(22 * s)), int(10 * s), (210, 225, 248), -1, cv2.LINE_AA)
         cv2.ellipse(img, (cx, face_y + int(48 * s)), (int(42 * s), int(22 * s)), 0, 200, 340, (175, 195, 225), max(3, int(5 * s)), cv2.LINE_AA)
         # Glowing tear drop
-        cv2.circle(img, (cx + int(42 * s), int(face_y + 12 * s + (p * 42 * s))), int(9 * s), (96, 205, 255), -1, cv2.LINE_AA)
+        cv2.circle(img, (cx + int(42 * s), int(face_y + 12 * s + (p * 48 * s))), int(9 * s), (96, 205, 255), -1, cv2.LINE_AA)
 
-        # White smiling porcelain mask lifting upward & drifting right!
-        lift = ease_in_out_cubic(p)
-        mx = int(cx + lift * 135 * s)
-        my = int(face_y - lift * 145 * s)
-        cv2.ellipse(img, (mx, my), (int(128 * s), int(146 * s)), int(lift * 16), 0, 360, (246, 246, 250), -1, cv2.LINE_AA)
-        cv2.ellipse(img, (mx, my), (int(128 * s), int(146 * s)), int(lift * 16), 0, 360, (32, 34, 46), max(3, int(5 * s)), cv2.LINE_AA)
+        # White smiling porcelain mask lifting upward & drifting right from early beat!
+        lift = ease_out_cubic(clamp01(0.14 + p * 0.86))
+        mx = int(cx + lift * 145 * s)
+        my = int(face_y - lift * 138 * s)
+        cv2.ellipse(img, (mx, my), (int(126 * s), int(144 * s)), int(lift * 16), 0, 360, (246, 246, 250), -1, cv2.LINE_AA)
+        cv2.ellipse(img, (mx, my), (int(126 * s), int(144 * s)), int(lift * 16), 0, 360, (32, 34, 46), max(3, int(5 * s)), cv2.LINE_AA)
         for side in (-1, 1):
             cv2.ellipse(img, (mx + int(side * 42 * s), my - int(24 * s)), (int(22 * s), int(14 * s)), 0, 190, 350, (24, 24, 34), max(3, int(5 * s)), cv2.LINE_AA)
         cv2.ellipse(img, (mx, my + int(18 * s)), (int(56 * s), int(38 * s)), 0, 15, 165, (239, 68, 68), max(4, int(7 * s)), cv2.LINE_AA)
@@ -1450,25 +1515,79 @@ def render_morale_scene_frame(
     # =========================================================================
     else:
         art_key = str(scene.get("_art_key") or "")
-        art_arr = art_cache.get(art_key) if (art_cache and art_key) else None
-        card_w, card_h = int(w * 0.84), int(h * 0.44)
-        cx0, cy0 = (w - card_w) // 2, int(h * 0.34)
-        _draw_soft_shadow(img, cx, cy0 + card_h + int(10 * s), int(card_w * 0.48), int(20 * s), 0.50)
-        _draw_glow(img, cx, cy0 + card_h // 2, int(card_w * 0.56), (250, 204, 72) if mood == "gold" else (56, 189, 248), 0.32)
+        art_entry = art_cache.get(art_key) if (art_cache and art_key) else None
+        accent_border = (
+            (253, 224, 71)
+            if mood == "gold"
+            else ((244, 63, 94) if mood == "danger" else ((251, 146, 60) if mood == "warm" else (56, 189, 248)))
+        )
 
-        if art_arr is not None:
-            # Smooth Ken Burns cinematic push-in crop inside glowing rounded card!
-            zoom = lerp(1.02, 1.13, p)
-            ah, aw = art_arr.shape[:2]
-            cw_crop = max(10, int(aw / zoom))
-            ch_crop = max(10, int(ah / zoom))
-            pan_x = int((aw - cw_crop) * (0.35 + 0.30 * p))
-            pan_y = int((ah - ch_crop) * 0.48)
-            cropped = art_arr[pan_y : pan_y + ch_crop, pan_x : pan_x + cw_crop]
-            resized = cv2.resize(cropped, (card_w, card_h), interpolation=cv2.INTER_LINEAR)
-            # Rounded mask composite
+        if isinstance(art_entry, dict) and art_entry:
+            # TRUE 30 FPS MULTI-LAYER TRANSPARENT 2D MOTION GRAPHICS ON OUR 3D STUDIO STAGE!
+            stage_cy = int(h * 0.545)
+            base_sz = float(min(w * 0.90, h * 0.50))
+            intro = ease_out_cubic(clamp01(p / 0.22))
+            _draw_soft_shadow(img, cx, floor_y + int(6 * s), int(base_sz * 0.36 * (0.7 + 0.3 * intro)), int(22 * s), 0.45)
+            _draw_glow(img, cx, stage_cy, int(base_sz * 0.56), accent_border, 0.32 + 0.08 * math.sin(abs_t * 2.5))
+
+            if "bg" in art_entry:
+                bg_sz = base_sz * lerp(0.90, 1.06, p)
+                bg_alpha = clamp01((0.76 + 0.20 * math.sin(abs_t * 2.2)) * intro)
+                _composite_rgba_layer(img, art_entry["bg"], cx, stage_cy, bg_sz, dx=0.0, dy=0.0, alpha_mult=bg_alpha)
+
+            if "subject" in art_entry:
+                subj_sz = base_sz * lerp(0.94, 1.07, p) * lerp(0.90, 1.0, intro)
+                subj_dy = lerp(42.0 * s, 0.0, intro) + math.sin(abs_t * 2.6) * 7.5 * s
+                subj_dx = math.sin(abs_t * 1.35) * 6.0 * s
+                subj_rot = math.sin(abs_t * 1.6) * 1.2
+                _composite_rgba_layer(
+                    img,
+                    art_entry["subject"],
+                    cx,
+                    stage_cy,
+                    subj_sz,
+                    dx=subj_dx,
+                    dy=subj_dy,
+                    alpha_mult=intro,
+                    angle_deg=subj_rot,
+                )
+
+            if "fx" in art_entry:
+                fx_intro = ease_out_cubic(clamp01((p - 0.06) / 0.24))
+                fx_sz = base_sz * (0.96 + 0.08 * math.sin(abs_t * 4.8)) * lerp(0.92, 1.06, p)
+                fx_dy = -math.sin(p * math.pi) * 18.0 * s + math.cos(abs_t * 4.2) * 6.0 * s
+                fx_dx = math.cos(abs_t * 2.4) * 5.0 * s
+                fx_alpha = clamp01((0.72 + 0.28 * abs(math.sin(abs_t * 3.8))) * fx_intro)
+                _composite_rgba_layer(img, art_entry["fx"], cx, stage_cy, fx_sz, dx=fx_dx, dy=fx_dy, alpha_mult=fx_alpha)
+
+            pill_y0 = floor_y + int(34 * s)
+        elif isinstance(art_entry, np.ndarray):
+            # Fallback raster card (auto-crop bottom 10% to ensure zero free-API watermark!)
+            card_w, card_h = int(w * 0.88), int(h * 0.50)
+            cx0, cy0 = (w - card_w) // 2, int(h * 0.31)
+            _draw_soft_shadow(img, cx, cy0 + card_h + int(12 * s), int(card_w * 0.48), int(22 * s), 0.52)
+            _draw_glow(img, cx, cy0 + card_h // 2, int(card_w * 0.58), accent_border, 0.34)
+            ah_full, aw = art_entry.shape[:2]
+            ah = max(16, int(ah_full * 0.90))
+            clean_art = art_entry[:ah, :, :3]
+            zoom = lerp(1.03, 1.13, p)
+            cover_scale = max(card_w / float(max(1, aw)), card_h / float(max(1, ah))) * zoom
+            scaled_w = aw * cover_scale
+            scaled_h = ah * cover_scale
+            slack_x = max(0.0, scaled_w - card_w)
+            slack_y = max(0.0, scaled_h - card_h)
+            tx = -(slack_x * (0.35 + 0.30 * p))
+            ty = -(slack_y * (0.46 + 0.08 * p))
+            M = np.array([[cover_scale, 0.0, tx], [0.0, cover_scale, ty]], dtype=np.float32)
+            resized = cv2.warpAffine(
+                clean_art,
+                M,
+                (card_w, card_h),
+                flags=cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_REPLICATE,
+            )
             mask = np.zeros((card_h, card_w), dtype=np.uint8)
-            rr = int(34 * s)
+            rr = int(38 * s)
             cv2.rectangle(mask, (rr, 0), (card_w - rr, card_h), 255, -1)
             cv2.rectangle(mask, (0, rr), (card_w, card_h - rr), 255, -1)
             for mcx, mcy in ((rr, rr), (card_w - rr, rr), (rr, card_h - rr), (card_w - rr, card_h - rr)):
@@ -1476,19 +1595,25 @@ def render_morale_scene_frame(
             roi = img[cy0 : cy0 + card_h, cx0 : cx0 + card_w]
             m3 = (mask.astype(np.float32) / 255.0)[:, :, None]
             roi[:] = (resized.astype(np.float32) * m3 + roi.astype(np.float32) * (1.0 - m3)).astype(np.uint8)
-            _draw_rounded_rect_aa(img, cx0, cy0, cx0 + card_w, cy0 + card_h, rr, (0, 0, 0), 0.0, (253, 224, 71) if mood == "gold" else (140, 210, 255), max(3, int(4 * s)))
+            _draw_rounded_rect_aa(img, cx0, cy0, cx0 + card_w, cy0 + card_h, rr, (0, 0, 0), 0.0, accent_border, max(3, int(4 * s)))
+            pill_y0 = cy0 + card_h + int(34 * s)
         else:
-            # Clean thematic fallback card (character + glowing concept diagram, NEVER a frog!)
-            draw_studio_character(img, int(w * 0.28), floor_y, s * 1.12, abs_t, 1, "idle")
-            _draw_glow(img, int(w * 0.68), int(h * 0.56), int(155 * s), (253, 224, 71), 0.45)
-            cv2.circle(img, (int(w * 0.68), int(h * 0.56)), int(115 * s), (28, 36, 56), -1, cv2.LINE_AA)
-            cv2.circle(img, (int(w * 0.68), int(h * 0.56)), int(115 * s), (253, 224, 71), max(3, int(5 * s)), cv2.LINE_AA)
-            text_ops.append((int(w * 0.68), int(h * 0.54), g_label, "badge", (253, 224, 71), "center", 2))
+            # Clean thematic fallback (animated character + radiant orbital rings, NO duplicate label!)
+            draw_studio_character(img, int(w * 0.30), floor_y, s * 1.15, abs_t, 1, "idle")
+            orb_x, orb_y = int(w * 0.68), int(h * 0.54)
+            _draw_glow(img, orb_x, orb_y, int(170 * s), accent_border, 0.45)
+            for ri in range(3):
+                rr_orb = int((68 + ri * 38 + 6 * math.sin(abs_t * 3.0 + ri)) * s)
+                cv2.circle(img, (orb_x, orb_y), rr_orb, accent_border, max(2, int((4 - ri) * s)), cv2.LINE_AA)
+            pill_y0 = floor_y + int(34 * s)
 
-        # Live HUD gauge below bespoke illustration
-        gx, gy, gw = cx0 + int(24 * s), cy0 + card_h + int(62 * s), card_w - int(48 * s)
-        draw_glass_hud_gauge(img, ImageDraw.Draw(Image.new("RGB", (1, 1))), gx, gy, gw, g_label, g_val, fonts["sm"], s)
-        text_ops.append((gx, gy - int(34 * s), f"{g_label}  {int(round(g_val))}%", "sm", (240, 245, 255), "left", 0))
+        # Sleek single animated concept badge underneath
+        if g_label:
+            pill_w = int(min(w * 0.72, max(240 * s, (len(g_label) + 4) * 26 * s)))
+            pill_h = int(60 * s)
+            px0 = cx - pill_w // 2
+            _draw_rounded_rect_aa(img, px0, pill_y0, px0 + pill_w, pill_y0 + pill_h, int(30 * s), (18, 22, 34), 0.90, accent_border, 2)
+            text_ops.append((cx, pill_y0 + int(14 * s), g_label, "pill", accent_border, "center", 0))
 
     # =========================================================================
     # Crisp Pillow Typography Pass (French Accents + Golden Highlights + @clip.rd)
