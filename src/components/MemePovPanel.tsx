@@ -39,10 +39,22 @@ const EFFECT_STYLES: Array<{
   badge?: string;
 }> = [
   {
+    id: "greenscreen_pov",
+    label: "Décor + Réaction Détourée",
+    desc: "Décor plein écran + perso réaction détouré en bas (@_le.fab_)",
+    badge: "Viral 🔥",
+  },
+  {
+    id: "letterbox_pov",
+    label: "Cadre Noir + Boîte Blanche",
+    desc: "Clip centré sur noir pur + carte blanche haut (@chictik58)",
+    badge: "Classique",
+  },
+  {
     id: "drop_rage",
     label: "Drop Rage Rouge",
     desc: "Calme → Flash + Shake + Filtre Rouge",
-    badge: "Viral",
+    badge: "Rage",
   },
   {
     id: "split_reaction",
@@ -64,7 +76,8 @@ const EFFECT_STYLES: Array<{
 
 const TEXT_STYLES: Array<{ id: MemeTextStyle; label: string; desc: string }> = [
   { id: "tiktok_classic", label: "TikTok Classic", desc: "Blanc + contour noir" },
-  { id: "white_box", label: "Boîte Blanche", desc: "Cartouche TikTok" },
+  { id: "white_box", label: "Boîte Blanche", desc: "Carte TikTok blanche" },
+  { id: "red_pill", label: "Badge Rouge POV", desc: "Cartouche rouge choc" },
   { id: "impact", label: "Impact Mème", desc: "MAJUSCULES CHOC" },
 ];
 
@@ -76,6 +89,7 @@ const TEXT_POSITIONS: Array<{ id: MemeTextPosition; label: string }> = [
 
 const IDEA_CATEGORIES = [
   { id: "all", label: "Aléatoire" },
+  { id: "travail", label: "Travail / Bureau" },
   { id: "parents", label: "Parents" },
   { id: "ecole", label: "École" },
   { id: "potes", label: "Potes" },
@@ -84,12 +98,12 @@ const IDEA_CATEGORIES = [
 ];
 
 const MUSIC_OPTIONS: Array<{ id: MusicPreset; label: string }> = [
+  { id: "none", label: "Son Original Clip 🔥" },
   { id: "phonk_drive", label: "Phonk Drop" },
   { id: "suspense_story", label: "Suspense" },
   { id: "luxury_trap", label: "Trap / Drill" },
   { id: "hype_electro", label: "Électro Choc" },
   { id: "lofi_podcast", label: "Lofi Chill" },
-  { id: "none", label: "Sans musique" },
 ];
 
 export function MemePovPanel({

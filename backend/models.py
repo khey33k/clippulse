@@ -51,9 +51,16 @@ HighlightSelectionMode = Literal[
     "moment_focus",
     "manual_start",
 ]
-MemeEffectStyle = Literal["drop_rage", "split_reaction", "flash_shake", "classic"]
+MemeEffectStyle = Literal[
+    "greenscreen_pov",
+    "letterbox_pov",
+    "drop_rage",
+    "split_reaction",
+    "flash_shake",
+    "classic",
+]
 MemeTextPosition = Literal["center", "top", "bottom"]
-MemeTextStyle = Literal["tiktok_classic", "white_box", "impact"]
+MemeTextStyle = Literal["tiktok_classic", "white_box", "red_pill", "impact"]
 ReportageArcMode = Literal["auto_ai", "topic_focus", "manual_start"]
 SatisfyingPalette = Literal[
     "lecomparo",
@@ -65,6 +72,8 @@ SatisfyingPalette = Literal[
     "ice_crimson",
 ]
 SatisfyingSpiralStyle = Literal[
+    "stem_unlocker",
+    "rainbow_evolve",
     "zigzag_vortex",
     "double_helix",
     "pulse_rings",

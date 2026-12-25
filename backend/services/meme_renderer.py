@@ -40,6 +40,30 @@ _VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
 
 MEME_IDEAS_BANK: List[Dict[str, str]] = [
     {
+        "category": "travail",
+        "caption": "Moi tous les jours à 8h05 après 5 min de travail intensif",
+        "hook": "8H05 AU BUREAU 💀",
+        "style": "greenscreen_pov",
+    },
+    {
+        "category": "potes",
+        "caption": "POV : Quand je me tape un fou rire sans aucune raison et que j'arrive pas à le contrôler",
+        "hook": "FOU RIRE INCONTRÔLABLE 😭",
+        "style": "letterbox_pov",
+    },
+    {
+        "category": "travail",
+        "caption": "Pov : Ta vieille imprimante t'imprime 3 fois la même feuille",
+        "hook": "L'IMPRIMANTE MAUDITE 💀",
+        "style": "greenscreen_pov",
+    },
+    {
+        "category": "nuit",
+        "caption": "Pov : t'es à la guerre en 2035, tranquillement caché et t'entends ce bruit",
+        "hook": "GUERRE 2035 💀",
+        "style": "greenscreen_pov",
+    },
+    {
         "category": "parents",
         "caption": "ta eu le malheur de reveiller ta mere en plein milieu de la nuit",
         "hook": "POV : TU RÉVEILLES TA MÈRE À 3H",
@@ -162,9 +186,9 @@ def generate_meme_ideas(category: str = "all") -> List[Dict[str, str]]:
                         cap = str(item.get("caption") or "").strip()[:110]
                         if not cap:
                             continue
-                        st = str(item.get("style") or "drop_rage")
-                        if st not in ("drop_rage", "split_reaction", "flash_shake", "classic"):
-                            st = "drop_rage"
+                        st = str(item.get("style") or "greenscreen_pov")
+                        if st not in ("greenscreen_pov", "letterbox_pov", "drop_rage", "split_reaction", "flash_shake", "classic"):
+                            st = "greenscreen_pov"
                         cleaned.append(
                             {
                                 "category": str(item.get("category") or cat)[:24],
@@ -232,33 +256,43 @@ def _render_meme_overlay_png(
         line_widths.append(bb[2] - bb[0])
         line_heights.append(max(base_size, bb[3] - bb[1]))
 
-    line_gap = 14 if text_style != "white_box" else 18
+    line_gap = 12 if text_style not in ("white_box", "red_pill") else 10
     total_h = sum(line_heights) + line_gap * max(0, len(lines) - 1)
 
     if text_position == "top":
-        start_y = 260
+        start_y = 215
     elif text_position == "bottom":
         start_y = H - 440 - total_h
     else:
         start_y = (H - total_h) // 2
 
-    y = start_y
-    for idx, ln in enumerate(lines):
-        tw = line_widths[idx]
-        th = line_heights[idx]
-        x = (W - tw) // 2
-
-        if text_style == "white_box":
-            pad_x, pad_y = 28, 12
-            draw.rounded_rectangle(
-                [x - pad_x, y - pad_y, x + tw + pad_x, y + th + pad_y],
-                radius=20,
-                fill=(255, 255, 255, 245),
-            )
-            draw.text((x, y - 4), ln, font=font, fill=(14, 14, 18, 255))
-        else:
+    # Native unified rounded sticker card for white_box (@chictik58) & red_pill (@detective_lawliet_)!
+    if text_style in ("white_box", "red_pill"):
+        max_lw = max(line_widths) if line_widths else 300
+        pad_x, pad_y = 36, 22
+        bx0 = (W - max_lw) // 2 - pad_x
+        bx1 = (W + max_lw) // 2 + pad_x
+        by0 = start_y - pad_y
+        by1 = start_y + total_h + pad_y
+        bg_rgba = (252, 252, 255, 250) if text_style == "white_box" else (224, 58, 58, 246)
+        txt_rgba = (16, 17, 22, 255) if text_style == "white_box" else (255, 255, 255, 255)
+        draw.rounded_rectangle([bx0, by0 + 6, bx1, by1 + 6], radius=24, fill=(0, 0, 0, 115))
+        draw.rounded_rectangle([bx0, by0, bx1, by1], radius=24, fill=bg_rgba)
+        y = start_y
+        for idx, ln in enumerate(lines):
+            tw = line_widths[idx]
+            th = line_heights[idx]
+            x = (W - tw) // 2
+            draw.text((x, y - 4), ln, font=font, fill=txt_rgba)
+            y += th + line_gap
+    else:
+        y = start_y
+        for idx, ln in enumerate(lines):
+            tw = line_widths[idx]
+            th = line_heights[idx]
+            x = (W - tw) // 2
             # Exact TikTok Classic / Impact look: crisp thick black outline + pure white fill
-            stroke_w = 8 if text_style == "tiktok_classic" else 10
+            stroke_w = 7 if text_style == "tiktok_classic" else 10
             draw.text(
                 (x, y),
                 ln,
@@ -267,7 +301,7 @@ def _render_meme_overlay_png(
                 stroke_width=stroke_w,
                 stroke_fill=(0, 0, 0, 255),
             )
-        y += th + line_gap
+            y += th + line_gap
 
     # Bottom-center small watermark (@clip.rd54)
     wm = (watermark_text or "").strip()
@@ -493,6 +527,174 @@ def _prepare_split_segment(
     return out_mp4
 
 
+def _make_foreground_cutout_png(src_img: Path, out_png: Path, target_w: int = 760) -> Path:
+    """
+    Creates a clean transparent foreground character cutout from a reaction photo
+    using OpenCV GrabCut + feathered alpha edges (exact @_le.fab_ / @bmw_legacy7 GreenScreen POV look!).
+    Falls back to a soft rounded portrait mask if GrabCut finds <12% foreground.
+    """
+    import cv2  # type: ignore
+    import numpy as np
+
+    im = Image.open(src_img).convert("RGBA")
+    scale = target_w / float(max(1, im.width))
+    nh = max(240, int(round(im.height * scale)))
+    im = im.resize((target_w, nh), Image.Resampling.LANCZOS)
+    bgr = cv2.cvtColor(np.array(im.convert("RGB")), cv2.COLOR_RGB2BGR)
+
+    h, w = bgr.shape[:2]
+    alpha = np.zeros((h, w), dtype=np.uint8)
+    try:
+        mask = np.zeros((h, w), np.uint8)
+        bgd = np.zeros((1, 65), np.float64)
+        fgd = np.zeros((1, 65), np.float64)
+        rect = (int(w * 0.08), int(h * 0.05), max(10, int(w * 0.84)), max(10, int(h * 0.92)))
+        cv2.grabCut(bgr, mask, rect, bgd, fgd, 3, cv2.GC_INIT_WITH_RECT)
+        fg_bin = np.where((mask == 2) | (mask == 0), 0, 255).astype(np.uint8)
+        fg_ratio = float(np.count_nonzero(fg_bin)) / float(max(1, w * h))
+        if 0.14 <= fg_ratio <= 0.90:
+            # Keep only the largest connected foreground component (the person!) to strip stray islands!
+            num_lbl, lbl_map, stats, _ = cv2.connectedComponentsWithStats(fg_bin, connectivity=8)
+            if num_lbl > 1:
+                best_lbl = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+                fg_bin = np.where(lbl_map == best_lbl, 255, 0).astype(np.uint8)
+            # Smooth feather edges so cutout sits organically over the décor!
+            alpha = cv2.GaussianBlur(fg_bin, (9, 9), 2.5)
+        else:
+            raise ValueError("fallback")
+    except Exception:
+        # Soft oval-bottom studio cutout fallback
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        dx = (xx - w * 0.5) / (w * 0.45)
+        dy = (yy - h * 0.58) / (h * 0.50)
+        d = np.sqrt(dx * dx + dy * dy)
+        alpha = np.clip((1.05 - d) * 4.5, 0.0, 1.0)
+        alpha = (alpha * 255.0).astype(np.uint8)
+
+    rgba = np.array(im, dtype=np.uint8)
+    rgba[:, :, 3] = alpha
+    Image.fromarray(rgba, mode="RGBA").save(out_png)
+    return out_png
+
+
+def _prepare_greenscreen_pov_segment(
+    bg_media: Path,
+    fg_media: Optional[Path],
+    duration: float,
+    out_mp4: Path,
+    work_dir: Path,
+    *,
+    start_1: float = 0.0,
+    start_2: float = 0.0,
+) -> Path:
+    """
+    Pack-08 #1 Viral French Meme Format (@_le.fab_, @okay_okay108, @bmw_legacy7, @ur_anus726):
+    Full-screen 9:16 Décor/Situation background + bottom-placed Reaction cutout character!
+    """
+    bg_mp4 = _prepare_segment(
+        bg_media,
+        duration,
+        work_dir / "gs_bg.mp4",
+        width=1080,
+        height=1920,
+        start_sec=start_1,
+        zoom_punch=False,
+        red_rage=False,
+        shake=False,
+        white_flash_in=False,
+    )
+    if fg_media is None or not fg_media.exists():
+        return bg_mp4
+
+    if is_image_path(fg_media):
+        cut_png = _make_foreground_cutout_png(fg_media, work_dir / "gs_fg_cutout.png", target_w=820)
+        # Gentle living bobbing motion on foreground reaction character so it feels alive on TikTok!
+        fc = (
+            "[0:v]fps=30[bg];"
+            "[1:v]format=rgba[fg];"
+            "[bg][fg]overlay=x=(W-w)/2:y='H-h-170+sin(t*3.2)*10':shortest=1,format=yuv420p[v]"
+        )
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", str(bg_mp4),
+            "-loop", "1", "-t", f"{duration + 0.2:.3f}", "-i", str(cut_png),
+            "-filter_complex", fc,
+            "-map", "[v]", "-an",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30",
+            "-t", f"{duration:.3f}", str(out_mp4),
+        ]
+    else:
+        # Reaction video: rounded feathered bottom cutout overlaid directly on the 9:16 décor!
+        fg_mp4 = _prepare_segment(
+            fg_media,
+            duration,
+            work_dir / "gs_fg_vid.mp4",
+            width=760,
+            height=760,
+            start_sec=start_2,
+            zoom_punch=False,
+            red_rage=False,
+            shake=False,
+            white_flash_in=False,
+        )
+        fc = (
+            "[0:v]fps=30[bg];"
+            "[1:v]fps=30,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
+            "a='if(gt(hypot((X-W/2)/(W*0.48),(Y-H*0.58)/(H*0.52)),1.0),0,255)'[fg];"
+            "[bg][fg]overlay=x=(W-w)/2:y=H-h-180:shortest=1,format=yuv420p[v]"
+        )
+        cmd = [
+            "ffmpeg", "-y",
+            "-i", str(bg_mp4),
+            "-i", str(fg_mp4),
+            "-filter_complex", fc,
+            "-map", "[v]", "-an",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30",
+            "-t", f"{duration:.3f}", str(out_mp4),
+        ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+    if res.returncode != 0 or not out_mp4.exists():
+        return bg_mp4
+    return out_mp4
+
+
+def _prepare_letterbox_pov_segment(
+    media_path: Path,
+    duration: float,
+    out_mp4: Path,
+    *,
+    start_sec: float = 0.0,
+) -> Path:
+    """
+    Pack-08 Viral Letterbox POV (@chictik58 mm_02):
+    Clean 4:5 / 1:1 clip centered on PURE #000000 black so the native white rounded TikTok caption
+    sits cleanly in the top black margin with ZERO overlap on the funny video!
+    """
+    fps = 30
+    is_img = is_image_path(media_path)
+    box_h = 1120
+    vf = (
+        f"scale=1080:{box_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop=1080:{box_h},pad=1080:1920:0:520:color=black,fps={fps},format=yuv420p"
+    )
+    cmd = ["ffmpeg", "-y"]
+    if is_img:
+        cmd += ["-loop", "1", "-t", f"{duration:.3f}", "-i", str(media_path)]
+    else:
+        if start_sec > 0:
+            cmd += ["-ss", f"{start_sec:.2f}"]
+        cmd += ["-stream_loop", "-1", "-t", f"{duration:.3f}", "-i", str(media_path)]
+    cmd += [
+        "-vf", vf, "-an",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", str(fps),
+        "-t", f"{duration:.3f}", str(out_mp4),
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+    if res.returncode != 0 or not out_mp4.exists():
+        raise RuntimeError(f"Erreur FFmpeg letterbox POV : {(res.stderr or '')[-300:]}")
+    return out_mp4
+
+
 def render_meme_pov_video(
     *,
     caption_text: str,
@@ -524,10 +726,17 @@ def render_meme_pov_video(
 
     if on_progress:
         on_progress(25, "Création de l'habillage texte TikTok Mème...")
+    # Keep text cleanly above reaction character in greenscreen_pov & inside top black margin in letterbox_pov!
+    eff_text_pos: MemeTextPosition = (
+        "top" if effect_style in ("greenscreen_pov", "letterbox_pov") else text_position
+    )
+    eff_text_style: MemeTextStyle = (
+        "white_box" if (effect_style == "letterbox_pov" and text_style == "tiktok_classic") else text_style
+    )
     overlay_png = _render_meme_overlay_png(
         caption_text=caption_text,
-        text_position=text_position,
-        text_style=text_style,
+        text_position=eff_text_pos,
+        text_style=eff_text_style,
         watermark_text=watermark_text,
         out_png=work_dir / "meme_text_overlay.png",
     )
@@ -536,7 +745,26 @@ def render_meme_pov_video(
         on_progress(45, "Montage des scènes & effet Drop...")
 
     video_segments: List[Path] = []
-    if effect_style == "classic":
+    if effect_style == "greenscreen_pov":
+        seg_gs = _prepare_greenscreen_pov_segment(
+            bg_media=media_1,
+            fg_media=media_2,
+            duration=total_dur,
+            out_mp4=work_dir / "seg_greenscreen.mp4",
+            work_dir=work_dir,
+            start_1=start_1,
+            start_2=start_2,
+        )
+        video_segments = [seg_gs]
+    elif effect_style == "letterbox_pov":
+        seg_lb = _prepare_letterbox_pov_segment(
+            media_1,
+            total_dur,
+            work_dir / "seg_letterbox.mp4",
+            start_sec=start_1,
+        )
+        video_segments = [seg_lb]
+    elif effect_style == "classic":
         seg_only = _prepare_segment(
             media_1,
             total_dur,
@@ -592,12 +820,37 @@ def render_meme_pov_video(
     if on_progress:
         on_progress(72, "Mixage son, bass-boost & incrustation texte...")
 
-    # Audio preparation: custom YouTube audio > preset music > silent bed
+    # Audio preparation: custom YouTube audio > original reaction video audio (when music_preset='none') > preset music
     audio_track: Optional[Path] = None
     audio_seek = 0.0
     if custom_audio_path and custom_audio_path.exists():
         audio_track = custom_audio_path
         audio_seek = max(0.0, float(audio_start_sec))
+    elif music_preset == "none":
+        # Pack-08 viral rule: preserve original funny voice/scream from reaction video clip!
+        src_audio_cand = (
+            media_2
+            if (media_2 is not None and media_2.exists() and not is_image_path(media_2))
+            else (media_1 if (media_1.exists() and not is_image_path(media_1)) else None)
+        )
+        if src_audio_cand is not None:
+            ext_wav = work_dir / "meme_src_audio.wav"
+            a_st = start_2 if (src_audio_cand == media_2) else start_1
+            ext_res = subprocess.run(
+                [
+                    "ffmpeg", "-y",
+                    *(["-ss", f"{a_st:.2f}"] if a_st > 0 else []),
+                    "-i", str(src_audio_cand),
+                    "-vn", "-t", f"{total_dur:.3f}",
+                    "-ar", "44100", "-ac", "2", "-f", "wav", str(ext_wav),
+                ],
+                capture_output=True,
+                check=False,
+                timeout=25,
+            )
+            if ext_res.returncode == 0 and ext_wav.exists() and ext_wav.stat().st_size > 8000:
+                audio_track = ext_wav
+                audio_seek = 0.0
     elif music_preset != "none":
         try:
             preset_key: MusicPreset = "phonk_drive" if music_preset == "auto_ai" else music_preset
@@ -612,7 +865,7 @@ def render_meme_pov_video(
             audio_track = None
 
     boom_wav: Optional[Path] = None
-    if bass_boost_drop and effect_style != "classic":
+    if bass_boost_drop and effect_style not in ("classic", "greenscreen_pov", "letterbox_pov"):
         boom_wav = _build_vine_boom_wav(work_dir / "vine_boom.wav", total_dur, drop_sec)
 
     # Final single-pass composite: concat video segments + overlay_png + audio mix

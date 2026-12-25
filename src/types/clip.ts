@@ -116,13 +116,15 @@ export interface SportHighlightsConfig {
 }
 
 export type MemeEffectStyle =
+  | "greenscreen_pov"
+  | "letterbox_pov"
   | "drop_rage"
   | "split_reaction"
   | "flash_shake"
   | "classic";
 
 export type MemeTextPosition = "center" | "top" | "bottom";
-export type MemeTextStyle = "tiktok_classic" | "white_box" | "impact";
+export type MemeTextStyle = "tiktok_classic" | "white_box" | "red_pill" | "impact";
 
 export interface MemeIdea {
   category: string;
@@ -207,6 +209,8 @@ export type SatisfyingPalette =
   | "ice_crimson";
 
 export type SatisfyingSpiralStyle =
+  | "stem_unlocker"
+  | "rainbow_evolve"
   | "zigzag_vortex"
   | "double_helix"
   | "pulse_rings"

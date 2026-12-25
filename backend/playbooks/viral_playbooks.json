@@ -105,6 +105,34 @@
         "Keep the central animation stage 100% clear of overlapping text clutter",
         "End every parable on a mirror-question punchline targeting the viewer ('Toi aussi.', 'Alors repars !')"
       ]
+    },
+    "satisfying_ball": {
+      "reference_count": 7,
+      "benchmark_creators": ["@takprofi", "@m0tionmusic", "@samplicy8", "@ftuy151", "@ball_escape07", "@music.bouncing.ba"],
+      "variants": {
+        "stem_unlocker": "5 minimalist white labeled concentric rings (VOIX -> MÉLODIE -> BASSE -> BATTERIE -> DROP) on obsidian black with progressive 5-stage EQ unlock and 96-bar circular equalizer finale (@takprofi)",
+        "rainbow_evolve": "Glowing glossy sphere bouncing inside crimson boundary ring, growing bigger on every bounce while leaving a permanent cycling rainbow ribbon trail (@music.bouncing.ba)",
+        "zigzag_vortex": "Ultra-crisp concentric rings with live STREAK xN counter, rainbow prism + sparkle-star burst on clear gap passages, and 72-bar circular audio equalizer finale (@m0tionmusic / @ball_escape07 / @ftuy151)"
+      },
+      "editorial_rules": [
+        "Make clear vs muffled audio visibly obvious (rainbow prism + sparkle stars when inside gap, cool aura when trapped)",
+        "Reward viewers who watch until 0 with a circular audio-reactive spectrum equalizer + confetti payoff"
+      ]
+    },
+    "meme_pov": {
+      "reference_count": 8,
+      "benchmark_creators": ["@_le.fab_", "@chictik58", "@okay_okay108", "@detective_lawliet_", "@bmw_legacy7", "@mostaganam57", "@ur_anus726"],
+      "formats": {
+        "greenscreen_pov": "Full-screen 9:16 situation/décor background + bottom foreground reaction cutout + upper-third TikTok Classic / White Box / Red Pill POV caption (@_le.fab_ / @okay_okay108 / @bmw_legacy7 / @ur_anus726)",
+        "letterbox_pov": "Clean 4:5 centered reaction video on pure #000000 black with native white rounded TikTok caption card cleanly in the top black margin (@chictik58)",
+        "drop_rage": "Calm setup -> white flash + camera shake + red deep-fried drop + Vine Boom",
+        "split_reaction": "Calm setup -> top/bottom 2-reaction split screen at drop"
+      },
+      "editorial_rules": [
+        "Place POV text cleanly in upper third above the character's face (never covering eyes)",
+        "Preserve original reaction clip funny dialogue/scream when music_preset='none'",
+        "Support authentic TikTok Classic (white + crisp black outline), Native White Card, and Crimson Red Pill (#E03A3A)"
+      ]
     }
   }
 }

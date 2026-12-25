@@ -41,9 +41,41 @@ const SAT_TEMPLATES: Array<{
   patch: Partial<SatisfyingConfig>;
 }> = [
   {
+    id: "stem_unlocker",
+    label: "🎛️ 5 Anneaux Stem Unlocker",
+    badge: "Voix→Mélodie→Basse→Drop (@takprofi)",
+    patch: {
+      ringCount: 500,
+      targetDuration: 28,
+      palette: "obsidian_violet",
+      spiralStyle: "stem_unlocker",
+      revealSymbol: "5/5",
+      revealText: "SON COMPLET",
+      hookText: "",
+      musicStyle: "youtube_sound",
+      bounceSfx: false,
+    },
+  },
+  {
+    id: "rainbow_evolve",
+    label: "🌈 Balle Arc-en-Ciel Grossissante",
+    badge: "Traînée néon 7 couleurs (@music.bouncing)",
+    patch: {
+      ringCount: 800,
+      targetDuration: 25,
+      palette: "rainbow_prism",
+      spiralStyle: "rainbow_evolve",
+      revealSymbol: "?",
+      revealText: "Tu as reconnu le son ?",
+      hookText: "À chaque rebond, la balle grossit !...",
+      musicStyle: "youtube_sound",
+      bounceSfx: false,
+    },
+  },
+  {
     id: "devine_son",
     label: "🎵 Devine le Son (?)",
-    badge: "Style @lecomparo • 1500 anneaux",
+    badge: "Prisme + Streak + Equalizer (@m0tionmusic)",
     patch: {
       ringCount: 1500,
       targetDuration: 30,
@@ -203,9 +235,21 @@ const SPIRAL_STYLES: Array<{
   badge?: string;
 }> = [
   {
+    id: "stem_unlocker",
+    label: "5 Anneaux Stem",
+    desc: "VOIX → MÉLODIE → BASSE → BATTERIE → DROP (@takprofi)",
+    badge: "Viral 🔥",
+  },
+  {
+    id: "rainbow_evolve",
+    label: "Arc-en-Ciel Évolutif",
+    desc: "Traînée arc-en-ciel permanente qui grossit à chaque rebond",
+    badge: "Viral 🔥",
+  },
+  {
     id: "zigzag_vortex",
     label: "Anneaux Zigzag",
-    desc: "Ondes néon concentriques @lecomparo",
+    desc: "Ondes néon + Prisme + Streak + Equalizer final",
     badge: "Original",
   },
   {
@@ -244,6 +288,26 @@ function VariantGlyph({ id, active }: { id: SatisfyingSpiralStyle; active: boole
   const stroke2 = active ? "#FE2C55" : "#6B7280";
   const gold = active ? "#FBBF24" : "#D1D5DB";
 
+  if (id === "stem_unlocker") {
+    return (
+      <svg viewBox="0 0 40 40" className="h-9 w-9 shrink-0">
+        <circle cx="20" cy="20" r="16" fill="none" stroke="#9CA3AF" strokeWidth="1.2" strokeDasharray="82 18" />
+        <circle cx="20" cy="20" r="11.5" fill="none" stroke="#D1D5DB" strokeWidth="1.5" strokeDasharray="58 14" />
+        <circle cx="20" cy="20" r="7" fill="none" stroke="#FFFFFF" strokeWidth="2.2" strokeDasharray="34 10" />
+        <circle cx="21" cy="18" r="2.2" fill="#FFFFFF" />
+      </svg>
+    );
+  }
+  if (id === "rainbow_evolve") {
+    return (
+      <svg viewBox="0 0 40 40" className="h-9 w-9 shrink-0">
+        <circle cx="20" cy="20" r="16" fill="none" stroke="#EF4444" strokeWidth="2" />
+        <path d="M12,24 Q20,10 28,22" fill="none" stroke="#22C55E" strokeWidth="4.5" strokeLinecap="round" />
+        <path d="M16,26 Q22,16 27,24" fill="none" stroke="#38BDF8" strokeWidth="3.5" strokeLinecap="round" />
+        <circle cx="26" cy="22" r="4.2" fill="#EF4444" stroke="#FFFFFF" strokeWidth="1.2" />
+      </svg>
+    );
+  }
   if (id === "neon_hexagon") {
     return (
       <svg viewBox="0 0 40 40" className="h-9 w-9 shrink-0">
