@@ -20,6 +20,13 @@ export type ReportageVisualStyle =
   | "dark_matte_serie"
   | "docu_immersif";
 
+export type SportVisualStyle =
+  | "square_cinema"
+  | "dark_arena"
+  | "vintage_film"
+  | "clean_9_16"
+  | "broadcast_live";
+
 export type FramingMode = "auto_9_16" | "blur_cinema" | "split_screen";
 
 export type PacingSpeed = 1.0 | 1.05 | 1.1;
@@ -84,6 +91,7 @@ export interface SportHighlightsConfig {
   focusMoment: string;
   startTimeInput: string;
   matchTitle: string;
+  visualStyle: SportVisualStyle;
   captionStyle: CaptionStyle;
   framingMode: FramingMode;
   pacingSpeed: PacingSpeed;
@@ -232,6 +240,8 @@ export type CoreColorGrade =
   | "auto"
   | "nostalgie_35mm"
   | "dark_cinema"
+  | "hdr_gloss"
+  | "bw_impact"
   | "vhs_retro"
   | "clean_vibrant";
 

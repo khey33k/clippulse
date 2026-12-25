@@ -483,6 +483,64 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return output_ass
 
 
+def _find_serif_font_path() -> Optional[str]:
+    for candidate in (
+        "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+        "/System/Library/Fonts/NewYork.ttf",
+        "/System/Library/Fonts/Supplemental/Baskerville.ttc",
+        "/System/Library/Fonts/Palatino.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+    ):
+        if Path(candidate).exists():
+            return candidate
+    return _find_bold_font_path()
+
+
+def _build_sport_outro_png(
+    watermark_text: str,
+    overlay_dir: Path,
+    golden: bool = False,
+) -> Optional[Path]:
+    """
+    Renders a sleek glowing brand outro on pure #000000 black (inspired by @visiioner's
+    signature closing frame) so viewers instantly remember & follow the account!
+    """
+    clean_wm = re.sub(
+        r"[^\w\s@._\-À-ÖØ-öø-ÿŒœ]", "", (watermark_text or "").strip()
+    ).strip()
+    if not clean_wm:
+        return None
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont  # type: ignore
+    except ImportError:
+        return None
+
+    overlay_dir.mkdir(parents=True, exist_ok=True)
+    serif_fp = _find_serif_font_path() or _find_bold_font_path()
+    font = ImageFont.truetype(serif_fp, 44) if serif_fp else ImageFont.load_default()
+    spaced = " ".join(list(clean_wm.upper()))
+
+    img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 255))
+    glow = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    gdraw = ImageDraw.Draw(glow)
+    bb = gdraw.textbbox((0, 0), spaced, font=font)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    tx = (1080 - tw) // 2 - bb[0]
+    ty = (1920 - th) // 2 - bb[1]
+
+    glow_col = (246, 206, 118, 220) if golden else (255, 255, 255, 205)
+    main_col = (255, 238, 196, 250) if golden else (246, 248, 252, 250)
+    gdraw.text((tx, ty), spaced, font=font, fill=glow_col)
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=16))
+    img = Image.alpha_composite(img, glow)
+    draw = ImageDraw.Draw(img)
+    draw.text((tx, ty), spaced, font=font, fill=main_col)
+
+    out_p = overlay_dir / "sport_brand_outro.png"
+    img.save(out_p)
+    return out_p
+
+
 def _build_concat_caption_stream(
     segments: List[TranscriptSegment],
     clip_start: float,
@@ -497,8 +555,10 @@ def _build_concat_caption_stream(
     has_series_badge: bool = False,
     subtitle_emojis: bool = True,
     strip_band: Optional[Tuple[int, int]] = None,
-    hook_card_style: str = "white_card",  # "white_card", "matte_gray", "crimson_live"
+    hook_card_style: str = "white_card",  # "white_card", "matte_gray", "crimson_live", "minimal_sport"
     caption_y: int = 1410,
+    watermark_style: str = "standard",  # "standard", "spaced_white", "spaced_gold"
+    use_serif_luxury: bool = False,
 ) -> Tuple[Optional[Path], Optional[Tuple[Path, float, float]], Optional[Path]]:
     """
     Universal, zero-overlap, unlimited-duration subtitle + title + watermark renderer
@@ -515,41 +575,61 @@ def _build_concat_caption_stream(
 
     overlay_dir.mkdir(parents=True, exist_ok=True)
     font_path = _find_bold_font_path()
+    serif_font_path = _find_serif_font_path()
 
-    def load_font(size: int):
-        return ImageFont.truetype(font_path, size) if font_path else ImageFont.load_default()
+    def load_font(size: int, serif: bool = False):
+        fp = serif_font_path if (serif and serif_font_path) else font_path
+        return ImageFont.truetype(fp, size) if fp else ImageFont.load_default()
 
-    # 1. Permanent Bottom-Center Small Watermark (e.g. @clip.rd)
+    # 1. Permanent Bottom-Center Small Watermark (standard OR spaced golden/white luxury sport signature)
     watermark_png: Optional[Path] = None
     if watermark_text.strip():
         clean_wm = re.sub(
             r"[^\w\s@._\-À-ÖØ-öø-ÿŒœ]", "", watermark_text.strip()
         ).strip()
         if clean_wm:
+            from PIL import ImageFilter  # type: ignore
+
             wm_img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
             wm_draw = ImageDraw.Draw(wm_img)
-            wm_font = load_font(30)
-            bb = wm_draw.textbbox((0, 0), clean_wm, font=wm_font)
-            tw = bb[2] - bb[0]
-            tx = (1080 - tw) // 2 - bb[0]
-            ty = 1755 - bb[1]
-            # Subtle shadow + crisp small bottom-center signature
-            wm_draw.text(
-                (tx, ty + 2),
-                clean_wm,
-                font=wm_font,
-                fill=(0, 0, 0, 150),
-                stroke_width=3,
-                stroke_fill=(0, 0, 0, 150),
-            )
-            wm_draw.text(
-                (tx, ty),
-                clean_wm,
-                font=wm_font,
-                fill=(255, 255, 255, 200),
-                stroke_width=2,
-                stroke_fill=(0, 0, 0, 175),
-            )
+            if watermark_style in ("spaced_white", "spaced_gold"):
+                disp_wm = " ".join(list(clean_wm.upper()))
+                wm_font = load_font(26, serif=True)
+                bb = wm_draw.textbbox((0, 0), disp_wm, font=wm_font)
+                tw = bb[2] - bb[0]
+                tx = (1080 - tw) // 2 - bb[0]
+                ty = 1608 - bb[1]
+                glow_col = (244, 198, 102, 190) if watermark_style == "spaced_gold" else (255, 255, 255, 165)
+                fill_col = (252, 232, 182, 235) if watermark_style == "spaced_gold" else (244, 246, 250, 225)
+                glow_l = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+                ImageDraw.Draw(glow_l).text((tx, ty), disp_wm, font=wm_font, fill=glow_col)
+                glow_l = glow_l.filter(ImageFilter.GaussianBlur(radius=9))
+                wm_img = Image.alpha_composite(wm_img, glow_l)
+                wm_draw = ImageDraw.Draw(wm_img)
+                wm_draw.text((tx, ty), disp_wm, font=wm_font, fill=fill_col)
+            else:
+                wm_font = load_font(30)
+                bb = wm_draw.textbbox((0, 0), clean_wm, font=wm_font)
+                tw = bb[2] - bb[0]
+                tx = (1080 - tw) // 2 - bb[0]
+                ty = 1755 - bb[1]
+                # Subtle shadow + crisp small bottom-center signature
+                wm_draw.text(
+                    (tx, ty + 2),
+                    clean_wm,
+                    font=wm_font,
+                    fill=(0, 0, 0, 150),
+                    stroke_width=3,
+                    stroke_fill=(0, 0, 0, 150),
+                )
+                wm_draw.text(
+                    (tx, ty),
+                    clean_wm,
+                    font=wm_font,
+                    fill=(255, 255, 255, 200),
+                    stroke_width=2,
+                    stroke_fill=(0, 0, 0, 175),
+                )
             watermark_png = overlay_dir / "watermark.png"
             wm_img.save(watermark_png)
 
@@ -567,9 +647,10 @@ def _build_concat_caption_stream(
         draw = ImageDraw.Draw(img)
 
         is_card = hook_card_style in ("white_card", "matte_gray")
+        is_minimal_sport = hook_card_style == "minimal_sport"
         max_lines_hook = 3 if is_card else 2
-        max_w_hook = 820 if is_card else 840
-        font_size = 44 if is_card else 46
+        max_w_hook = 820 if is_card else 860
+        font_size = 42 if is_minimal_sport else (44 if is_card else 46)
         hook_font = load_font(font_size)
         lines = _wrap_text_lines(clean_hook, draw, hook_font, max_width=max_w_hook, max_lines=max_lines_hook) or ["Ce passage change tout"]
         while font_size > 28:
@@ -596,13 +677,19 @@ def _build_concat_caption_stream(
         x1 = (1080 + max_tw) // 2 + pad_x
         if hook_card_style == "matte_gray":
             y0 = 265
+        elif is_minimal_sport:
+            # Clean 1-line minimalist sport title above the centered square/4:5 video (@ab.ftbl / @avr.2208)
+            y0 = 265
         elif has_series_badge:
             y0 = 232
         else:
             y0 = 188 if is_card else 195
         y1 = y0 + total_th + pad_y * 2
 
-        if hook_card_style == "white_card":
+        if is_minimal_sport:
+            # Pure minimalist white text with subtle shadow — ZERO bulky banner box!
+            text_fill = (252, 252, 255, 248)
+        elif hook_card_style == "white_card":
             # Native viral TikTok white rounded card (@actus.magazine / @succes.et.vision / @documentaire2026)
             sh = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
             ImageDraw.Draw(sh).rounded_rectangle([x0, y0 + 8, x1, y1 + 8], radius=30, fill=(0, 0, 0, 130))
@@ -630,12 +717,13 @@ def _build_concat_caption_stream(
         for idx, ln in enumerate(lines):
             bb = line_metrics[idx]
             lw = bb[2] - bb[0]
-            draw.text(
-                ((1080 - lw) // 2 - bb[0], cur_y - bb[1]),
-                ln,
-                font=hook_font,
-                fill=text_fill,
-            )
+            tx_h = (1080 - lw) // 2 - bb[0]
+            ty_h = cur_y - bb[1]
+            if is_minimal_sport:
+                draw.text((tx_h, ty_h + 3), ln, font=hook_font, fill=(0, 0, 0, 215), stroke_width=3, stroke_fill=(0, 0, 0, 195))
+                draw.text((tx_h, ty_h), ln, font=hook_font, fill=text_fill, stroke_width=2, stroke_fill=(0, 0, 0, 180))
+            else:
+                draw.text((tx_h, ty_h), ln, font=hook_font, fill=text_fill)
             cur_y += line_heights[idx] + line_gap
 
         hook_png = overlay_dir / "hook_banner.png"
@@ -657,7 +745,7 @@ def _build_concat_caption_stream(
 
     palette = {
         "hormozi": {"hi_fill": (253, 224, 71, 255), "pill": None, "upper": True},
-        "luxury_white": {"hi_fill": (244, 185, 59, 255), "pill": None, "upper": False},
+        "luxury_white": {"hi_fill": (244, 185, 59, 255), "pill": None, "upper": bool(use_serif_luxury)},
         "mrbeast": {"hi_fill": (12, 12, 18, 255), "pill": (163, 230, 53, 255), "upper": True},
         "neon": {"hi_fill": (37, 244, 238, 255), "pill": None, "upper": True},
         "minimal": {"hi_fill": (255, 255, 255, 255), "pill": (14, 14, 22, 225), "upper": False},
@@ -717,7 +805,8 @@ def _build_concat_caption_stream(
         draw = ImageDraw.Draw(img)
 
         font_size = 64 if caption_style == "luxury_white" else (70 if caption_style != "minimal" else 56)
-        cap_font = load_font(font_size)
+        use_serif_cap = bool(use_serif_luxury and caption_style == "luxury_white")
+        cap_font = load_font(font_size, serif=use_serif_cap)
         space_w = 24
         while font_size > 34:
             widths = [
@@ -729,7 +818,7 @@ def _build_concat_caption_stream(
             if total_w <= 900:
                 break
             font_size -= 4
-            cap_font = load_font(font_size)
+            cap_font = load_font(font_size, serif=use_serif_cap)
             space_w = max(14, int(font_size * 0.34))
 
         bboxes = [draw.textbbox((0, 0), w, font=cap_font) for w in display_words]
@@ -1026,6 +1115,7 @@ def render_tiktok_clip(
     follow_cta: bool = False,
     visual_look: str = "natural",
     reportage_visual_style: str = "",
+    sport_visual_style: str = "",
 ) -> Tuple[Path, Path, float]:
     """
     Renders a 1080x1920 (9:16) H.264/AAC TikTok-ready MP4 clip with FFmpeg:
@@ -1172,12 +1262,30 @@ def render_tiktok_clip(
     )
 
     # Choose viral native hook card style matching the mode & reference benchmarks
+    is_clean_sport_cinema = sport_visual_style in ("square_cinema", "dark_arena", "vintage_film", "clean_9_16")
     if reportage_visual_style == "dark_matte_serie":
         hook_card_style = "matte_gray"
-    elif series_badge_text.strip().upper().startswith(("FOOT", "BOXE", "MMA", "NBA", "SPORT")):
+    elif is_clean_sport_cinema:
+        hook_card_style = "minimal_sport"
+    elif sport_visual_style == "broadcast_live" or series_badge_text.strip().upper().startswith(("FOOT", "BOXE", "MMA", "NBA", "SPORT")):
         hook_card_style = "crimson_live"
     else:
         hook_card_style = "white_card"
+
+    eff_wm_style = (
+        "spaced_gold"
+        if sport_visual_style == "vintage_film"
+        else ("spaced_white" if sport_visual_style in ("square_cinema", "dark_arena") else "standard")
+    )
+
+    # Optional glowing @visiioner-style signature brand outro on pure black (last 1.45s of sport cinema clips!)
+    sport_outro_png: Optional[Path] = None
+    if sport_visual_style in ("square_cinema", "vintage_film") and final_duration >= 8.0 and watermark_text.strip():
+        sport_outro_png = _build_sport_outro_png(
+            watermark_text=watermark_text,
+            overlay_dir=work_dir / f"{output_mp4.stem}_overlays",
+            golden=(sport_visual_style == "vintage_film"),
+        )
 
     # Keep captions cleanly above 'Partie 1' pill in dark_matte_serie (zero overlap!)
     eff_cap_y = 1265 if reportage_visual_style == "dark_matte_serie" else 1410
@@ -1215,6 +1323,7 @@ def render_tiktok_clip(
                 strip_band=eff_strip_band,
                 hook_card_style=hook_card_style,
                 caption_y=eff_cap_y,
+                watermark_style=eff_wm_style,
             )
 
     music_file: Optional[Path] = prepare_background_music(
@@ -1299,6 +1408,31 @@ def render_tiktok_clip(
             f"[fg]scale={out_w}:-2:force_original_aspect_ratio=decrease:flags=fast_bilinear[fgscaled];"
             f"[bgb][fgscaled]overlay=(W-w)/2:(H-h)/2-{int(out_h * 0.03)}:format=yuv420[vbase]"
         )
+    elif sport_visual_style in ("square_cinema", "vintage_film"):
+        # Viral Sport 1:1 Square Cinema (1080x1080 graded BEFORE pure OLED #000000 black padding!)
+        sq = out_w
+        sq_grade = (
+            "curves=r='0/0.02 0.25/0.25 0.5/0.52 0.85/0.87 1/0.96':"
+            "g='0/0.02 0.25/0.24 0.5/0.50 0.85/0.85 1/0.95':"
+            "b='0/0.015 0.25/0.21 0.5/0.46 0.85/0.79 1/0.88',"
+            "eq=contrast=1.14:saturation=0.76,noise=alls=4:allf=t+u"
+            if sport_visual_style == "vintage_film"
+            else "eq=contrast=1.10:saturation=1.12,unsharp=5:5:0.75:5:5:0.0"
+        )
+        base_filter = (
+            f"[0:v]{pre_fps},scale={sq}:{sq}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={sq}:{sq}:(iw-{sq})/2:(ih-{sq})/2,{sq_grade},"
+            f"pad={out_w}:{out_h}:0:(oh-ih)/2:color=black[vbase]"
+        )
+    elif sport_visual_style == "dark_arena":
+        # Viral Boxing/UFC 4:5 Dark Arena (1080x1350 graded BEFORE pure OLED #000000 black padding!)
+        box_h = int(round(out_w * 1.25)) // 2 * 2
+        base_filter = (
+            f"[0:v]{pre_fps},scale={out_w}:{box_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={out_w}:{box_h}:(iw-{out_w})/2:(ih-{box_h})/2,"
+            f"eq=contrast=1.22:brightness=-0.05:saturation=0.86,unsharp=5:5:0.85:5:5:0.0,"
+            f"pad={out_w}:{out_h}:0:(oh-ih)/2:color=black[vbase]"
+        )
     elif framing_mode == "blur_cinema":
         # Ultra-fast proxy blur (136x240 -> boxblur -> upscale) at 30fps with subtle dark polish
         proxy_w = max(120, (out_w // 8) // 2 * 2)
@@ -1340,8 +1474,12 @@ def render_tiktok_clip(
             )
 
     post_steps: List[str] = []
-    # Apply signature viral cinema color grading for Best Moments (learned from 6 mindset/interview benchmarks!)
-    if visual_look == "dark_mindset":
+    # Apply signature viral cinema color grading (padded sport styles already graded inside crop for pure OLED black bars!)
+    if sport_visual_style == "clean_9_16":
+        post_steps.append("eq=contrast=1.08:saturation=1.10,unsharp=5:5:0.65:5:5:0.0")
+    elif sport_visual_style in ("square_cinema", "dark_arena", "vintage_film"):
+        pass
+    elif visual_look == "dark_mindset":
         post_steps.append("eq=contrast=1.22:brightness=-0.07:saturation=0.58,vignette=PI/4.5")
     elif visual_look == "noir_bw":
         post_steps.append("hue=s=0,eq=contrast=1.30:brightness=-0.04,vignette=PI/4.3")
@@ -1404,6 +1542,8 @@ def render_tiktok_clip(
         hook_overlay = (_presize_png(hook_overlay[0]), hook_overlay[1], hook_overlay[2])
     if outro_cta_png is not None and outro_cta_png.exists():
         outro_cta_png = _presize_png(outro_cta_png)
+    if sport_outro_png is not None and sport_outro_png.exists():
+        sport_outro_png = _presize_png(sport_outro_png)
 
     cmd = [
         ffmpeg_bin,
@@ -1457,6 +1597,12 @@ def render_tiktok_clip(
     if outro_cta_png is not None and outro_cta_png.exists():
         cmd.extend(["-i", str(outro_cta_png)])
         outro_cta_input_idx = next_input_idx
+        next_input_idx += 1
+
+    sport_outro_input_idx: Optional[int] = None
+    if sport_outro_png is not None and sport_outro_png.exists():
+        cmd.extend(["-loop", "1", "-t", f"{final_duration + 0.5:.2f}", "-i", str(sport_outro_png)])
+        sport_outro_input_idx = next_input_idx
         next_input_idx += 1
 
     progress_input_idx: Optional[int] = None
@@ -1525,6 +1671,16 @@ def render_tiktok_clip(
             f"[{last_label}][{outro_cta_input_idx}:v]overlay=0:0:repeatlast=1:eof_action=repeat:enable='between(t,{cta_start:.2f},{final_duration:.2f})'[v_scta]"
         )
         last_label = "v_scta"
+
+    if sport_outro_input_idx is not None:
+        so_start = max(0.5, final_duration - 1.45)
+        filter_parts.append(
+            f"[{sport_outro_input_idx}:v]format=rgba,fade=t=in:st={so_start:.2f}:d=0.45:alpha=1[s_outro_f]"
+        )
+        filter_parts.append(
+            f"[{last_label}][s_outro_f]overlay=0:0:eof_action=pass:enable='gte(t,{so_start:.2f})'[v_soutro]"
+        )
+        last_label = "v_soutro"
 
     if progress_input_idx is not None:
         # Barre de progression TikTok rose qui se remplit sur toute la durée (boost rétention)

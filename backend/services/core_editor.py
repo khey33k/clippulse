@@ -77,6 +77,13 @@ def _find_editorial_font_path(style: str) -> Optional[str]:
             "/System/Library/Fonts/Palatino.ttc",
             "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
         ],
+        "serif_bold": [
+            "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+            "/System/Library/Fonts/NewYork.ttf",
+            "/System/Library/Fonts/Supplemental/Baskerville.ttc",
+            "/System/Library/Fonts/Palatino.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+        ],
         "condensed_bold": [
             "/System/Library/Fonts/Avenir Next Condensed.ttc",
             "/System/Library/Fonts/Supplemental/Impact.ttf",
@@ -1570,19 +1577,48 @@ def plan_beat_timeline(
     return durs, intro_dur
 
 
-def _color_grade_filter(color_grade: CoreColorGrade, vibe: CoreVibe) -> str:
+def _color_grade_filter(
+    color_grade: CoreColorGrade,
+    vibe: CoreVibe,
+    shot_idx: int = 0,
+) -> str:
     """
-    Cinema-grade FFmpeg color LUTs using true RGB film S-curves + colorbalance + vignette!
+    Cinema-grade FFmpeg color LUTs trained on 7 trending Edit/Core benchmarks:
+    - hdr_gloss (@tnss.zzz / @maes.47omerta / @sogvisual): Topaz-style ultra-sharp glossy 4K HDR
+    - bw_impact (@maesdiscordofficiel / @sogvisual): alternating high-contrast B&W on beat-drop
+      & odd post-drop shots with glossy HDR color on intro & even shots!
+    - nostalgie_35mm, dark_cinema, vhs_retro, clean_vibrant
     """
     effective = color_grade
     if effective == "auto":
         effective = {
             "nostalgie_core": "nostalgie_35mm",
-            "hard_edit": "dark_cinema",
+            "hard_edit": "bw_impact",
             "funny_core": "clean_vibrant",
-            "dark_street": "dark_cinema",
+            "dark_street": "hdr_gloss",
         }[vibe]
 
+    if effective == "bw_impact":
+        # Shot 1 (main BEAT DROP!) and odd post-drop impact cuts slam into ultra-crisp B&W!
+        if shot_idx >= 1 and shot_idx % 2 == 1:
+            return (
+                "hue=s=0,"
+                "eq=contrast=1.34:brightness=-0.04,"
+                "unsharp=5:5:0.95:5:5:0.0,vignette=PI/4.2"
+            )
+        # Intro quote (shot 0) and even post-drop cuts pop in ultra-glossy HDR color!
+        return (
+            "curves=all='0/0 0.16/0.12 0.5/0.52 0.86/0.92 1/1',"
+            "eq=contrast=1.18:saturation=1.30:brightness=-0.02,"
+            "unsharp=5:5:1.10:5:5:0.35,vignette=PI/4.6"
+        )
+    if effective == "hdr_gloss":
+        # Topaz 4K glossy luxury TikTok edit look (@tnss.zzz / @maes.47omerta / @sogvisual)
+        return (
+            "curves=all='0/0 0.16/0.12 0.5/0.52 0.86/0.92 1/1',"
+            "eq=contrast=1.18:saturation=1.32:brightness=-0.02,"
+            "unsharp=5:5:1.15:5:5:0.35,vignette=PI/4.6"
+        )
     if effective == "nostalgie_35mm":
         # Authentic Kodak 2383 / Portra 35mm cinema S-curve: neutral-warm lifted charcoal shadows,
         # golden sunlit skin highlights (zero magenta/purple cast!), organic subtle grain
@@ -1699,26 +1735,50 @@ def _render_core_title_png(
         draw.text((sx, cur_y + int(16 * scale)), sub, font=font_sub, fill=(242, 232, 218, 215))
 
     elif vibe in ("hard_edit", "dark_street"):
-        font_main = load_font("condensed_bold", 96)
-        font_sub = load_font("rounded_bold", 24)
+        # Iconic @maesdiscordofficiel (ec_03) GIANT CORAL-RED EDITORIAL BEAT-DROP TITLE!
         raw_upper = " ".join(clean_text.upper().split())
-        lines = _wrap_text_lines(raw_upper, draw, font_main, int(out_w * 0.80), max_lines=2)
-        y_center = int(out_h * 0.45)
-        line_h = int(108 * scale)
+        is_short_name = len(raw_upper) <= 12
+        base_sz = 176 if is_short_name else 112
+        font_style = "serif_bold" if vibe == "hard_edit" else "condensed_bold"
+        font_main = load_font(font_style, base_sz)
+        max_w = int(out_w * 0.86)
+
+        if is_short_name:
+            # Auto-fit single bold hero word across ~84% width (exact movie-poster MAES drop!)
+            while base_sz > 76:
+                bb_try = draw.textbbox((0, 0), raw_upper, font=font_main)
+                if (bb_try[2] - bb_try[0]) <= max_w:
+                    break
+                base_sz -= 8
+                font_main = load_font(font_style, base_sz)
+            lines = [raw_upper]
+        else:
+            lines = _wrap_text_lines(raw_upper, draw, font_main, max_w, max_lines=2)
+            while base_sz > 64:
+                widest = max((draw.textbbox((0, 0), ln, font=font_main)[2] - draw.textbbox((0, 0), ln, font=font_main)[0]) for ln in lines)
+                if widest <= max_w:
+                    break
+                base_sz -= 8
+                font_main = load_font(font_style, base_sz)
+                lines = _wrap_text_lines(raw_upper, draw, font_main, max_w, max_lines=2)
+
+        line_h = int((base_sz + 18) * scale)
+        y_center = int(out_h * 0.48)
         y = y_center - (len(lines) * line_h) // 2
 
+        # Soft dark cinematic scrim behind the coral-red drop title
         scrim = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
         sdraw = ImageDraw.Draw(scrim)
         sdraw.rectangle(
-            (0, y - int(90 * scale), out_w, y + len(lines) * line_h + int(100 * scale)),
-            fill=(0, 0, 0, 120),
+            (0, y - int(95 * scale), out_w, y + len(lines) * line_h + int(95 * scale)),
+            fill=(0, 0, 0, 115),
         )
-        scrim = scrim.filter(ImageFilter.GaussianBlur(radius=int(42 * scale)))
+        scrim = scrim.filter(ImageFilter.GaussianBlur(radius=int(46 * scale)))
         img = Image.alpha_composite(img, scrim)
         draw = ImageDraw.Draw(img)
 
-        letter_sp = int(10 * scale) if len(raw_upper) <= 14 else int(4 * scale)
-        word_sp = int(34 * scale)
+        letter_sp = int(10 * scale) if len(raw_upper) <= 8 else int(4 * scale)
+        word_sp = int(32 * scale)
 
         def measure_tracked(text: str) -> int:
             total = 0
@@ -1751,42 +1811,36 @@ def _render_core_title_png(
                 bb = draw.textbbox((0, 0), ch, font=font_main)
                 cx += (bb[2] - bb[0]) + letter_sp
 
-        glow_col = (37, 244, 238, 225) if vibe == "hard_edit" else (255, 255, 255, 200)
+        # Warm coral-crimson glow (#F45B5B) — authentic @maesdiscordofficiel look!
+        glow_col = (244, 68, 68, 225)
+        main_fill = (244, 91, 91, 252) if vibe == "hard_edit" else (248, 245, 240, 252)
         cur_y = y
         for ln in lines:
             draw_tracked(glow_draw, ln, cur_y, fill=glow_col)
             cur_y += line_h
 
-        # Thin glowing accent bar
-        bar_w = int(280 * scale)
-        bx0 = (out_w - bar_w) // 2
-        by = cur_y + int(14 * scale)
-        glow_draw.rounded_rectangle((bx0, by, bx0 + bar_w, by + max(4, int(6 * scale))), radius=4, fill=glow_col)
-
-        glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(radius=int(16 * scale)))
+        glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(radius=int(20 * scale)))
         img = Image.alpha_composite(img, glow_layer)
         draw = ImageDraw.Draw(img)
 
         cur_y = y
         for ln in lines:
+            # Deep offset drop shadow for razor-sharp readability over B&W / HDR footage
+            draw_tracked(
+                draw,
+                ln,
+                cur_y + int(7 * scale),
+                fill=(0, 0, 0, 195),
+            )
             draw_tracked(
                 draw,
                 ln,
                 cur_y,
-                fill=(255, 255, 255, 252),
-                stroke_w=max(2, int(4 * scale)),
-                stroke_fill=(0, 0, 0, 230),
+                fill=main_fill,
+                stroke_w=max(2, int(3 * scale)),
+                stroke_fill=(20, 6, 8, 220),
             )
             cur_y += line_h
-
-        accent = (37, 244, 238, 240) if vibe == "hard_edit" else (255, 255, 255, 220)
-        draw.rounded_rectangle((bx0, by, bx0 + bar_w, by + max(3, int(5 * scale))), radius=4, fill=accent)
-
-        sub = "E D I T   •   V E L O C I T Y" if vibe == "hard_edit" else "C I N É M A   •   C O R E"
-        sbb = draw.textbbox((0, 0), sub, font=font_sub)
-        sx = (out_w - (sbb[2] - sbb[0])) // 2
-        draw.text((sx, by + int(22 * scale) + 2), sub, font=font_sub, fill=(0, 0, 0, 200))
-        draw.text((sx, by + int(22 * scale)), sub, font=font_sub, fill=(235, 238, 245, 215))
 
     else:  # funny_core
         font_main = load_font("rounded_bold", 60)
@@ -1828,24 +1882,33 @@ def _render_core_watermark_png(
     out_png: Path,
     cinema_bars: bool = False,
 ) -> Path:
+    """Clean editorial tracked serif bottom-center signature (@CLIP.RD54 like SOGVISUAL / MAES47OMERTA)."""
     img = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    font_path = _find_editorial_font_path("rounded_bold")
-    sz = max(16, int(round(30 * (out_w / 1080.0))))
+    scale = out_w / 1080.0
+    font_path = _find_editorial_font_path("serif_bold")
+    sz = max(16, int(round(26 * scale)))
     font = ImageFont.truetype(font_path, sz) if font_path else ImageFont.load_default()
-    txt = watermark_text.strip()
+    txt = " ".join(list(watermark_text.strip().upper()))
     bb = draw.textbbox((0, 0), txt, font=font)
     tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    x = (out_w - tw) // 2
-    # If cinema bars are on, sit cleanly inside the bottom cinema bar; otherwise bottom-center safe zone
-    y = int(out_h * (0.955 if cinema_bars else 0.925)) - th // 2
+    x = (out_w - tw) // 2 - bb[0]
+    y = int(out_h * (0.955 if cinema_bars else 0.925)) - th // 2 - bb[1]
+    draw.text(
+        (x, y + 2),
+        txt,
+        font=font,
+        fill=(0, 0, 0, 175),
+        stroke_width=3,
+        stroke_fill=(0, 0, 0, 175),
+    )
     draw.text(
         (x, y),
         txt,
         font=font,
-        fill=(255, 255, 255, 210),
+        fill=(248, 248, 252, 222),
         stroke_width=2,
-        stroke_fill=(0, 0, 0, 195),
+        stroke_fill=(0, 0, 0, 185),
     )
     img.save(str(out_png), "PNG")
     return out_png
@@ -1988,16 +2051,16 @@ def _render_single_core_shot(
                 f"crop={out_w}:{out_h},setsar=1"
             )
 
-    # Color LUT
+    # Color LUT (shot-aware so bw_impact alternates crisp B&W drop/odd cuts with glossy HDR even cuts!)
     effective_grade = color_grade
     if effective_grade == "auto":
         effective_grade = {
             "nostalgie_core": "nostalgie_35mm",
-            "hard_edit": "dark_cinema",
+            "hard_edit": "bw_impact",
             "funny_core": "clean_vibrant",
-            "dark_street": "dark_cinema",
+            "dark_street": "hdr_gloss",
         }[vibe]
-    post_fx.append(_color_grade_filter(color_grade, vibe))
+    post_fx.append(_color_grade_filter(color_grade, vibe, shot_idx=shot_idx))
 
     # Exposure Flash Bloom on Beat Cuts!
     if beat_flash and shot_idx >= 1:
@@ -2613,6 +2676,7 @@ def render_edit_core_video(
                 title_overlay_mode="none",
                 watermark_text="",
                 overlay_dir=work_dir / "core_sub_overlays",
+                use_serif_luxury=(caption_style == "luxury_white"),
             )
 
     # Save clean pre-overlay master (stitched graded video + mastered audio, zero title/watermark/subs)
@@ -2706,16 +2770,33 @@ def render_edit_core_video(
         last = "v_cap"
 
     if title_idx is not None:
-        # Title vanishes cleanly right ON the Beat Drop frame!
-        title_end = max(1.8, min(drop_time, 4.1))
-        fade_out_d = 0.14 if vibe in ("hard_edit", "dark_street") else 0.35
-        f_parts.append(
-            f"[{title_idx}:v]format=rgba,fade=t=in:st=0.08:d=0.28:alpha=1,"
-            f"fade=t=out:st={max(0.5, title_end - fade_out_d):.3f}:d={fade_out_d:.3f}:alpha=1[t_ov]"
+        # For Hard Edit Beat-Drop (Maes Omerta / ec_03 style!), slam the GIANT CORAL-RED TITLE
+        # right ON THE BEAT DROP frame over the B&W impact cut! Otherwise show during intro build-up!
+        is_drop_slam_title = (
+            vibe == "hard_edit"
+            and audio_mix == "edit_drop"
+            and drop_time + 1.1 <= total_dur
         )
-        f_parts.append(
-            f"[{last}][t_ov]overlay=0:0:shortest=1:enable='between(t,0.06,{title_end + 0.04:.3f})'[v_title]"
-        )
+        if is_drop_slam_title:
+            t_start = max(0.05, drop_time - 0.04)
+            t_end = min(total_dur - 0.2, drop_time + 1.65)
+            f_parts.append(
+                f"[{title_idx}:v]format=rgba,fade=t=in:st={t_start:.3f}:d=0.08:alpha=1,"
+                f"fade=t=out:st={max(t_start + 0.3, t_end - 0.18):.3f}:d=0.18:alpha=1[t_ov]"
+            )
+            f_parts.append(
+                f"[{last}][t_ov]overlay=0:0:shortest=1:enable='between(t,{t_start:.3f},{t_end + 0.04:.3f})'[v_title]"
+            )
+        else:
+            title_end = max(1.8, min(drop_time, 4.1))
+            fade_out_d = 0.14 if vibe in ("hard_edit", "dark_street") else 0.35
+            f_parts.append(
+                f"[{title_idx}:v]format=rgba,fade=t=in:st=0.08:d=0.28:alpha=1,"
+                f"fade=t=out:st={max(0.5, title_end - fade_out_d):.3f}:d={fade_out_d:.3f}:alpha=1[t_ov]"
+            )
+            f_parts.append(
+                f"[{last}][t_ov]overlay=0:0:shortest=1:enable='between(t,0.06,{title_end + 0.04:.3f})'[v_title]"
+            )
         last = "v_title"
 
     if wm_idx is not None:

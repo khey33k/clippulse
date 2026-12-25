@@ -18,6 +18,7 @@ def _check_youtube(value: str, *, required: bool) -> str:
 CaptionStyle = Literal["hormozi", "luxury_white", "mrbeast", "neon", "minimal", "none"]
 ClipVisualLook = Literal["auto", "dark_mindset", "noir_bw", "podcast_card", "natural"]
 ReportageVisualStyle = Literal["viral_white_card", "dark_matte_serie", "docu_immersif"]
+SportVisualStyle = Literal["square_cinema", "dark_arena", "vintage_film", "clean_9_16", "broadcast_live"]
 FramingMode = Literal["auto_9_16", "blur_cinema", "split_screen"]
 TargetPlatform = Literal["tiktok", "reels", "shorts"]
 TitleOverlayMode = Literal["hook_3s", "full_video", "none"]
@@ -72,7 +73,15 @@ SatisfyingSpiralStyle = Literal[
     "gravity_grow",
 ]
 CoreVibe = Literal["nostalgie_core", "hard_edit", "funny_core", "dark_street"]
-CoreColorGrade = Literal["auto", "nostalgie_35mm", "dark_cinema", "vhs_retro", "clean_vibrant"]
+CoreColorGrade = Literal[
+    "auto",
+    "nostalgie_35mm",
+    "dark_cinema",
+    "hdr_gloss",
+    "bw_impact",
+    "vhs_retro",
+    "clean_vibrant",
+]
 CoreAudioMix = Literal["core_blend", "edit_drop", "music_only"]
 CoreMusicStyle = Literal[
     "slowed_reverb",
@@ -246,7 +255,7 @@ class CreateEditCoreRequest(BaseModel):
     cinema_bars: bool = False
     show_title: bool = True
     transition_sfx: bool = False
-    watermark_text: str = "@clip.rd"
+    watermark_text: str = "@clip.rd54"
 
     @field_validator("youtube_urls")
     @classmethod
@@ -312,20 +321,21 @@ class CreateSportHighlightsRequest(BaseModel):
     focus_moment: str = ""
     start_time_sec: float = Field(default=0.0, ge=0.0, le=21600.0)
     match_title: str = ""
-    caption_style: CaptionStyle = "hormozi"
+    visual_style: SportVisualStyle = "square_cinema"
+    caption_style: CaptionStyle = "none"
     framing_mode: FramingMode = "blur_cinema"
     pacing_speed: float = Field(default=1.0, ge=1.0, le=1.2)
-    title_overlay_mode: TitleOverlayMode = "full_video"
-    show_part_badge: bool = True
-    show_next_part_cta: bool = True
-    watermark_text: str = "@clip.rd"
+    title_overlay_mode: TitleOverlayMode = "hook_3s"
+    show_part_badge: bool = False
+    show_next_part_cta: bool = False
+    watermark_text: str = "@clip.rd54"
     enhance_audio: bool = True
     face_tracking: bool = True
     active_speaker: bool = False
     remove_silences: bool = False
     use_whisper: bool = False
     subtitle_emojis: bool = True
-    progress_bar: bool = True
+    progress_bar: bool = False
     follow_cta: bool = False
     music_preset: MusicPreset = "none"
     music_volume: float = Field(default=0.14, ge=0.05, le=0.5)

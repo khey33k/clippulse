@@ -29,6 +29,7 @@ import {
   RetentionBgPreset,
   SportCategory,
   SportHighlightsConfig,
+  SportVisualStyle,
   TitleOverlayMode,
   YesterdayHighlightItem,
 } from "@/types/clip";
@@ -91,6 +92,87 @@ const SELECTION_MODES: Array<{
     label: "Depuis un timecode",
     desc: "Ex: à partir de 12:40",
     icon: Clock,
+  },
+];
+
+const SPORT_VISUAL_STYLES: Array<{
+  id: SportVisualStyle;
+  label: string;
+  tag: string;
+  desc: string;
+  patch: Partial<SportHighlightsConfig>;
+}> = [
+  {
+    id: "square_cinema",
+    label: "Carré Cinéma 1:1",
+    tag: "Viral 🔥",
+    desc: "1:1 net sur fond noir pur + outro signature (@avr / @cernboxing)",
+    patch: {
+      visualStyle: "square_cinema",
+      captionStyle: "none",
+      showPartBadge: false,
+      showNextPartCta: false,
+      progressBar: false,
+      titleOverlayMode: "hook_3s",
+    },
+  },
+  {
+    id: "dark_arena",
+    label: "Dark Arena 4:5",
+    tag: "Boxe / UFC",
+    desc: "Cadre 4:5 sur noir profond + contraste sombre ring (@thejab)",
+    patch: {
+      visualStyle: "dark_arena",
+      captionStyle: "none",
+      showPartBadge: false,
+      showNextPartCta: false,
+      progressBar: false,
+      titleOverlayMode: "hook_3s",
+    },
+  },
+  {
+    id: "vintage_film",
+    label: "Film Vintage 1:1",
+    tag: "Légende Foot",
+    desc: "1:1 grain cinéma chaud + signature dorée & outro (@visiioner)",
+    patch: {
+      visualStyle: "vintage_film",
+      captionStyle: "none",
+      showPartBadge: false,
+      showNextPartCta: false,
+      progressBar: false,
+      titleOverlayMode: "none",
+    },
+  },
+  {
+    id: "clean_9_16",
+    label: "Clean 9:16 Pur",
+    tag: "Plein écran",
+    desc: "9:16 plein écran net + titre blanc minimal sans encadré (@ab.ftbl)",
+    patch: {
+      visualStyle: "clean_9_16",
+      framingMode: "auto_9_16",
+      captionStyle: "none",
+      showPartBadge: false,
+      showNextPartCta: false,
+      progressBar: false,
+      titleOverlayMode: "hook_3s",
+    },
+  },
+  {
+    id: "broadcast_live",
+    label: "Broadcast TV",
+    tag: "Série 1/N",
+    desc: "Pastille BOXE/FOOT 1/N + sous-titres commentateurs + CTA",
+    patch: {
+      visualStyle: "broadcast_live",
+      framingMode: "blur_cinema",
+      captionStyle: "hormozi",
+      showPartBadge: true,
+      showNextPartCta: true,
+      progressBar: true,
+      titleOverlayMode: "full_video",
+    },
   },
 ];
 
@@ -569,20 +651,60 @@ export function SportHighlightsPanel({
         </div>
       </section>
 
-      {/* 3. Broadcast Sport Branding & Overlays */}
+      {/* 3. Format Visuel Viral Sport & Habillage */}
       <section className="studio-card space-y-4 rounded-3xl p-4 sm:p-5">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-pulse-cyan/15 text-pulse-cyan ring-1 ring-pulse-cyan/25">
-            <Sparkles className="h-4 w-4" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-pulse-cyan/15 text-pulse-cyan ring-1 ring-pulse-cyan/25">
+              <Sparkles className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                3. Format Visuel Viral Sport &amp; Signature
+              </h3>
+              <p className="text-[11px] text-zinc-400">
+                Entraîné sur 6 comptes viraux sport : 1:1 / 4:5 sur fond noir OLED sans bannière qui cache l&apos;action
+              </p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-sm font-bold text-white">
-              3. Habillage Broadcast Sport &amp; Rétention
-            </h3>
-            <p className="text-[11px] text-zinc-400">
-              Badge sport permanent ({badgePrefix} • 1/{config.partCount}), affiche du match &amp; appel à voir l&apos;action suivante
-            </p>
-          </div>
+          <span className="hidden rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300 sm:inline-block">
+            DNA Viral ✓
+          </span>
+        </div>
+
+        {/* 5 Viral Sport Visual Style Cards */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {SPORT_VISUAL_STYLES.map((vs) => {
+            const active = (config.visualStyle || "square_cinema") === vs.id;
+            return (
+              <button
+                key={vs.id}
+                type="button"
+                onClick={() => onChange({ ...config, ...vs.patch })}
+                className={`rounded-2xl border p-3 text-left transition active:scale-[0.99] ${
+                  active
+                    ? "border-amber-400/80 bg-gradient-to-br from-amber-500/20 via-black/45 to-pulse-pink/15 text-white shadow"
+                    : "border-white/10 bg-black/35 text-zinc-400 hover:border-white/25 hover:text-white"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <p className="text-xs font-black text-white">{vs.label}</p>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[9px] font-black ${
+                      active
+                        ? "bg-amber-400 text-black"
+                        : "bg-white/10 text-zinc-300"
+                    }`}
+                  >
+                    {vs.tag}
+                  </span>
+                </div>
+                <p className="mt-1 text-[10px] leading-snug text-zinc-400">
+                  {vs.desc}
+                </p>
+              </button>
+            );
+          })}
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

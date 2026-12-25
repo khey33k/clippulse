@@ -1258,6 +1258,9 @@ def run_sport_highlights_pipeline(
                 ),
             )
 
+            eff_sport_framing = (
+                "auto_9_16" if req.visual_style == "clean_9_16" else req.framing_mode
+            )
             _, _, final_dur = render_tiktok_clip(
                 source_video=src_for_render,
                 segments=r_segments,
@@ -1266,13 +1269,13 @@ def run_sport_highlights_pipeline(
                 output_mp4=out_mp4,
                 output_thumb=out_thumb,
                 caption_style=req.caption_style,
-                framing_mode=req.framing_mode,
+                framing_mode=eff_sport_framing,
                 pacing_speed=req.pacing_speed,
                 hook_text=ep["hook_text"],
                 add_hook_banner=req.title_overlay_mode != "none",
                 title_overlay_mode=req.title_overlay_mode,
                 watermark_text=req.watermark_text,
-                auto_zoom=req.framing_mode == "auto_9_16",
+                auto_zoom=eff_sport_framing == "auto_9_16" and req.visual_style not in ("square_cinema", "dark_arena", "vintage_film"),
                 enhance_audio=req.enhance_audio,
                 work_dir=job_work_dir,
                 music_preset=req.music_preset,
@@ -1294,6 +1297,7 @@ def run_sport_highlights_pipeline(
                 retention_bg_video=retention_bg_path,
                 series_badge_text=ep["part_badge"],
                 outro_cta_text=ep["outro_cta"],
+                sport_visual_style=req.visual_style,
             )
 
             if temp_slice_to_clean is not None:

@@ -42,6 +42,37 @@
         "Preserve original TV dialogue clarity by default (music_preset='none')",
         "Cut every part strictly at peak cliffhanger tension so Part k+1 resumes on the exact next word"
       ]
+    },
+    "sport_highlights": {
+      "reference_count": 6,
+      "benchmark_creators": ["@avr.2208", "@cernboxing", "@visiioner", "@ab.ftbl", "@thejab_427", "@soccer_12.3"],
+      "visual_styles": {
+        "square_cinema": "1:1 square (1080x1080) centered on pure #000000 black + crisp contrast/sharpen + minimal spaced signature + glowing black-screen brand outro",
+        "dark_arena": "4:5 tall frame (1080x1350) centered on pure #000000 black + moody dark arena boxing/UFC contrast grade",
+        "vintage_film": "1:1 square on pure #000000 black + warm desaturated football-legend vintage film curve + subtle grain + glowing golden spaced watermark & outro",
+        "clean_9_16": "Full-screen 9:16 crop + clean 1-line minimal white hook text with zero bulky box",
+        "broadcast_live": "Classic TV broadcast mode with live sport badge (BOXE/FOOT 1/N) and commentary subtitles"
+      },
+      "editorial_rules": [
+        "Zero bulky boxes or Hormozi subtitles covering fighters or the ball by default",
+        "Keep full ring/pitch action readable via 1:1 or 4:5 centered framing on pure #000000 black",
+        "End cinema highlights with a sleek glowing signature fade on pure black for account recall"
+      ]
+    },
+    "edit_core": {
+      "reference_count": 7,
+      "benchmark_creators": ["@diimebdl", "@pascramer291", "@maesdiscordofficiel", "@tnss.zzz", "@11.mzzr", "@maes.47omerta", "@sogvisual"],
+      "color_grades": {
+        "hdr_gloss": "Ultra-sharp Topaz-style glossy 4K HDR S-curve + rich saturation (1.32) + crisp micro-sharpening",
+        "bw_impact": "Alternating high-contrast monochrome B&W on beat-drop & odd impact cuts with glossy HDR color on even cuts",
+        "nostalgie_35mm": "Warm Kodak 35mm cinema S-curve + luma-only highlight halation + organic grain for title-free Réelle Vie Core"
+      },
+      "editorial_rules": [
+        "Open Hard/Omerta edits with an authentic interview quote + uppercase Georgia/NewYork serif subtitles with golden highlight",
+        "Slam a massive coral-red (#F45B5B) editorial serif/condensed drop title right onto the B&W beat-drop impact frame",
+        "Support pure title-free nostalgic cinema edits (show_title=False) for Réelle Vie / PNL atmosphere",
+        "Sign bottom-center with clean tracked editorial serif signature (@CLIP.RD54)"
+      ]
     }
   }
 }

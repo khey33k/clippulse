@@ -1371,6 +1371,7 @@ export async function startSportHighlightsJob(
           ? parseTimecodeToSeconds(config.startTimeInput)
           : 0,
       match_title: config.matchTitle.trim(),
+      visual_style: config.visualStyle || "square_cinema",
       caption_style: config.captionStyle,
       framing_mode: config.framingMode,
       pacing_speed: config.pacingSpeed,
