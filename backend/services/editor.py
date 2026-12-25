@@ -781,22 +781,33 @@ def _build_series_overlays_png(
             x1 = (1080 + tw) // 2 + pad_x
             y0 = 122
             y1 = y0 + th + pad_y * 2
-            # Drop shadow + dark obsidian pill + bright TikTok cyan/crimson accent border
+            # Drop shadow + dark obsidian pill + sport-adaptive broadcast accent border
+            if clean_b.startswith("FOOT"):
+                accent_rgba = (16, 185, 129, 255)  # Neon stadium emerald
+            elif clean_b.startswith(("BOXE", "MMA")):
+                accent_rgba = (245, 158, 11, 255)  # Championship fight gold
+            elif clean_b.startswith("NBA"):
+                accent_rgba = (249, 115, 22, 255)  # Hardwood orange
+            elif clean_b.startswith("SPORT"):
+                accent_rgba = (37, 244, 238, 255)  # Electric broadcast cyan
+            else:
+                accent_rgba = (254, 44, 85, 255)  # Reportage TikTok crimson
+
             draw.rounded_rectangle([x0, y0 + 5, x1, y1 + 5], radius=32, fill=(0, 0, 0, 170))
             draw.rounded_rectangle(
                 [x0, y0, x1, y1],
                 radius=32,
                 fill=(15, 16, 26, 238),
-                outline=(254, 44, 85, 255),
+                outline=accent_rgba,
                 width=4,
             )
-            # Small live recording dot on left of pill
+            # Small live broadcast dot on left of pill
             dot_r = 7
             dot_cx = x0 + 20
             dot_cy = (y0 + y1) // 2
             draw.ellipse(
                 [dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r],
-                fill=(254, 44, 85, 255),
+                fill=accent_rgba,
             )
             draw.text(
                 ((1080 - tw) // 2 - bb[0] + 6, y0 + pad_y - bb[1]),

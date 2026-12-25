@@ -29,11 +29,14 @@ import {
   SatisfyingConfig,
   ScheduledPost,
   SeriesJobConfig,
+  SportCategory,
+  SportHighlightsConfig,
   StorageStats,
   StoryGenerationConfig,
   StoryIdea,
   SubtitleLine,
   ViralSuggestion,
+  YesterdayHighlightItem,
 } from "@/types/clip";
 import { VIRAL_SUGGESTIONS } from "@/data/demoData";
 
@@ -1303,6 +1306,96 @@ export async function startReportageSeriesJob(
       extractErrorMessage(
         err,
         "Impossible de lancer le découpage en Série Reportage"
+      )
+    );
+  }
+  const data = await res.json();
+  return { jobId: data.job_id };
+}
+
+export async function fetchYesterdayHighlights(
+  sport: SportCategory = "all",
+  query = ""
+): Promise<{ referenceDate: string; items: YesterdayHighlightItem[] }> {
+  const params = new URLSearchParams({ sport });
+  if (query.trim()) params.set("query", query.trim());
+  const res = await apiFetch(
+    buildApiUrl(`/api/highlights/yesterday?${params.toString()}`)
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(
+      extractErrorMessage(err, `Erreur radar sport (${res.status})`)
+    );
+  }
+  const data = await res.json();
+  return {
+    referenceDate: String(data.reference_date || ""),
+    items: Array.isArray(data.items)
+      ? data.items.map((x: Record<string, any>) => ({
+          id: String(x.id || ""),
+          title: String(x.title || ""),
+          url: String(x.url || ""),
+          channel: String(x.channel || "YouTube"),
+          durationSec: Number(x.duration_sec ?? 0),
+          durationLabel: String(x.duration_label || "Résumé"),
+          views: Number(x.views ?? 0),
+          thumbnail: String(x.thumbnail || ""),
+          sport: (x.sport || "all") as SportCategory,
+          badge: String(x.badge || "SPORT"),
+          suggestedMatchTitle: String(x.suggested_match_title || ""),
+        }))
+      : [],
+  };
+}
+
+export async function startSportHighlightsJob(
+  config: SportHighlightsConfig
+): Promise<{ jobId: string }> {
+  const res = await apiFetch(buildApiUrl("/api/jobs/sport-highlights"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      youtube_url: config.youtubeUrl.trim(),
+      sport: config.sport,
+      part_count: config.partCount,
+      part_duration: config.partDuration,
+      selection_mode: config.selectionMode,
+      focus_moment: config.focusMoment.trim(),
+      start_time_sec:
+        config.selectionMode === "manual_start"
+          ? parseTimecodeToSeconds(config.startTimeInput)
+          : 0,
+      match_title: config.matchTitle.trim(),
+      caption_style: config.captionStyle,
+      framing_mode: config.framingMode,
+      pacing_speed: config.pacingSpeed,
+      title_overlay_mode: config.titleOverlayMode,
+      show_part_badge: config.showPartBadge,
+      show_next_part_cta: config.showNextPartCta,
+      watermark_text: config.watermarkText.trim(),
+      enhance_audio: config.enhanceAudio,
+      face_tracking: config.faceTracking,
+      active_speaker: config.activeSpeaker,
+      remove_silences: config.removeSilences,
+      use_whisper: config.useWhisper,
+      subtitle_emojis: config.subtitleEmojis,
+      progress_bar: config.progressBar,
+      follow_cta: config.followCta,
+      music_preset: config.musicPreset,
+      music_volume: config.musicVolume,
+      music_auto_duck: config.musicAutoDuck,
+      retention_bg: config.retentionBg,
+      retention_bg_url: config.retentionBgUrl.trim(),
+      auto_schedule: config.autoSchedule,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(
+      extractErrorMessage(
+        err,
+        "Impossible de lancer la génération Highlights Sport"
       )
     );
   }

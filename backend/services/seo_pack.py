@@ -22,6 +22,7 @@ _LOCK = threading.Lock()
 
 _MODE_KEYWORDS: Dict[str, List[str]] = {
     "reportage_series": ["reportage", "documentaire", "histoire vraie", "partie suivante"],
+    "sport_highlights": ["highlights", "résumé match", "combat boxe", "ko", "moment fort sport"],
     "edit_core": ["edit", "edit football", "velocity edit", "core"],
     "satisfying_ball": ["satisfaisant", "asmr", "anneaux", "balle satisfaisante"],
     "story_voiceover": ["histoire", "storytime", "mystère"],
@@ -75,6 +76,8 @@ def heuristic_seo_pack(clip: ClipModel) -> Dict[str, Any]:
     ]
     if clip.montage_mode == "reportage_series":
         comments[0] = "Tu veux la suite tout de suite ? Commente « SUITE » 👇"
+    elif clip.montage_mode == "sport_highlights":
+        comments[0] = "Note cette action sur 10 ! Qui méritait de gagner selon toi ? 👇🔥"
     elif clip.montage_mode == "satisfying_ball":
         comments[0] = "T'as reconnu le son avant le dernier anneau ? Écris le titre 👇"
     elif clip.montage_mode == "edit_core":

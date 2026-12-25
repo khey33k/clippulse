@@ -33,12 +33,20 @@ TikTokPostMode = Literal["inbox_draft", "direct_post"]
 MontageMode = Literal[
     "best_moments",
     "reportage_series",
+    "sport_highlights",
     "edit_core",
     "story_voiceover",
     "music_breakdown",
     "motion_2d",
     "satisfying_ball",
     "meme_pov",
+]
+SportCategory = Literal["boxing", "football", "mma", "basketball", "all"]
+HighlightSelectionMode = Literal[
+    "action_peaks",
+    "continuous_sequence",
+    "moment_focus",
+    "manual_start",
 ]
 MemeEffectStyle = Literal["drop_rage", "split_reaction", "flash_shake", "classic"]
 MemeTextPosition = Literal["center", "top", "bottom"]
@@ -261,6 +269,48 @@ class CreateReportageSeriesRequest(BaseModel):
     auto_broll: bool = False
     seamless_loop: bool = False
     progress_bar: bool = False
+    follow_cta: bool = False
+    music_preset: MusicPreset = "none"
+    music_volume: float = Field(default=0.14, ge=0.05, le=0.5)
+    music_auto_duck: bool = True
+    retention_bg: RetentionBgPreset = "none"
+    retention_bg_url: str = ""
+    auto_schedule: bool = False
+
+    @field_validator("youtube_url")
+    @classmethod
+    def _validate_youtube_url(cls, value: str) -> str:
+        return _check_youtube(value, required=True)
+
+    @field_validator("retention_bg_url")
+    @classmethod
+    def _validate_retention_bg_url(cls, value: str) -> str:
+        return _check_youtube(value, required=False)
+
+
+class CreateSportHighlightsRequest(BaseModel):
+    youtube_url: str
+    sport: SportCategory = "all"
+    part_count: int = Field(default=5, ge=2, le=10)
+    part_duration: int = Field(default=35, ge=15, le=90)
+    selection_mode: HighlightSelectionMode = "action_peaks"
+    focus_moment: str = ""
+    start_time_sec: float = Field(default=0.0, ge=0.0, le=21600.0)
+    match_title: str = ""
+    caption_style: CaptionStyle = "hormozi"
+    framing_mode: FramingMode = "blur_cinema"
+    pacing_speed: float = Field(default=1.0, ge=1.0, le=1.2)
+    title_overlay_mode: TitleOverlayMode = "full_video"
+    show_part_badge: bool = True
+    show_next_part_cta: bool = True
+    watermark_text: str = "@clip.rd"
+    enhance_audio: bool = True
+    face_tracking: bool = True
+    active_speaker: bool = False
+    remove_silences: bool = False
+    use_whisper: bool = False
+    subtitle_emojis: bool = True
+    progress_bar: bool = True
     follow_cta: bool = False
     music_preset: MusicPreset = "none"
     music_volume: float = Field(default=0.14, ge=0.05, le=0.5)

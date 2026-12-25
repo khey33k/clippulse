@@ -16,8 +16,10 @@ from models import (
     CreateReportageSeriesRequest,
     CreateSatisfyingJobRequest,
     CreateSeriesJobRequest,
+    CreateSportHighlightsRequest,
     CreateStoryJobRequest,
     JobResponse,
+    SportCategory,
 )
 from pipelines.story_pipelines import (
     run_meme_pov_pipeline,
@@ -31,9 +33,11 @@ from pipelines.video_pipelines import (
     run_edit_core_pipeline,
     run_music_breakdown_pipeline,
     run_reportage_series_pipeline,
+    run_sport_highlights_pipeline,
 )
 from services.meme_renderer import auto_find_meme_media, generate_meme_ideas
 from services.motion_explainer import generate_morale_ideas
+from services.sport_highlights import search_yesterday_sport_highlights
 from services.story_engine import generate_story_ideas
 from services.trends import discover_viral_videos
 
@@ -53,6 +57,15 @@ def get_story_ideas(category: str = Query(default="all")):
 @router.get("/api/meme/ideas")
 def get_meme_ideas(category: str = Query(default="all")):
     return {"ideas": generate_meme_ideas(category=category)}
+
+
+@router.get("/api/highlights/yesterday")
+def get_yesterday_sport_highlights(
+    sport: SportCategory = Query(default="all"),
+    query: str = Query(default=""),
+    limit: int = Query(default=8, ge=2, le=12),
+):
+    return search_yesterday_sport_highlights(sport=sport, query=query, limit=limit)
 
 
 @router.post("/api/meme/auto-media")
@@ -299,6 +312,31 @@ def create_reportage_series_job(req: CreateReportageSeriesRequest):
     )
     threading.Thread(
         target=run_reportage_series_pipeline, args=(job_id, req), daemon=True
+    ).start()
+    return {"job_id": job_id}
+
+
+@router.post("/api/jobs/sport-highlights")
+def create_sport_highlights_job(req: CreateSportHighlightsRequest):
+    if shutil.which("ffmpeg") is None or shutil.which("yt-dlp") is None:
+        raise HTTPException(
+            status_code=503,
+            detail="ffmpeg ou yt-dlp n'est pas installé sur le serveur backend.",
+        )
+
+    job_id = uuid.uuid4().hex[:12]
+    register_job(
+        job_id,
+        JobResponse(
+            job_id=job_id,
+            status="queued",
+            progress=5,
+            step_label=f"Initialisation Highlights Sport ({req.part_count} clips)...",
+            clips=[],
+        ),
+    )
+    threading.Thread(
+        target=run_sport_highlights_pipeline, args=(job_id, req), daemon=True
     ).start()
     return {"job_id": job_id}
 

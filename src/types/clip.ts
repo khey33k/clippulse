@@ -28,12 +28,66 @@ export type TikTokPostMode = "inbox_draft" | "direct_post";
 export type MontageMode =
   | "best_moments"
   | "reportage_series"
+  | "sport_highlights"
   | "edit_core"
   | "satisfying_ball"
   | "meme_pov"
   | "story_voiceover"
   | "music_breakdown"
   | "motion_2d";
+
+export type SportCategory = "boxing" | "football" | "mma" | "basketball" | "all";
+export type HighlightSelectionMode =
+  | "action_peaks"
+  | "continuous_sequence"
+  | "moment_focus"
+  | "manual_start";
+
+export interface YesterdayHighlightItem {
+  id: string;
+  title: string;
+  url: string;
+  channel: string;
+  durationSec: number;
+  durationLabel: string;
+  views: number;
+  thumbnail: string;
+  sport: SportCategory;
+  badge: string;
+  suggestedMatchTitle: string;
+}
+
+export interface SportHighlightsConfig {
+  youtubeUrl: string;
+  sport: SportCategory;
+  partCount: number;
+  partDuration: number;
+  selectionMode: HighlightSelectionMode;
+  focusMoment: string;
+  startTimeInput: string;
+  matchTitle: string;
+  captionStyle: CaptionStyle;
+  framingMode: FramingMode;
+  pacingSpeed: PacingSpeed;
+  titleOverlayMode: TitleOverlayMode;
+  showPartBadge: boolean;
+  showNextPartCta: boolean;
+  watermarkText: string;
+  enhanceAudio: boolean;
+  faceTracking: boolean;
+  activeSpeaker: boolean;
+  removeSilences: boolean;
+  useWhisper: boolean;
+  subtitleEmojis: boolean;
+  progressBar: boolean;
+  followCta: boolean;
+  musicPreset: MusicPreset;
+  musicVolume: number;
+  musicAutoDuck: boolean;
+  retentionBg: RetentionBgPreset;
+  retentionBgUrl: string;
+  autoSchedule: boolean;
+}
 
 export type MemeEffectStyle =
   | "drop_rage"

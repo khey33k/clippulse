@@ -155,6 +155,16 @@ def fetch_video_metadata(youtube_url: str) -> Dict:
         raise RuntimeError(
             _friendly_ytdlp_error(last_stderr, "Impossible de lire la vidéo YouTube")
         )
+    raw_chapters = data.get("chapters") or []
+    chapters = [
+        {
+            "title": str(ch.get("title") or "").strip(),
+            "start_time": float(ch.get("start_time") or 0.0),
+            "end_time": float(ch.get("end_time") or 0.0),
+        }
+        for ch in raw_chapters
+        if isinstance(ch, dict) and ch.get("end_time") is not None
+    ]
     return {
         "id": data.get("id") or extract_video_id(youtube_url),
         "title": data.get("title") or "Vidéo YouTube",
@@ -162,6 +172,8 @@ def fetch_video_metadata(youtube_url: str) -> Dict:
         "duration": float(data.get("duration") or 0),
         "thumbnail": data.get("thumbnail")
         or f"https://img.youtube.com/vi/{extract_video_id(youtube_url)}/hqdefault.jpg",
+        "chapters": chapters,
+        "upload_date": str(data.get("upload_date") or ""),
     }
 
 

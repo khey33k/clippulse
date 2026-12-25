@@ -60,6 +60,7 @@ DRIVE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{10,120}$")
 MODE_LABELS_FR: Dict[str, str] = {
     "best_moments": "Meilleurs Moments",
     "reportage_series": "Série Reportage",
+    "sport_highlights": "Highlights Sport",
     "edit_core": "Edit / Core",
     "satisfying_ball": "Balle Satisfaisante",
     "story_voiceover": "Histoire Voix-Off",
@@ -97,6 +98,8 @@ def extract_drive_folder_id(raw: str) -> str:
 def _default_first_comment(clip: ClipModel) -> str:
     if clip.montage_mode == "reportage_series":
         return "Tu veux la suite tout de suite ? Commente « SUITE » et abonne-toi pour ne pas rater la partie suivante 👇"
+    if clip.montage_mode == "sport_highlights":
+        return "Note cette action sur 10 ! Qui méritait vraiment de gagner selon toi ? 👇🔥"
     if clip.montage_mode == "satisfying_ball":
         return "T'as reconnu le son avant le dernier anneau ? Écris le titre en commentaire 👇"
     if clip.montage_mode == "edit_core":

@@ -58,6 +58,7 @@ const MODE_FILTER_PILLS: Array<{ id: "all" | MontageMode; label: string }> = [
   { id: "all", label: "Tous" },
   { id: "best_moments", label: "Meilleurs Moments" },
   { id: "reportage_series", label: "Série Reportage" },
+  { id: "sport_highlights", label: "Highlights Sport" },
   { id: "edit_core", label: "Edit / Core" },
   { id: "satisfying_ball", label: "Balle" },
   { id: "meme_pov", label: "Mème POV" },
@@ -186,6 +187,8 @@ export function ClipsView({
     const defaultStyle: CoverStyle =
       clip.montageMode === "reportage_series"
         ? "reportage"
+        : clip.montageMode === "sport_highlights"
+        ? "impact"
         : clip.montageMode === "edit_core"
         ? "foot_neon"
         : clip.montageMode === "satisfying_ball"
@@ -788,6 +791,11 @@ export function ClipsView({
                       {clip.montageMode === "reportage_series" && (
                         <span className="rounded-full bg-rose-500/25 px-2 py-0.5 text-[9px] font-bold text-rose-200">
                           Série Reportage
+                        </span>
+                      )}
+                      {clip.montageMode === "sport_highlights" && (
+                        <span className="whitespace-nowrap rounded-full bg-amber-500/25 px-2 py-0.5 text-[9px] font-bold text-amber-200">
+                          Highlights Sport 🥊
                         </span>
                       )}
                       {clip.montageMode === "satisfying_ball" && (

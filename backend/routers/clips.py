@@ -289,7 +289,7 @@ def edit_clip(clip_id: str, req: EditClipRequest):
             tmp_mp4 = edit_work_dir / f"{clip_id}.mp4"
             tmp_thumb = edit_work_dir / f"{clip_id}.jpg"
 
-            if clip.montage_mode not in ("best_moments", "reportage_series"):
+            if clip.montage_mode not in ("best_moments", "reportage_series", "sport_highlights"):
                 clean_master = CLIP_SOURCES_DIR / f"{clip_id}_clean.mp4"
                 has_clean = clean_master.exists() and is_complete_av_file(clean_master)
                 if has_clean:
@@ -426,6 +426,21 @@ def edit_clip(clip_id: str, req: EditClipRequest):
                             if p_i < p_n
                             else "FIN DE LA SÉRIE • ABONNE-TOI"
                         )
+                elif clip.montage_mode == "sport_highlights":
+                    sm = re.search(
+                        r"(boxe|foot|mma|nba|sport)\s+(\d+)\s*/\s*(\d+)",
+                        req.title or clip.title,
+                        re.I,
+                    )
+                    if sm:
+                        sp_tag = sm.group(1).upper()
+                        p_i, p_n = int(sm.group(2)), int(sm.group(3))
+                        series_badge = f"{sp_tag} • {p_i} / {p_n}"
+                        series_outro = (
+                            f"ACTION {p_i + 1} / {p_n} SUR LE PROFIL  ›"
+                            if p_i < p_n
+                            else "ABONNE-TOI • HIGHLIGHTS CHAQUE JOUR"
+                        )
 
                 _, _, new_duration = render_tiktok_clip(
                     source_video=source_video,
@@ -447,7 +462,7 @@ def edit_clip(clip_id: str, req: EditClipRequest):
                     music_preset=req.music_preset,
                     music_volume=req.music_volume,
                     music_auto_duck=req.music_auto_duck,
-                    add_sfx_hook=clip.montage_mode != "reportage_series",
+                    add_sfx_hook=clip.montage_mode not in ("reportage_series", "sport_highlights"),
                     clip_title=req.title,
                     emotion_score=clip.score_breakdown.emotion,
                     pacing_score=clip.score_breakdown.pacing,

@@ -35,6 +35,7 @@ interface LivePhonePreviewProps {
   reportagePartCount?: number;
   reportageShowPartBadge?: boolean;
   reportageShowNextCta?: boolean;
+  sportBadgePrefix?: string;
   showProgressBar?: boolean;
   showFollowCta?: boolean;
   memeConfig?: MemePovConfig;
@@ -60,6 +61,7 @@ export function LivePhonePreview({
   reportagePartCount = 5,
   reportageShowPartBadge = true,
   reportageShowNextCta = true,
+  sportBadgePrefix = "BOXE",
   showProgressBar = false,
   showFollowCta = false,
   memeConfig,
@@ -97,6 +99,8 @@ export function LivePhonePreview({
     ? `https://img.youtube.com/vi/${youtubeId}/hqdefault.jpg`
     : montageMode === "reportage_series"
     ? "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?w=720&auto=format&fit=crop&q=80"
+    : montageMode === "sport_highlights"
+    ? "https://images.unsplash.com/photo-1549719386-74dfcbf7dbed?w=720&auto=format&fit=crop&q=80"
     : montageMode === "story_voiceover"
     ? "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=720&auto=format&fit=crop&q=80"
     : montageMode === "music_breakdown"
@@ -107,6 +111,8 @@ export function LivePhonePreview({
     overrideTitle?.trim() ||
     (montageMode === "reportage_series"
       ? "INFILTRATION DANS UN RÉSEAU SECRET"
+      : montageMode === "sport_highlights"
+      ? "COMBAT DE LA VEILLE • LE KO CHOC"
       : montageMode === "edit_core"
       ? "la réelle vie de maes 🥀"
       : montageMode === "music_breakdown"
@@ -554,12 +560,30 @@ export function LivePhonePreview({
             </>
           )}
 
-          {montageMode === "satisfying_ball" || montageMode === "meme_pov" ? null : montageMode === "reportage_series" ? (
+          {montageMode === "satisfying_ball" || montageMode === "meme_pov" ? null : montageMode === "reportage_series" || montageMode === "sport_highlights" ? (
             <div className="absolute inset-x-4 top-10 z-20 flex flex-col items-center gap-1.5">
               {reportageShowPartBadge && (
-                <div className="flex items-center gap-1.5 rounded-full border border-pulse-pink bg-zinc-950/90 px-3 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-neonPink">
-                  <span className="h-1.5 w-1.5 rounded-full bg-pulse-pink" />
-                  PARTIE 1 / {reportagePartCount}
+                <div
+                  className={`flex items-center gap-1.5 rounded-full border bg-zinc-950/90 px-3 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ${
+                    montageMode === "sport_highlights"
+                      ? sportBadgePrefix === "FOOT"
+                        ? "border-emerald-400"
+                        : "border-amber-400"
+                      : "border-pulse-pink shadow-neonPink"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      montageMode === "sport_highlights"
+                        ? sportBadgePrefix === "FOOT"
+                          ? "bg-emerald-400"
+                          : "bg-amber-400"
+                        : "bg-pulse-pink"
+                    }`}
+                  />
+                  {montageMode === "sport_highlights"
+                    ? `${sportBadgePrefix} • 1 / ${reportagePartCount}`
+                    : `PARTIE 1 / ${reportagePartCount}`}
                 </div>
               )}
               {!hideTitle && (
@@ -620,15 +644,17 @@ export function LivePhonePreview({
             </div>
           )}
 
-          {montageMode === "reportage_series" && reportageShowNextCta && (
+          {(montageMode === "reportage_series" || montageMode === "sport_highlights") && reportageShowNextCta && (
             <div className="pointer-events-none absolute inset-x-0 bottom-[4.35rem] z-20 flex justify-center">
               <span className="rounded-full border border-pulse-cyan/80 bg-zinc-950/90 px-2.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-white shadow">
-                SUITE EN PARTIE 2 ›
+                {montageMode === "sport_highlights"
+                  ? `ACTION 2 / ${reportagePartCount} SUR LE PROFIL ›`
+                  : "SUITE EN PARTIE 2 ›"}
               </span>
             </div>
           )}
 
-          {showFollowCta && !(montageMode === "reportage_series" && reportageShowNextCta) && (
+          {showFollowCta && !((montageMode === "reportage_series" || montageMode === "sport_highlights") && reportageShowNextCta) && (
             <div className="pointer-events-none absolute inset-x-0 bottom-[4.35rem] z-20 flex justify-center">
               <span className="rounded-full border border-pulse-pink/80 bg-zinc-950/90 px-2.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-white shadow-neonPink">
                 ABONNE-TOI {(effectiveWatermark || "@clip.rd54").trim()} ›

@@ -55,7 +55,8 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
   const isSpecialMontage =
     Boolean(clip.montageMode) &&
     clip.montageMode !== "best_moments" &&
-    clip.montageMode !== "reportage_series";
+    clip.montageMode !== "reportage_series" &&
+    clip.montageMode !== "sport_highlights";
   const canRerenderVideo = !clip.isDemo;
   const [musicVolume] = useState(0.22);
   const [musicAutoDuck] = useState(true);

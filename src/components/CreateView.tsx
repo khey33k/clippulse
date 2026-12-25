@@ -13,6 +13,7 @@ import {
   Orbit,
   Scissors,
   Sparkles,
+  Trophy,
   Zap,
 } from "lucide-react";
 import { BatchSeriesPanel } from "@/components/BatchSeriesPanel";
@@ -25,6 +26,7 @@ import { MoraleStudioPanel } from "@/components/MoraleStudioPanel";
 import { MusicBreakdownPanel } from "@/components/MusicBreakdownPanel";
 import { ReportageSeriesPanel } from "@/components/ReportageSeriesPanel";
 import { SatisfyingStudioPanel } from "@/components/SatisfyingStudioPanel";
+import { SportHighlightsPanel } from "@/components/SportHighlightsPanel";
 import { StoryStudioPanel } from "@/components/StoryStudioPanel";
 import { CREATOR_PRESETS, extractYoutubeId } from "@/data/demoData";
 import {
@@ -38,6 +40,7 @@ import {
   ReportageSeriesConfig,
   SatisfyingConfig,
   SeriesJobConfig,
+  SportHighlightsConfig,
   StoryGenerationConfig,
 } from "@/types/clip";
 
@@ -48,6 +51,8 @@ interface CreateViewProps {
   onChangeConfig: (next: ClipGenerationConfig) => void;
   reportageConfig: ReportageSeriesConfig;
   onChangeReportageConfig: (next: ReportageSeriesConfig) => void;
+  sportHighlightsConfig: SportHighlightsConfig;
+  onChangeSportHighlightsConfig: (next: SportHighlightsConfig) => void;
   editCoreConfig: EditCoreConfig;
   onChangeEditCoreConfig: (next: EditCoreConfig) => void;
   satisfyingConfig: SatisfyingConfig;
@@ -85,6 +90,13 @@ const STUDIO_MODES = [
     subtitle: "Docu → Partie 1, 2, 3, 4, 5",
     icon: Layers,
     badge: "Série 1→5 🔥",
+  },
+  {
+    id: "sport_highlights" as const,
+    title: "Highlights Sport",
+    subtitle: "Boxe, Foot, MMA → Clips 1→5",
+    icon: Trophy,
+    badge: "Veille 🥊⚽",
   },
   {
     id: "edit_core" as const,
@@ -137,6 +149,8 @@ export function CreateView({
   onChangeConfig,
   reportageConfig,
   onChangeReportageConfig,
+  sportHighlightsConfig,
+  onChangeSportHighlightsConfig,
   editCoreConfig,
   onChangeEditCoreConfig,
   satisfyingConfig,
@@ -233,6 +247,24 @@ export function CreateView({
     (reportageConfig.arcMode !== "topic_focus" ||
       Boolean(reportageConfig.focusTopic.trim()));
 
+  const sportHighlightsReady =
+    Boolean(extractYoutubeId(sportHighlightsConfig.youtubeUrl)) &&
+    (sportHighlightsConfig.retentionBg !== "custom_url" ||
+      Boolean(extractYoutubeId(sportHighlightsConfig.retentionBgUrl))) &&
+    (sportHighlightsConfig.selectionMode !== "moment_focus" ||
+      Boolean(sportHighlightsConfig.focusMoment.trim()));
+
+  const sportBadgePrefix =
+    sportHighlightsConfig.sport === "boxing"
+      ? "BOXE"
+      : sportHighlightsConfig.sport === "football"
+      ? "FOOT"
+      : sportHighlightsConfig.sport === "mma"
+      ? "MMA"
+      : sportHighlightsConfig.sport === "basketball"
+      ? "NBA"
+      : "SPORT";
+
   const memeReady =
     Boolean(memeConfig.captionText.trim()) &&
     (memeConfig.autoFindMedia ||
@@ -247,6 +279,8 @@ export function CreateView({
       ? Boolean(youtubeId) && retentionUrlOk
       : montageMode === "reportage_series"
       ? reportageReady
+      : montageMode === "sport_highlights"
+      ? sportHighlightsReady
       : montageMode === "edit_core"
       ? editCoreReady
       : montageMode === "satisfying_ball"
@@ -264,6 +298,8 @@ export function CreateView({
       ? `Générer ${config.clipCount} clip${config.clipCount > 1 ? "s" : ""} Pour Toi`
       : montageMode === "reportage_series"
       ? `Découper en ${reportageConfig.partCount} Parties (1 → ${reportageConfig.partCount} • ~${reportageConfig.partDuration}s)`
+      : montageMode === "sport_highlights"
+      ? `Extraire ${sportHighlightsConfig.partCount} Highlights ${sportBadgePrefix} (1 → ${sportHighlightsConfig.partCount} • ~${sportHighlightsConfig.partDuration}s)`
       : montageMode === "edit_core"
       ? `Créer l'Edit / Core (${editCoreConfig.clipCount} plans • ~${editCoreConfig.targetDuration}s)`
       : montageMode === "satisfying_ball"
@@ -282,6 +318,8 @@ export function CreateView({
     overrideYoutubeUrl:
       montageMode === "reportage_series"
         ? reportageConfig.youtubeUrl
+        : montageMode === "sport_highlights"
+        ? sportHighlightsConfig.youtubeUrl
         : montageMode === "edit_core"
         ? editCorePrimaryUrl
         : montageMode === "music_breakdown"
@@ -294,6 +332,8 @@ export function CreateView({
     overrideTitle:
       montageMode === "reportage_series"
         ? reportageConfig.seriesTitle || undefined
+        : montageMode === "sport_highlights"
+        ? sportHighlightsConfig.matchTitle || undefined
         : montageMode === "edit_core"
         ? editCoreConfig.coreTitle || undefined
         : montageMode === "story_voiceover"
@@ -304,6 +344,8 @@ export function CreateView({
     overrideWatermark:
       montageMode === "reportage_series"
         ? reportageConfig.watermarkText
+        : montageMode === "sport_highlights"
+        ? sportHighlightsConfig.watermarkText
         : montageMode === "edit_core"
         ? editCoreConfig.watermarkText
         : montageMode === "satisfying_ball"
@@ -320,6 +362,8 @@ export function CreateView({
     overrideDuration:
       montageMode === "reportage_series"
         ? reportageConfig.partDuration
+        : montageMode === "sport_highlights"
+        ? sportHighlightsConfig.partDuration
         : montageMode === "edit_core"
         ? editCoreConfig.targetDuration
         : montageMode === "satisfying_ball"
@@ -334,28 +378,52 @@ export function CreateView({
         ? breakdownConfig.targetDuration
         : undefined,
     overrideFramingMode:
-      montageMode === "reportage_series" ? reportageConfig.framingMode : undefined,
+      montageMode === "reportage_series"
+        ? reportageConfig.framingMode
+        : montageMode === "sport_highlights"
+        ? sportHighlightsConfig.framingMode
+        : undefined,
     overrideCaptionStyle:
-      montageMode === "reportage_series" ? reportageConfig.captionStyle : undefined,
+      montageMode === "reportage_series"
+        ? reportageConfig.captionStyle
+        : montageMode === "sport_highlights"
+        ? sportHighlightsConfig.captionStyle
+        : undefined,
     hideTitle:
       (montageMode === "edit_core" && !editCoreConfig.showTitle) ||
       (montageMode === "reportage_series" &&
-        reportageConfig.titleOverlayMode === "none"),
+        reportageConfig.titleOverlayMode === "none") ||
+      (montageMode === "sport_highlights" &&
+        sportHighlightsConfig.titleOverlayMode === "none"),
     showCinemaBars: montageMode === "edit_core" && editCoreConfig.cinemaBars,
     satisfyingCount: satisfyingConfig.ringCount,
     satisfyingReveal: satisfyingConfig.revealText || "DEVINE LE SON ?",
-    reportagePartCount: reportageConfig.partCount,
-    reportageShowPartBadge: reportageConfig.showPartBadge,
-    reportageShowNextCta: reportageConfig.showNextPartCta,
+    reportagePartCount:
+      montageMode === "sport_highlights"
+        ? sportHighlightsConfig.partCount
+        : reportageConfig.partCount,
+    reportageShowPartBadge:
+      montageMode === "sport_highlights"
+        ? sportHighlightsConfig.showPartBadge
+        : reportageConfig.showPartBadge,
+    reportageShowNextCta:
+      montageMode === "sport_highlights"
+        ? sportHighlightsConfig.showNextPartCta
+        : reportageConfig.showNextPartCta,
+    sportBadgePrefix,
     showProgressBar:
       montageMode === "reportage_series"
         ? reportageConfig.progressBar
+        : montageMode === "sport_highlights"
+        ? sportHighlightsConfig.progressBar
         : montageMode === "best_moments"
         ? config.progressBar
         : false,
     showFollowCta:
       montageMode === "reportage_series"
         ? reportageConfig.followCta
+        : montageMode === "sport_highlights"
+        ? sportHighlightsConfig.followCta
         : montageMode === "best_moments"
         ? config.followCta
         : false,
@@ -589,6 +657,15 @@ export function CreateView({
             <ReportageSeriesPanel
               config={reportageConfig}
               onChange={onChangeReportageConfig}
+            />
+          )}
+
+          {montageMode === "sport_highlights" && (
+            <SportHighlightsPanel
+              config={sportHighlightsConfig}
+              onChange={onChangeSportHighlightsConfig}
+              isBackendOnline={isBackendOnline}
+              onNotify={onNotify}
             />
           )}
 

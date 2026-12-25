@@ -26,6 +26,7 @@ import {
   startReportageSeriesJob,
   startSatisfyingJob,
   startSeriesJob,
+  startSportHighlightsJob,
   startStoryJob,
 } from "@/lib/api";
 import {
@@ -44,6 +45,7 @@ import {
   ReportageSeriesConfig,
   SatisfyingConfig,
   SeriesJobConfig,
+  SportHighlightsConfig,
   StoryGenerationConfig,
 } from "@/types/clip";
 
@@ -227,6 +229,38 @@ const DEFAULT_REPORTAGE_CONFIG: ReportageSeriesConfig = {
   autoSchedule: false,
 };
 
+const DEFAULT_SPORT_HIGHLIGHTS_CONFIG: SportHighlightsConfig = {
+  youtubeUrl: "",
+  sport: "boxing",
+  partCount: 5,
+  partDuration: 35,
+  selectionMode: "action_peaks",
+  focusMoment: "",
+  startTimeInput: "05:00",
+  matchTitle: "",
+  captionStyle: "hormozi",
+  framingMode: "blur_cinema",
+  pacingSpeed: 1.0,
+  titleOverlayMode: "full_video",
+  showPartBadge: true,
+  showNextPartCta: true,
+  watermarkText: "@clip.rd54",
+  enhanceAudio: true,
+  faceTracking: true,
+  activeSpeaker: false,
+  removeSilences: false,
+  useWhisper: false,
+  subtitleEmojis: true,
+  progressBar: true,
+  followCta: false,
+  musicPreset: "none",
+  musicVolume: 0.14,
+  musicAutoDuck: true,
+  retentionBg: "none",
+  retentionBgUrl: "",
+  autoSchedule: false,
+};
+
 export default function App() {
   const [routePath, setRoutePath] = useState<string>(() =>
     window.location.pathname.replace(/\/+$/, "") || "/"
@@ -237,6 +271,8 @@ export default function App() {
   const [reportageConfig, setReportageConfig] = useState<ReportageSeriesConfig>(
     DEFAULT_REPORTAGE_CONFIG
   );
+  const [sportHighlightsConfig, setSportHighlightsConfig] =
+    useState<SportHighlightsConfig>(DEFAULT_SPORT_HIGHLIGHTS_CONFIG);
   const [editCoreConfig, setEditCoreConfig] = useState<EditCoreConfig>(
     DEFAULT_EDIT_CORE_CONFIG
   );
@@ -462,6 +498,54 @@ export default function App() {
           createdAt: new Date(nowMs + (n - idx) * 1000).toISOString(),
         };
       });
+    } else if (montageMode === "sport_highlights") {
+      const n = sportHighlightsConfig.partCount;
+      const d = sportHighlightsConfig.partDuration;
+      const spBadge =
+        sportHighlightsConfig.sport === "boxing"
+          ? "BOXE"
+          : sportHighlightsConfig.sport === "football"
+          ? "FOOT"
+          : sportHighlightsConfig.sport === "mma"
+          ? "MMA"
+          : sportHighlightsConfig.sport === "basketball"
+          ? "NBA"
+          : "SPORT";
+      const mTitle =
+        sportHighlightsConfig.matchTitle.trim().toUpperCase() ||
+        "COMBAT / MATCH DE LA VEILLE";
+      const demoBase = buildDemoClips({
+        ...config,
+        youtubeUrl: sportHighlightsConfig.youtubeUrl,
+        clipCount: 1,
+        minDuration: d,
+        maxDuration: d,
+        watermarkText: sportHighlightsConfig.watermarkText,
+      })[0];
+      const nowMs = Date.now();
+      generated = Array.from({ length: n }).map((_, idx) => {
+        const p = idx + 1;
+        return {
+          ...demoBase,
+          id: `demo-hl-${nowMs}-${p}`,
+          title: `${spBadge} ${p}/${n} — ${mTitle}`,
+          hookText: `${mTitle} • ACTION ${p}/${n}`,
+          startTime: 60 + idx * (d + 35),
+          endTime: 60 + idx * (d + 35) + d,
+          duration: d,
+          captionText:
+            p < n
+              ? `${spBadge} ${p}/${n} — ${mTitle} ! L'action ${p + 1}/${n} est sur le profil 👇🔥`
+              : `${spBadge} ${p}/${n} — ${mTitle} ! Note ce moment sur 10 en commentaire 👇`,
+          hashtags: [`#partie${p}`, `#${spBadge.toLowerCase()}`, "#highlights", "#pourtoi", "#fyp"],
+          framingMode: sportHighlightsConfig.framingMode,
+          captionStyle: sportHighlightsConfig.captionStyle,
+          musicPreset: sportHighlightsConfig.musicPreset,
+          titleOverlayMode: sportHighlightsConfig.titleOverlayMode,
+          montageMode: "sport_highlights",
+          createdAt: new Date(nowMs + (n - idx) * 1000).toISOString(),
+        };
+      });
     } else {
       const modeUrl =
         montageMode === "edit_core"
@@ -549,6 +633,8 @@ export default function App() {
       const { jobId } =
         activeMode === "reportage_series"
           ? await startReportageSeriesJob(reportageConfig)
+          : activeMode === "sport_highlights"
+          ? await startSportHighlightsJob(sportHighlightsConfig)
           : activeMode === "edit_core"
           ? await startEditCoreJob(editCoreConfig)
           : activeMode === "satisfying_ball"
@@ -578,14 +664,18 @@ export default function App() {
             setActiveJob(null);
             setActiveTab("clips");
             if (
-              activeMode === "reportage_series" &&
-              reportageConfig.autoSchedule
+              (activeMode === "reportage_series" &&
+                reportageConfig.autoSchedule) ||
+              (activeMode === "sport_highlights" &&
+                sportHighlightsConfig.autoSchedule)
             ) {
               void syncFromBackend();
             }
             showToast(
               activeMode === "reportage_series"
                 ? `Série Reportage prête : ${status.clips.length} parties (1 → ${status.clips.length}) !`
+                : activeMode === "sport_highlights"
+                ? `Highlights Sport prêts : ${status.clips.length} actions (1 → ${status.clips.length}) !`
                 : activeMode === "edit_core"
                 ? "Ton Edit / Core viral est prêt !"
                 : activeMode === "satisfying_ball"
@@ -904,6 +994,8 @@ export default function App() {
                 onChangeConfig={setConfig}
                 reportageConfig={reportageConfig}
                 onChangeReportageConfig={setReportageConfig}
+                sportHighlightsConfig={sportHighlightsConfig}
+                onChangeSportHighlightsConfig={setSportHighlightsConfig}
                 editCoreConfig={editCoreConfig}
                 onChangeEditCoreConfig={setEditCoreConfig}
                 satisfyingConfig={satisfyingConfig}
