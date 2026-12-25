@@ -329,6 +329,7 @@ export async function startMoraleJob(
       youtube_url: config.sourceMode === "url" ? config.youtubeUrl : "",
       target_duration: config.targetDuration,
       voice_key: config.voiceKey,
+      visual_style: config.visualStyle || "morale_cachee",
       music_preset: config.musicPreset,
       music_volume: config.musicVolume,
       music_auto_duck: config.musicAutoDuck,

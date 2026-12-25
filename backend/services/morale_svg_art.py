@@ -189,10 +189,15 @@ def _generate_single_scene_svg(
     topic: str,
     size: int,
     debug_dir: Optional[Path],
+    visual_style: str = "morale_cachee",
 ) -> Optional[Dict[str, np.ndarray]]:
     """
     Requests ONE raw standalone <svg>...</svg> directly from Gemini 2.5 Flash (NO JSON wrapping ->
     zero quote-escaping failures, full output token budget, 100% per-scene reliability!).
+    Adapts palette & drawing style to the chosen Morale 2D visual universe:
+    - morale_cachee: tactile Kurzgesagt x MoraleCachée shaded flat-2D vector art
+    - paper_mono: editorial charcoal ink (#18181D) on cream paper + single strategic gold/crimson accent
+    - neon_grid: luminous neon magenta/violet/cyan glowing silhouettes & wireframe on dark void
     """
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
     openai_key = os.getenv("OPENAI_API_KEY", "").strip()
@@ -200,32 +205,65 @@ def _generate_single_scene_svg(
     mood = str(sc.get("mood") or "cool").strip()
     idea = str(sc.get("art_prompt") or "").strip()
 
-    mood_accents = {
-        "cool": "electric cyan (#38BDF8), crisp white (#F8FAFC), ice blue (#93C5FD), violet (#A78BFA)",
-        "warm": "warm amber (#F59E0B), glowing orange (#FB923C), golden cream (#FEF08A), crisp white (#F8FAFC)",
-        "danger": "bright coral red (#FB7185), crimson (#F43F5E), glowing amber (#FBBF24), crisp white (#F8FAFC)",
-        "gold": "radiant gold (#FDE047), warm amber (#F59E0B), ivory white (#FFFBEB), emerald accent (#34D399)",
-    }.get(mood, "electric cyan (#38BDF8), radiant gold (#FDE047), crisp white (#F8FAFC)")
+    if visual_style == "paper_mono":
+        style_header = (
+            'Design ONE ultra-clean editorial monochrome ink-on-paper 2D vector SVG illustration '
+            '(style @moneyinmono / @silencecapital, viewBox="0 0 800 800") that LITERALLY depicts this exact scene.'
+        )
+        mood_accents = {
+            "cool": "crisp charcoal ink (#18181D), warm parchment highlights (#FAF7F0), slate gray (#4B5563), single gold accent (#D97706)",
+            "warm": "crisp charcoal ink (#18181D), warm ivory fills (#FFFDF8), single amber-gold pop (#D97706)",
+            "danger": "crisp charcoal ink (#18181D), ivory fills (#FAF7F0), single vivid crimson pop (#DC2626)",
+            "gold": "crisp charcoal ink (#18181D), ivory fills (#FFFBEB), single emerald (#059669) or gold (#D97706) pop",
+        }.get(mood, "crisp charcoal ink (#18181D), ivory fills (#FAF7F0), single gold accent (#D97706)")
+        contrast_rule = (
+            '2. **EDITORIAL INK ON CREAM PAPER**: Placed on a warm light cream paper background (#F4F0E8), so use '
+            'bold dark charcoal outlines (stroke="#18181D" stroke-width="5..8"), clean cream/white or soft gray interior '
+            'fills, and ONLY ONE vivid accent color for the key focal symbol (arrow, coin, flame, highlight)!'
+        )
+    elif visual_style == "neon_grid":
+        style_header = (
+            'Design ONE striking neon synthwave glowing 2D vector SVG illustration '
+            '(style @jay.story15, viewBox="0 0 800 800") that LITERALLY depicts this exact scene.'
+        )
+        mood_accents = "luminous neon magenta (#F43F9E), electric violet (#A855F7), hot pink (#EC4899), crisp neon white (#FFFFFF), cyan rim (#38BDF8)"
+        contrast_rule = (
+            '2. **LUMINOUS NEON ON OBSIDIAN VOID**: Placed on pure dark purple-black (#07040F), so EVERY shape MUST '
+            'glow brightly using neon violet/magenta fills, crisp white cores (#FFFFFF), and bright glowing outlines!'
+        )
+    else:
+        style_header = (
+            'Design ONE stunning, award-winning Kurzgesagt x MoraleCachée tactile flat-2D vector SVG illustration '
+            '(viewBox="0 0 800 800") that LITERALLY and UNMISTAKABLY depicts this exact scene.'
+        )
+        mood_accents = {
+            "cool": "electric cyan (#38BDF8), crisp white (#F8FAFC), warm slate (#94A3B8), coral red alert (#FF4B4B)",
+            "warm": "warm amber (#F59E0B), soft cream (#FEF3C7), crisp white (#F8FAFC), coral red accent (#FF4B4B)",
+            "danger": "bright coral red (#FF4B4B), crimson (#F43F5E), glowing amber (#FBBF24), crisp white (#F8FAFC)",
+            "gold": "radiant gold (#FDE047), warm amber (#F59E0B), ivory white (#FFFBEB), emerald accent (#34D399)",
+        }.get(mood, "electric cyan (#38BDF8), radiant gold (#FDE047), crisp white (#F8FAFC)")
+        contrast_rule = (
+            '2. **HIGH-CONTRAST TACTILE STUDIO COLORS (NEVER BLACK-ON-BLACK!)**: Placed on a rich studio backdrop, so EVERY '
+            'object and character MUST be tactile, smoothly shaded with <linearGradient>/<radialGradient> fills, clean off-white '
+            '(#F8FAFC) or vibrant colors, and crisp highlights so it reads effortlessly on an iPhone screen!'
+        )
 
     prompt = (
-        'Design ONE stunning, award-winning Kurzgesagt x MoraleCachée flat 2D vector SVG illustration '
-        '(viewBox="0 0 800 800") that LITERALLY and UNMISTAKABLY depicts this exact scene.\n\n'
+        f'{style_header}\n\n'
         f'TOPIC: "{topic}"\n'
         f'SCENE #{idx + 1} SPOKEN NARRATION: "{narration}"\n'
         f'VISUAL CONCEPT TO DRAW: "{idea}"\n'
-        f'MOOD PALETTE ACCENTS: {mood_accents}\n\n'
+        f'PALETTE: {mood_accents}\n\n'
         'STRICT RULES:\n'
         '1. **100% TRANSPARENT BACKGROUND**: NEVER draw a full-canvas background <rect>! Leave outer canvas transparent.\n'
-        '2. **HIGH-CONTRAST VIBRANT COLORS (NEVER BLACK-ON-BLACK!)**: Placed on a dark studio background, so EVERY '
-        'character and object MUST be bright, luminous and crystal clear on a smartphone! Use rich <linearGradient>/'
-        '<radialGradient> fills, crisp off-white (#F8FAFC) or vibrant accent clothing/props, and bright rim outlines.\n'
+        f'{contrast_rule}\n'
         '3. **LARGE HERO FRAMING**: Fill 75%-85% of the 800x800 canvas (centered around x=400, y=420) with 35-65 clean '
         'vector shapes so the metaphor reads in 0.5 seconds.\n'
         '4. **EXACT 3 LAYER GROUPS** (all gradients in <defs>):\n'
-        '   - <g id="bg">: soft glowing circular halos, stylized platform/horizon or subtle backdrop elements.\n'
+        '   - <g id="bg">: soft circular halo, stylized platform/horizon or subtle backdrop elements.\n'
         '   - <g id="subject">: main literal characters & key visual props (expressive geometric human figures, '
-        'marionette cross-bar & strings, glowing glass dome, campfire, cracked mirror, shields, pathways, etc.).\n'
-        '   - <g id="fx">: floating sparks, glowing particles, lightning arcs, flames, ripples, motion lines.\n'
+        'objects from the story, puzzle pieces, clocks, coins, doors, shields, pathways, etc.).\n'
+        '   - <g id="fx">: floating sparks, particles, motion lines, ripples, warning triangle or checkmark icons.\n'
         '5. **ZERO <text> OR <tspan>**: Pure visual storytelling — NO letters, NO words, NO numbers!\n'
         '6. Output ONLY raw valid SVG XML starting with <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800"> '
         'and ending with </svg>. No markdown fences, no commentary.'
@@ -283,6 +321,7 @@ def generate_layered_morale_svgs(
     topic: str,
     size: int = 800,
     debug_dir: Optional[Path] = None,
+    visual_style: str = "morale_cachee",
 ) -> Dict[str, Dict[str, np.ndarray]]:
     """
     Generates ALL bespoke 3-layer 2D animated vector illustrations for a Morale 2D video in parallel
@@ -296,7 +335,7 @@ def generate_layered_morale_svgs(
     result: Dict[str, Dict[str, np.ndarray]] = {}
     with ThreadPoolExecutor(max_workers=min(3, len(art_scenes))) as pool:
         futs = [
-            (akey, pool.submit(_generate_single_scene_svg, akey, idx, sc, topic, size, debug_dir))
+            (akey, pool.submit(_generate_single_scene_svg, akey, idx, sc, topic, size, debug_dir, visual_style))
             for (akey, idx, sc) in art_scenes
         ]
         for akey, fut in futs:

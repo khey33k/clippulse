@@ -41,26 +41,49 @@ const VOICES: Array<{ id: VoiceKey; name: string; desc: string }> = [
 const ANIMATION_STYLES: Array<{
   id: StoryAnimationStyle;
   name: string;
+  tag: string;
   desc: string;
 }> = [
   {
+    id: "cartoon_2d",
+    name: "Cartoon 2D Histoire",
+    tag: "Viral 🔥",
+    desc: "Personnage 2D récurrent contour noir (@curioclips / @1jour1histoire)",
+  },
+  {
+    id: "pixel_retro",
+    name: "Histoire Vraie Pixel",
+    tag: "N°01 🔴",
+    desc: "Pixel Art tramé rouge/noir + chrono & dossier (@pixels.stories.fr)",
+  },
+  {
+    id: "thriller_pov",
+    name: "Thriller POV Sombre",
+    tag: "Suspense",
+    desc: "Ambiance nuit + flash écran noir choc (@sixieme.sens / @dabydetsvet)",
+  },
+  {
     id: "ai_cinematic",
     name: "Cinéma IA & Plans HD",
-    desc: "Scènes uniques FLUX.1 + vrais plans cinéma HD (recommandé)",
+    tag: "35mm",
+    desc: "Scènes réalistes FLUX.1 + plans cinéma documentaires",
   },
   {
     id: "animated_character",
-    name: "3D Arcane / Spider-Verse IA",
-    desc: "Personnages 3D IA uniques + plans animés HD",
+    name: "3D Arcane / Spider-Verse",
+    tag: "3D",
+    desc: "Personnages 3D stylisés uniques scène par scène",
   },
   {
     id: "comic_dark",
     name: "BD / Manga Noir IA",
-    desc: "Illustrations graphic novel uniques par scène",
+    tag: "BD",
+    desc: "Illustrations graphic novel contrastées",
   },
   {
     id: "youtube_broll",
     name: "Plans Vidéo Source",
+    tag: "YouTube",
     desc: "Découpe la vidéo YouTube collée",
   },
 ];
@@ -358,10 +381,11 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
               ✓ 1 illustration IA dédiée toutes les ~5s collée à chaque phrase
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {ANIMATION_STYLES.map((st) => {
               const disabledBroll =
                 st.id === "youtube_broll" && config.sourceMode !== "url";
+              const active = config.animationStyle === st.id;
               return (
                 <button
                   key={st.id}
@@ -374,13 +398,24 @@ export function StoryStudioPanel({ config, onChange }: StoryStudioPanelProps) {
                   }
                   onClick={() => onChange({ ...config, animationStyle: st.id })}
                   className={`rounded-2xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-45 ${
-                    config.animationStyle === st.id
+                    active
                       ? "border-pulse-pink bg-pulse-pink/15 shadow-neonPink"
                       : "border-white/10 bg-black/35 hover:border-white/20"
                   }`}
                 >
-                  <p className="text-xs font-bold text-white">{st.name}</p>
-                  <p className="mt-0.5 text-[10px] text-zinc-400">{st.desc}</p>
+                  <div className="flex items-center justify-between gap-1.5">
+                    <p className="text-xs font-bold text-white">{st.name}</p>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[9px] font-black ${
+                        active
+                          ? "bg-pulse-pink text-white"
+                          : "bg-white/10 text-zinc-300"
+                      }`}
+                    >
+                      {st.tag}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[10px] leading-snug text-zinc-400">{st.desc}</p>
                 </button>
               );
             })}

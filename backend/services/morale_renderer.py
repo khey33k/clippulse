@@ -48,72 +48,131 @@ def lerp_rgb(c1: Tuple[int, int, int], c2: Tuple[int, int, int], t: float) -> Tu
 # Studio Backdrop Cache (Pre-baked Volumetric Spotlight + Depth Grid + Floor)
 # ---------------------------------------------------------------------------
 
-_BACKDROP_CACHE: Dict[Tuple[int, int, str], np.ndarray] = {}
+_BACKDROP_CACHE: Dict[Tuple[int, int, str, str], np.ndarray] = {}
 
 
-def get_studio_backdrop(w: int, h: int, mood: str) -> np.ndarray:
+def get_studio_backdrop(
+    w: int, h: int, mood: str, visual_style: str = "morale_cachee"
+) -> np.ndarray:
     """
-    Generates a lush Kurzgesagt / After-Effects studio backdrop (RGB uint8):
-    - Deep rich mood palette (cool midnight, warm amber, dramatic crimson, golden climax)
-    - Soft volumetric radial spotlight behind the hero subject
-    - Fading architectural grid (crisp near center, fades smoothly into vignette)
-    - Sleek 3D studio floor plane with subtle horizon highlight
+    Generates a studio-grade backdrop (RGB uint8) tailored to the 3 Pack-06 viral universes:
+    - morale_cachee (@moralecachee): warm tactile studio slate/tile surface + volumetric spotlight
+    - paper_mono (@moneyinmono / @silencecapital): warm tactile cream paper (#F4F0E8) + subtle fiber grain + drafting lines
+    - neon_grid (@jay.story15): deep obsidian void + true 3D perspective receding synthwave neon floor grid!
     """
-    key = (w, h, mood)
+    key = (w, h, mood, visual_style)
     if key in _BACKDROP_CACHE:
         return _BACKDROP_CACHE[key].copy()
 
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+
+    if visual_style == "paper_mono":
+        # Warm tactile cream/ivory editorial paper (@moneyinmono / @silencecapital)
+        nx = (xx - w * 0.5) / (w * 0.65)
+        ny = (yy - h * 0.45) / (h * 0.55)
+        dist2 = nx * nx + ny * ny
+        vign = np.clip(1.0 - dist2 * 0.085, 0.90, 1.0)
+        base_rgb = (245.0, 241.0, 232.0)
+        canvas = np.zeros((h, w, 3), dtype=np.float32)
+        for ch in range(3):
+            canvas[:, :, ch] = base_rgb[ch] * vign
+        # Deterministic organic fine paper grain
+        rng = np.random.default_rng(42)
+        grain = rng.normal(0.0, 2.3, size=(h, w, 1)).astype(np.float32)
+        canvas += grain
+        # Ultra-delicate editorial drafting grid
+        step = max(64, w // 10)
+        grid_m = np.zeros((h, w), dtype=np.float32)
+        grid_m[:, ::step] = 1.0
+        grid_m[::step, :] = 1.0
+        canvas = canvas * (1.0 - grid_m[:, :, None] * 0.045) + 185.0 * (grid_m[:, :, None] * 0.045)
+        # Clean minimalist ink horizon line at floor_y (71.5%)
+        floor_y = int(h * 0.715)
+        margin_x = int(w * 0.12)
+        canvas[floor_y : floor_y + 2, margin_x : w - margin_x, :] = 42.0
+        out = np.clip(canvas, 0, 255).astype(np.uint8)
+        _BACKDROP_CACHE[key] = out
+        return out.copy()
+
+    if visual_style == "neon_grid":
+        # Obsidian void + true 3D perspective synthwave glowing neon floor grid (@jay.story15)
+        canvas = np.zeros((h, w, 3), dtype=np.float32)
+        horizon_y = int(h * 0.69)
+        # Deep purple-black sky gradient with glowing horizon aura
+        sky_g = np.exp(-((yy - horizon_y) / (h * 0.22)) ** 2) * np.exp(-((xx - w * 0.5) / (w * 0.62)) ** 2)
+        canvas[:, :, 0] = 8.0 + sky_g * 78.0
+        canvas[:, :, 1] = 4.0 + sky_g * 14.0
+        canvas[:, :, 2] = 16.0 + sky_g * 98.0
+        out = np.clip(canvas, 0, 255).astype(np.uint8)
+        # True 3D perspective floor grid lines below horizon_y
+        vp_x, vp_y = w // 2, horizon_y
+        grid_layer = np.zeros_like(out)
+        # Perspective radiating lines
+        for i in range(-9, 10):
+            bx = int(vp_x + i * (w * 0.24))
+            cv2.line(grid_layer, (vp_x, vp_y), (bx, h), (195, 58, 225), max(1, w // 540), cv2.LINE_AA)
+        # Exponentially spaced receding horizontal bars
+        for k in range(1, 13):
+            frac = (k / 12.0) ** 2.25
+            gy = int(horizon_y + frac * (h - horizon_y))
+            cv2.line(grid_layer, (0, gy), (w, gy), (168, 56, 240), max(1, w // 540), cv2.LINE_AA)
+        # Luminous horizon bar
+        cv2.line(grid_layer, (0, horizon_y), (w, horizon_y), (245, 110, 255), max(2, w // 360), cv2.LINE_AA)
+        # Soft optical bloom on grid lines
+        glow_grid = cv2.GaussianBlur(grid_layer, (0, 0), sigmaX=max(3.0, w * 0.008))
+        out = np.clip(out.astype(np.float32) + grid_layer.astype(np.float32) * 0.65 + glow_grid.astype(np.float32) * 0.85, 0, 255).astype(np.uint8)
+        _BACKDROP_CACHE[key] = out
+        return out.copy()
+
+    # Default: morale_cachee (@moralecachee tactile studio look with rich mood lighting!)
     palettes = {
-        "cool": ((16, 20, 32), (34, 48, 72), (62, 168, 220), (26, 31, 46)),
-        "warm": ((24, 18, 22), (56, 36, 30), (240, 152, 68), (38, 26, 26)),
-        "danger": ((24, 12, 16), (68, 20, 24), (235, 58, 68), (38, 17, 20)),
-        "gold": ((20, 18, 14), (58, 46, 24), (250, 204, 72), (34, 29, 20)),
+        "cool": ((18, 22, 34), (38, 52, 76), (62, 168, 220), (28, 33, 48)),
+        "warm": ((34, 24, 18), (74, 52, 34), (242, 162, 74), (48, 34, 24)),
+        "danger": ((24, 12, 16), (68, 20, 24), (248, 72, 78), (38, 17, 20)),
+        "gold": ((22, 19, 14), (62, 48, 26), (250, 204, 72), (36, 30, 20)),
     }
     base_c, spot_c, accent_c, floor_c = palettes.get(mood, palettes["cool"])
 
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     nx = (xx - w * 0.5) / (w * 0.62)
-    ny = (yy - h * 0.52) / (h * 0.42)
+    ny = (yy - h * 0.44) / (h * 0.42)
     dist2 = nx * nx + ny * ny
 
     # Radial studio spotlight + corner vignette
-    spot = np.exp(-dist2 * 1.45)
-    vign = np.clip(1.0 - dist2 * 0.24, 0.48, 1.0)
+    spot = np.exp(-dist2 * 1.40)
+    vign = np.clip(1.0 - dist2 * 0.24, 0.46, 1.0)
 
     canvas = np.zeros((h, w, 3), dtype=np.float32)
     for ch in range(3):
         val = (base_c[ch] * (1.0 - spot) + spot_c[ch] * spot) * vign
-        # Subtle atmospheric rim glow in center
-        val += accent_c[ch] * (np.exp(-dist2 * 3.8) * 0.14)
+        val += accent_c[ch] * (np.exp(-dist2 * 3.6) * 0.14)
         canvas[:, :, ch] = val
 
-    # Fading architectural technical grid
-    step = max(56, w // 11)
+    # Tactile studio architectural tiles (subtle @moralecachee feel)
+    step = max(72, w // 9)
     grid_mask = np.zeros((h, w), dtype=np.float32)
     grid_mask[:, ::step] = 1.0
     grid_mask[::step, :] = 1.0
-    grid_alpha = np.clip(spot * 0.95 + 0.18, 0.0, 1.0) * 0.12
+    grid_alpha = np.clip(spot * 0.90 + 0.16, 0.0, 1.0) * 0.11
     for ch in range(3):
         canvas[:, :, ch] = canvas[:, :, ch] * (1.0 - grid_mask * grid_alpha) + (
-            min(255.0, accent_c[ch] * 0.55 + 145.0)
+            min(255.0, accent_c[ch] * 0.50 + 140.0)
         ) * (grid_mask * grid_alpha)
 
-    # Studio floor plane with horizon glow line
-    floor_y = int(h * 0.785)
+    # Studio floor plane positioned cleanly above the bottom smoked-glass caption band
+    floor_y = int(h * 0.715)
     fy_grad = np.clip((yy[floor_y:, :] - floor_y) / max(1.0, h - floor_y), 0.0, 1.0)
     for ch in range(3):
         canvas[floor_y:, :, ch] = (
-            floor_c[ch] * (1.0 - fy_grad * 0.45)
+            floor_c[ch] * (1.0 - fy_grad * 0.55)
             + accent_c[ch] * (np.exp(-((xx[floor_y:, :] - w * 0.5) / (w * 0.42)) ** 2) * 0.10 * (1.0 - fy_grad))
         )
 
-    # Crisp luminous horizon line
-    for dy, alpha in ((-1, 0.22), (0, 0.55), (1, 0.28), (2, 0.12)):
+    for dy, alpha in ((-1, 0.20), (0, 0.50), (1, 0.25)):
         ry = floor_y + dy
         if 0 <= ry < h:
             hl = np.exp(-((xx[ry, :] - w * 0.5) / (w * 0.48)) ** 2) * alpha
             for ch in range(3):
-                canvas[ry, :, ch] = canvas[ry, :, ch] * (1.0 - hl) + min(255.0, accent_c[ch] * 0.7 + 120.0) * hl
+                canvas[ry, :, ch] = canvas[ry, :, ch] * (1.0 - hl) + min(255.0, accent_c[ch] * 0.65 + 115.0) * hl
 
     out = np.clip(canvas, 0, 255).astype(np.uint8)
     _BACKDROP_CACHE[key] = out
@@ -252,7 +311,25 @@ def _draw_rounded_rect_aa(
         cv2.addWeighted(overlay, alpha, roi, 1.0 - alpha, 0, roi)
 
 
-def _draw_ambient_particles(img: np.ndarray, w: int, h: int, t: float, mood: str) -> None:
+def _draw_ambient_particles(
+    img: np.ndarray, w: int, h: int, t: float, mood: str, visual_style: str = "morale_cachee"
+) -> None:
+    if visual_style == "paper_mono":
+        col = (190, 150, 72) if mood in ("warm", "gold") else (120, 118, 114)
+        for i in range(10):
+            seed = i * 2.13
+            px = int(((math.sin(seed * 1.9 + t * 0.2) * 0.44 + 0.5) * w) % w)
+            py = int((h * 0.70 - ((t * (12 + (i % 4) * 5) + i * 113) % (h * 0.56))))
+            _blend_circle(img, px, py, 2 + (i % 2), col, 0.18)
+        return
+    if visual_style == "neon_grid":
+        for i in range(20):
+            seed = i * 1.731
+            px = int(((math.sin(seed * 2.1 + t * 0.32) * 0.46 + 0.5) * w) % w)
+            py = int((h * 0.74 - ((t * (24 + (i % 5) * 9) + i * 97) % (h * 0.62))))
+            col = (244, 63, 158) if i % 2 == 0 else (168, 85, 247)
+            _blend_circle(img, px, py, 2 + (i % 3), col, 0.34)
+        return
     cols = {
         "cool": (120, 210, 255),
         "warm": (255, 195, 115),
@@ -263,7 +340,7 @@ def _draw_ambient_particles(img: np.ndarray, w: int, h: int, t: float, mood: str
     for i in range(18):
         seed = i * 1.731
         px = int(((math.sin(seed * 2.1 + t * 0.25) * 0.45 + 0.5) * w) % w)
-        py = int((h * 0.85 - ((t * (18 + (i % 5) * 7) + i * 97) % (h * 0.70))))
+        py = int((h * 0.72 - ((t * (18 + (i % 5) * 7) + i * 97) % (h * 0.58))))
         r = 2 + (i % 3)
         a = 0.14 + 0.16 * (0.5 + 0.5 * math.sin(t * 2.2 + i))
         _blend_circle(img, px, py, r, col, a)
@@ -661,10 +738,11 @@ def render_morale_scene_frame(
     active_caption: str,
     watermark: str,
     art_cache: Optional[Dict[str, Any]] = None,
+    visual_style: str = "morale_cachee",
 ) -> np.ndarray:
     """
     Renders a single 1080x1920 studio-grade 2D motion-graphics frame (RGB uint8)
-    using OpenCV anti-aliased geometry + volumetric lighting + Pillow crisp typography.
+    supporting all 3 Pack-06 viral universes (morale_cachee, paper_mono, neon_grid)!
     """
     s = scale
     vtype = str(scene.get("visual_type") or "energy_gauge")
@@ -680,10 +758,11 @@ def render_morale_scene_frame(
     pills = [str(x).upper()[:24] for x in (scene.get("pills") or []) if str(x).strip()]
     hi_words = list(scene.get("highlight_words") or [])
 
-    img = get_studio_backdrop(w, h, mood)
-    _draw_ambient_particles(img, w, h, abs_t, mood)
+    img = get_studio_backdrop(w, h, mood, visual_style=visual_style)
+    _draw_ambient_particles(img, w, h, abs_t, mood, visual_style=visual_style)
 
-    floor_y = int(h * 0.785)
+    # Clear unobstructed hero stage: floor_y sits cleanly above bottom captions in morale_cachee / paper_mono!
+    floor_y = int(h * (0.755 if visual_style == "neon_grid" else 0.715))
     cx = w // 2
     ep = ease_out_cubic(p)
 
@@ -1511,24 +1590,119 @@ def render_morale_scene_frame(
         draw_studio_character(img, ch_x, floor_y, s * 1.05, abs_t, 1, "walk")
 
     # =========================================================================
+    # 22b. ROBOT PERFECTION (@moralecachee mo_06: Square vs Round Robot Top-Down!)
+    # =========================================================================
+    elif vtype == "robot_perfection":
+        stage_y = int(h * 0.43)
+        # Clean top-down studio wood/tile room frame
+        room_w, room_h = int(w * 0.78), int(h * 0.46)
+        rx0, ry0 = cx - room_w // 2, stage_y - room_h // 2
+        _draw_soft_shadow(img, cx, ry0 + room_h + int(12 * s), int(room_w * 0.46), int(22 * s), 0.35)
+        room_bg = (212, 178, 134) if phase != "blocked" else (218, 222, 226)
+        _draw_rounded_rect_aa(img, rx0, ry0, rx0 + room_w, ry0 + room_h, int(26 * s), room_bg, 0.96, (72, 62, 52), 4)
+        # Tactile floor planks / tiles inside room
+        plank_step = int(92 * s)
+        for px in range(rx0 + plank_step, rx0 + room_w, plank_step):
+            cv2.line(img, (px, ry0 + 4), (px, ry0 + room_h - 4), (165, 132, 92) if phase != "blocked" else (182, 186, 192), 2, cv2.LINE_AA)
+
+        if phase == "round":
+            # Round matte-black vacuum gliding effortlessly in smooth spiral circles
+            ang = p * math.pi * 2.2
+            rad_orbit = int(118 * s)
+            rbx = int(cx + math.cos(ang) * rad_orbit)
+            rby = int(stage_y + math.sin(ang) * rad_orbit * 0.75)
+            # Swept circular trail rings
+            for tr in (int(180 * s), int(140 * s), int(100 * s)):
+                cv2.circle(img, (cx, stage_y), tr, (238, 222, 188), max(2, int(4 * s)), cv2.LINE_AA)
+            _draw_soft_shadow(img, rbx, rby + int(10 * s), int(84 * s), int(78 * s), 0.35)
+            cv2.circle(img, (rbx, rby), int(82 * s), (36, 40, 48), -1, cv2.LINE_AA)
+            cv2.circle(img, (rbx, rby), int(82 * s), (82, 88, 102), 3, cv2.LINE_AA)
+            cv2.circle(img, (rbx, rby - int(14 * s)), int(22 * s), (22, 24, 30), -1, cv2.LINE_AA)
+            cv2.circle(img, (rbx, rby + int(22 * s)), int(16 * s), (52, 211, 153), max(3, int(4 * s)), cv2.LINE_AA)
+        else:
+            # Square glossy white robot (reaches corner cleanly OR gets wedged in corridor!)
+            stuck = phase == "blocked"
+            r_sz = int(152 * s)
+            if stuck:
+                wobble = math.sin(abs_t * 14.0) * 4.0
+                rbx = cx + int(wobble * s)
+                rby = stage_y
+                # Corridor walls squeezing robot
+                _draw_rounded_rect_aa(img, rx0, ry0, rx0 + int(155 * s), ry0 + room_h, 0, (130, 134, 142), 0.92)
+                _draw_rounded_rect_aa(img, rx0 + room_w - int(155 * s), ry0, rx0 + room_w, ry0 + room_h, 0, (130, 134, 142), 0.92)
+                # Red warning triangle above!
+                tri = np.array([(cx, ry0 + int(36 * s)), (cx - int(44 * s), ry0 + int(112 * s)), (cx + int(44 * s), ry0 + int(112 * s))], dtype=np.int32)
+                cv2.fillPoly(img, [tri], (244, 63, 94), cv2.LINE_AA)
+                text_ops.append((cx, ry0 + int(62 * s), "!", "badge", (255, 255, 255), "center", 0))
+                led_col = (244, 63, 94)
+            else:
+                rbx = int(lerp(cx, rx0 + r_sz // 2 + int(18 * s), ease_out_cubic(p)))
+                rby = int(lerp(stage_y + int(70 * s), ry0 + r_sz // 2 + int(18 * s), ease_out_cubic(p)))
+                led_col = (56, 189, 248)
+            _draw_soft_shadow(img, rbx, rby + int(10 * s), r_sz // 2, r_sz // 2, 0.30)
+            _draw_rounded_rect_aa(img, rbx - r_sz // 2, rby - r_sz // 2, rbx + r_sz // 2, rby + r_sz // 2, int(24 * s), (242, 244, 248), 1.0, (160, 168, 180), 3)
+            cv2.circle(img, (rbx, rby - int(18 * s)), int(20 * s), (26, 28, 36), -1, cv2.LINE_AA)
+            cv2.circle(img, (rbx, rby + int(24 * s)), int(16 * s), led_col, max(3, int(4 * s)), cv2.LINE_AA)
+
+    # =========================================================================
+    # 22c. BULLET WATER / NEON WALL (@jay.story15 mo_07: Neon Wall + STOP Sign!)
+    # =========================================================================
+    elif vtype == "bullet_water":
+        if phase == "stop":
+            # Giant glowing neon STOP octagon on dark synthwave stage!
+            oct_cy = int(h * 0.50)
+            oct_r = int(220 * s * (0.94 + 0.06 * math.sin(abs_t * 5.0)))
+            _draw_glow(img, cx, oct_cy, int(300 * s), (244, 63, 158), 0.65)
+            oct_pts = [
+                (int(cx + math.cos(math.radians(22.5 + k * 45)) * oct_r), int(oct_cy + math.sin(math.radians(22.5 + k * 45)) * oct_r))
+                for k in range(8)
+            ]
+            cv2.fillPoly(img, [np.array(oct_pts, dtype=np.int32)], (236, 72, 153), cv2.LINE_AA)
+            cv2.polylines(img, [np.array(oct_pts, dtype=np.int32)], True, (255, 240, 250), max(5, int(10 * s)), cv2.LINE_AA)
+            text_ops.append((cx, oct_cy - int(42 * s), "STOP", "big", (255, 255, 255), "center", 0))
+        else:
+            # Neon glowing brick barrier + luminous silhouette pushing against resistance!
+            wx0, wy0 = int(w * 0.52), int(h * 0.28)
+            wx1, wy1 = int(w * 0.88), floor_y
+            _draw_glow(img, (wx0 + wx1) // 2, (wy0 + wy1) // 2, int(250 * s), (192, 38, 211), 0.45)
+            _draw_rounded_rect_aa(img, wx0, wy0, wx1, wy1, int(8 * s), (26, 10, 48), 0.92, (236, 72, 153), max(3, int(6 * s)))
+            row_h = int(46 * s)
+            for r_i, by in enumerate(range(wy0 + row_h, wy1, row_h)):
+                cv2.line(img, (wx0 + 4, by), (wx1 - 4, by), (168, 85, 247), 2, cv2.LINE_AA)
+                off = int(38 * s) if r_i % 2 == 0 else 0
+                for bx in range(wx0 + off + int(56 * s), wx1 - 8, int(92 * s)):
+                    cv2.line(img, (bx, by - row_h), (bx, by), (168, 85, 247), 2, cv2.LINE_AA)
+            ch_x = int(lerp(w * 0.24, wx0 - int(66 * s), ease_out_cubic(p)))
+            _draw_glow(img, ch_x, floor_y - int(150 * s), int(145 * s), (139, 92, 246), 0.55)
+            draw_studio_character(img, ch_x, floor_y, s * 1.15, abs_t, 1, "carrying", tint=(168, 120, 255), accent=(244, 63, 158))
+
+    # =========================================================================
     # 23. BESPOKE AI VECTOR ILLUSTRATION SCENE ("ai_story_art" — ANY Custom Story!)
     # =========================================================================
     else:
         art_key = str(scene.get("_art_key") or "")
         art_entry = art_cache.get(art_key) if (art_cache and art_key) else None
-        accent_border = (
-            (253, 224, 71)
-            if mood == "gold"
-            else ((244, 63, 94) if mood == "danger" else ((251, 146, 60) if mood == "warm" else (56, 189, 248)))
-        )
+        if visual_style == "paper_mono":
+            accent_border = (217, 119, 6) if mood in ("warm", "gold") else ((220, 38, 38) if mood == "danger" else (24, 24, 29))
+        elif visual_style == "neon_grid":
+            accent_border = (244, 63, 158) if mood in ("danger", "warm") else (168, 85, 247)
+        else:
+            accent_border = (
+                (253, 224, 71)
+                if mood == "gold"
+                else ((255, 75, 75) if mood == "danger" else ((251, 146, 60) if mood == "warm" else (56, 189, 248)))
+            )
 
         if isinstance(art_entry, dict) and art_entry:
-            # TRUE 30 FPS MULTI-LAYER TRANSPARENT 2D MOTION GRAPHICS ON OUR 3D STUDIO STAGE!
-            stage_cy = int(h * 0.545)
-            base_sz = float(min(w * 0.90, h * 0.50))
+            # TRUE 30 FPS MULTI-LAYER TRANSPARENT 2D MOTION GRAPHICS ON OUR STUDIO STAGE!
+            stage_cy = int(h * (0.50 if visual_style == "neon_grid" else 0.42))
+            base_sz = float(min(w * 0.90, h * 0.48))
             intro = ease_out_cubic(clamp01(p / 0.22))
-            _draw_soft_shadow(img, cx, floor_y + int(6 * s), int(base_sz * 0.36 * (0.7 + 0.3 * intro)), int(22 * s), 0.45)
-            _draw_glow(img, cx, stage_cy, int(base_sz * 0.56), accent_border, 0.32 + 0.08 * math.sin(abs_t * 2.5))
+            if visual_style != "paper_mono":
+                _draw_soft_shadow(img, cx, floor_y + int(6 * s), int(base_sz * 0.34 * (0.7 + 0.3 * intro)), int(20 * s), 0.40)
+                _draw_glow(img, cx, stage_cy, int(base_sz * 0.52), accent_border, 0.30 + 0.08 * math.sin(abs_t * 2.5))
+            else:
+                _blend_ellipse(img, cx, floor_y + int(4 * s), int(base_sz * 0.28 * intro), int(12 * s), (195, 190, 180), 0.45)
 
             if "bg" in art_entry:
                 bg_sz = base_sz * lerp(0.90, 1.06, p)
@@ -1537,8 +1711,8 @@ def render_morale_scene_frame(
 
             if "subject" in art_entry:
                 subj_sz = base_sz * lerp(0.94, 1.07, p) * lerp(0.90, 1.0, intro)
-                subj_dy = lerp(42.0 * s, 0.0, intro) + math.sin(abs_t * 2.6) * 7.5 * s
-                subj_dx = math.sin(abs_t * 1.35) * 6.0 * s
+                subj_dy = lerp(38.0 * s, 0.0, intro) + math.sin(abs_t * 2.6) * 7.0 * s
+                subj_dx = math.sin(abs_t * 1.35) * 5.5 * s
                 subj_rot = math.sin(abs_t * 1.6) * 1.2
                 _composite_rgba_layer(
                     img,
@@ -1555,18 +1729,19 @@ def render_morale_scene_frame(
             if "fx" in art_entry:
                 fx_intro = ease_out_cubic(clamp01((p - 0.06) / 0.24))
                 fx_sz = base_sz * (0.96 + 0.08 * math.sin(abs_t * 4.8)) * lerp(0.92, 1.06, p)
-                fx_dy = -math.sin(p * math.pi) * 18.0 * s + math.cos(abs_t * 4.2) * 6.0 * s
+                fx_dy = -math.sin(p * math.pi) * 16.0 * s + math.cos(abs_t * 4.2) * 5.5 * s
                 fx_dx = math.cos(abs_t * 2.4) * 5.0 * s
                 fx_alpha = clamp01((0.72 + 0.28 * abs(math.sin(abs_t * 3.8))) * fx_intro)
                 _composite_rgba_layer(img, art_entry["fx"], cx, stage_cy, fx_sz, dx=fx_dx, dy=fx_dy, alpha_mult=fx_alpha)
 
-            pill_y0 = floor_y + int(34 * s)
+            pill_y0 = int(h * 0.115) if visual_style != "neon_grid" else (floor_y + int(30 * s))
         elif isinstance(art_entry, np.ndarray):
             # Fallback raster card (auto-crop bottom 10% to ensure zero free-API watermark!)
-            card_w, card_h = int(w * 0.88), int(h * 0.50)
-            cx0, cy0 = (w - card_w) // 2, int(h * 0.31)
-            _draw_soft_shadow(img, cx, cy0 + card_h + int(12 * s), int(card_w * 0.48), int(22 * s), 0.52)
-            _draw_glow(img, cx, cy0 + card_h // 2, int(card_w * 0.58), accent_border, 0.34)
+            card_w, card_h = int(w * 0.86), int(h * 0.46)
+            cx0, cy0 = (w - card_w) // 2, int(h * (0.28 if visual_style == "neon_grid" else 0.19))
+            _draw_soft_shadow(img, cx, cy0 + card_h + int(12 * s), int(card_w * 0.46), int(20 * s), 0.45)
+            if visual_style != "paper_mono":
+                _draw_glow(img, cx, cy0 + card_h // 2, int(card_w * 0.56), accent_border, 0.34)
             ah_full, aw = art_entry.shape[:2]
             ah = max(16, int(ah_full * 0.90))
             clean_art = art_entry[:ah, :, :3]
@@ -1596,27 +1771,42 @@ def render_morale_scene_frame(
             m3 = (mask.astype(np.float32) / 255.0)[:, :, None]
             roi[:] = (resized.astype(np.float32) * m3 + roi.astype(np.float32) * (1.0 - m3)).astype(np.uint8)
             _draw_rounded_rect_aa(img, cx0, cy0, cx0 + card_w, cy0 + card_h, rr, (0, 0, 0), 0.0, accent_border, max(3, int(4 * s)))
-            pill_y0 = cy0 + card_h + int(34 * s)
+            pill_y0 = int(h * 0.105) if visual_style != "neon_grid" else (cy0 + card_h + int(30 * s))
         else:
-            # Clean thematic fallback (animated character + radiant orbital rings, NO duplicate label!)
-            draw_studio_character(img, int(w * 0.30), floor_y, s * 1.15, abs_t, 1, "idle")
-            orb_x, orb_y = int(w * 0.68), int(h * 0.54)
-            _draw_glow(img, orb_x, orb_y, int(170 * s), accent_border, 0.45)
+            # Clean thematic fallback adapted to visual_style
+            ch_tint = (28, 30, 38) if visual_style == "paper_mono" else ((168, 120, 255) if visual_style == "neon_grid" else (244, 245, 250))
+            draw_studio_character(img, int(w * 0.30), floor_y, s * 1.12, abs_t, 1, "idle", tint=ch_tint, accent=accent_border)
+            orb_x, orb_y = int(w * 0.68), int(h * 0.44)
+            if visual_style != "paper_mono":
+                _draw_glow(img, orb_x, orb_y, int(165 * s), accent_border, 0.45)
             for ri in range(3):
-                rr_orb = int((68 + ri * 38 + 6 * math.sin(abs_t * 3.0 + ri)) * s)
+                rr_orb = int((64 + ri * 36 + 6 * math.sin(abs_t * 3.0 + ri)) * s)
                 cv2.circle(img, (orb_x, orb_y), rr_orb, accent_border, max(2, int((4 - ri) * s)), cv2.LINE_AA)
-            pill_y0 = floor_y + int(34 * s)
+            pill_y0 = int(h * 0.115) if visual_style != "neon_grid" else (floor_y + int(30 * s))
 
-        # Sleek single animated concept badge underneath
-        if g_label:
-            pill_w = int(min(w * 0.72, max(240 * s, (len(g_label) + 4) * 26 * s)))
-            pill_h = int(60 * s)
+        # Sleek single concept badge
+        if g_label and visual_style != "paper_mono":
+            pill_w = int(min(w * 0.68, max(230 * s, (len(g_label) + 4) * 24 * s)))
+            pill_h = int(54 * s)
             px0 = cx - pill_w // 2
-            _draw_rounded_rect_aa(img, px0, pill_y0, px0 + pill_w, pill_y0 + pill_h, int(30 * s), (18, 22, 34), 0.90, accent_border, 2)
-            text_ops.append((cx, pill_y0 + int(14 * s), g_label, "pill", accent_border, "center", 0))
+            _draw_rounded_rect_aa(img, px0, pill_y0, px0 + pill_w, pill_y0 + pill_h, int(27 * s), (18, 22, 34), 0.86, accent_border, 2)
+            text_ops.append((cx, pill_y0 + int(12 * s), g_label, "pill", accent_border, "center", 0))
 
     # =========================================================================
-    # Crisp Pillow Typography Pass (French Accents + Golden Highlights + @clip.rd)
+    # Sleek Bottom Smoked-Glass Band for @moralecachee captions (zero stage overlap!)
+    # =========================================================================
+    if visual_style == "morale_cachee" and active_caption.strip():
+        band_y0 = int(h * 0.715)
+        band_y1 = int(h * 0.885)
+        bh_f = max(1, band_y1 - band_y0)
+        roi_b = img[band_y0:band_y1, :]
+        # Smooth bell-curve dark smoke alpha peaking behind text
+        yy_b = np.linspace(0.0, math.pi, bh_f, dtype=np.float32)[:, None, None]
+        smoke_a = np.clip(np.maximum(0.0, np.sin(yy_b)) ** 0.65 * 0.72, 0.0, 0.75)
+        roi_b[:] = (roi_b.astype(np.float32) * (1.0 - smoke_a) + 8.0 * smoke_a).astype(np.uint8)
+
+    # =========================================================================
+    # Crisp Pillow Typography Pass (Adapted to morale_cachee / paper_mono / neon_grid)
     # =========================================================================
     pil_img = Image.fromarray(img)
     draw = ImageDraw.Draw(pil_img)
@@ -1627,36 +1817,77 @@ def render_morale_scene_frame(
         bb = draw.textbbox((0, 0), txt, font=fnt)
         tw = bb[2] - bb[0]
         dx = tx - tw // 2 - bb[0] if align == "center" else (tx - tw - bb[0] if align == "right" else tx - bb[0])
-        if stw > 0:
-            draw.text((dx, ty + 2), txt, font=fnt, fill=(0, 0, 0), stroke_width=stw, stroke_fill=(0, 0, 0))
-        draw.text((dx, ty), txt, font=fnt, fill=col, stroke_width=stw, stroke_fill=(0, 0, 0) if stw > 0 else None)
+        if visual_style == "paper_mono":
+            ink_col = (24, 24, 29) if col == (255, 255, 255) else col
+            draw.text((dx, ty), txt, font=fnt, fill=ink_col)
+        else:
+            if stw > 0:
+                draw.text((dx, ty + 2), txt, font=fnt, fill=(0, 0, 0), stroke_width=stw, stroke_fill=(0, 0, 0))
+            draw.text((dx, ty), txt, font=fnt, fill=col, stroke_width=stw, stroke_fill=(0, 0, 0) if stw > 0 else None)
 
-    # 2. Top Editorial Narration Block with Golden Key-Word Highlights
-    _draw_top_narration_crisp(draw, w, h, active_caption, hi_words, fonts["caption"], s)
+    # 2. Pack-06 Trained Editorial Captions
+    pil_img = _draw_morale_captions(
+        pil_img=pil_img,
+        w=w,
+        h=h,
+        text=active_caption,
+        highlight_words=hi_words,
+        font=fonts["caption"],
+        s=s,
+        visual_style=visual_style,
+    )
+    draw = ImageDraw.Draw(pil_img)
 
-    # 3. Bottom-Center Subtle Watermark (@clip.rd)
+    # 3. Bottom-Center Subtle Watermark (@clip.rd54)
     if watermark:
         wbb = draw.textbbox((0, 0), watermark, font=fonts["wm"])
         wx = (w - (wbb[2] - wbb[0])) // 2 - wbb[0]
         wy = int(h * 0.918)
-        draw.text((wx, wy), watermark, font=fonts["wm"], fill=(235, 240, 248), stroke_width=2, stroke_fill=(0, 0, 0))
+        if visual_style == "paper_mono":
+            draw.text((wx, wy), watermark, font=fonts["wm"], fill=(68, 66, 62))
+        else:
+            draw.text((wx, wy), watermark, font=fonts["wm"], fill=(235, 240, 248), stroke_width=2, stroke_fill=(0, 0, 0))
 
     return np.asarray(pil_img)
 
 
-def _draw_top_narration_crisp(
-    draw: ImageDraw.ImageDraw,
+def _draw_morale_captions(
+    pil_img: Image.Image,
     w: int,
     h: int,
     text: str,
     highlight_words: List[str],
     font,
     s: float,
-) -> None:
+    visual_style: str = "morale_cachee",
+) -> Image.Image:
+    """
+    Renders Pack-06 authentic captions:
+    - morale_cachee (@moralecachee): BOLD ALL-CAPS WHITE + CORAL-RED (#FF4B4B) highlights inside bottom smoked band!
+    - paper_mono (@moneyinmono): Crisp editorial charcoal ink (#18181D) + crimson/gold accent at bottom!
+    - neon_grid (@jay.story15): Giant white-bloom glowing uppercase impact captions at top!
+    """
     if not text.strip():
-        return
-    hi_set = {re_sub.lower() for hw in highlight_words for re_sub in [hw.strip(".,!?;:\"'«»()")] if len(re_sub) >= 3}
-    words = text.split()
+        return pil_img
+
+    hi_set = {
+        re_sub.lower()
+        for hw in highlight_words
+        for re_sub in [hw.strip(".,!?;:\"'«»()")]
+        if len(re_sub) >= 3
+    }
+    raw_tokens = text.split()
+    # Keep French spaced punctuation (! ? : ;) attached to the preceding word so it never orphans onto a new line!
+    raw_words: List[str] = []
+    for tok in raw_tokens:
+        if raw_words and tok in ("!", "?", ":", ";", "…", "»"):
+            raw_words[-1] = f"{raw_words[-1]} {tok}"
+        else:
+            raw_words.append(tok)
+    use_upper = visual_style in ("morale_cachee", "neon_grid")
+    words = [wd.upper() if use_upper else wd for wd in raw_words]
+
+    draw = ImageDraw.Draw(pil_img)
     max_w = int(w * 0.86)
     lines: List[List[str]] = []
     cur: List[str] = []
@@ -1672,11 +1903,63 @@ def _draw_top_narration_crisp(
         lines.append(cur)
     lines = lines[:3]
 
-    line_h = int(76 * s)
-    y = int(h * 0.125)
+    line_h = int(72 * s)
     space_w = int(16 * s)
-    stw = max(3, int(6 * s))
+    total_h = len(lines) * line_h
 
+    if visual_style == "neon_grid":
+        y = int(h * 0.13)
+        # Optical neon white/magenta bloom pass behind text!
+        glow_rgba = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        gdraw = ImageDraw.Draw(glow_rgba)
+        cy = y
+        for ln in lines:
+            widths = [draw.textbbox((0, 0), wd, font=font)[2] - draw.textbbox((0, 0), wd, font=font)[0] for wd in ln]
+            total_w = sum(widths) + space_w * max(0, len(ln) - 1)
+            x = (w - total_w) // 2
+            for idx, wd in enumerate(ln):
+                clean = wd.strip(".,!?;:\"'«»()").lower()
+                is_hi = clean in hi_set or any(len(hw) >= 4 and hw in clean for hw in hi_set)
+                gcol = (244, 63, 158, 240) if is_hi else (235, 225, 255, 210)
+                gdraw.text((x, cy), wd, font=font, fill=gcol)
+                x += widths[idx] + space_w
+            cy += line_h
+        glow_rgba = glow_rgba.filter(ImageFilter.GaussianBlur(radius=max(6, int(14 * s))))
+        pil_img = Image.alpha_composite(pil_img.convert("RGBA"), glow_rgba).convert("RGB")
+        draw = ImageDraw.Draw(pil_img)
+        for ln in lines:
+            widths = [draw.textbbox((0, 0), wd, font=font)[2] - draw.textbbox((0, 0), wd, font=font)[0] for wd in ln]
+            total_w = sum(widths) + space_w * max(0, len(ln) - 1)
+            x = (w - total_w) // 2
+            for idx, wd in enumerate(ln):
+                clean = wd.strip(".,!?;:\"'«»()").lower()
+                is_hi = clean in hi_set or any(len(hw) >= 4 and hw in clean for hw in hi_set)
+                fill = (255, 130, 210) if is_hi else (255, 255, 255)
+                draw.text((x, y), wd, font=font, fill=fill)
+                x += widths[idx] + space_w
+            y += line_h
+        return pil_img
+
+    # Bottom placement for morale_cachee & paper_mono (keeps 100% of central 2D stage crystal clear!)
+    center_y = int(h * 0.80)
+    y = center_y - total_h // 2
+
+    if visual_style == "paper_mono":
+        for ln in lines:
+            widths = [draw.textbbox((0, 0), wd, font=font)[2] - draw.textbbox((0, 0), wd, font=font)[0] for wd in ln]
+            total_w = sum(widths) + space_w * max(0, len(ln) - 1)
+            x = (w - total_w) // 2
+            for idx, wd in enumerate(ln):
+                clean = wd.strip(".,!?;:\"'«»()").lower()
+                is_hi = clean in hi_set or any(len(hw) >= 4 and hw in clean for hw in hi_set)
+                fill = (210, 42, 42) if is_hi else (22, 22, 27)
+                draw.text((x, y), wd, font=font, fill=fill)
+                x += widths[idx] + space_w
+            y += line_h
+        return pil_img
+
+    # Default morale_cachee: crisp ALL-CAPS white + signature @moralecachee coral-red (#FF4B4B) highlight!
+    stw = max(2, int(4 * s))
     for ln in lines:
         widths = [draw.textbbox((0, 0), wd, font=font)[2] - draw.textbbox((0, 0), wd, font=font)[0] for wd in ln]
         total_w = sum(widths) + space_w * max(0, len(ln) - 1)
@@ -1684,8 +1967,9 @@ def _draw_top_narration_crisp(
         for idx, wd in enumerate(ln):
             clean = wd.strip(".,!?;:\"'«»()").lower()
             is_hi = clean in hi_set or any(len(hw) >= 4 and hw in clean for hw in hi_set)
-            fill = (253, 224, 71) if is_hi else (255, 255, 255)
-            draw.text((x, y + int(4 * s)), wd, font=font, fill=(0, 0, 0), stroke_width=stw, stroke_fill=(0, 0, 0))
+            fill = (255, 78, 72) if is_hi else (252, 252, 255)
+            draw.text((x, y + int(3 * s)), wd, font=font, fill=(0, 0, 0), stroke_width=stw, stroke_fill=(0, 0, 0))
             draw.text((x, y), wd, font=font, fill=fill, stroke_width=stw, stroke_fill=(0, 0, 0))
             x += widths[idx] + space_w
         y += line_h
+    return pil_img

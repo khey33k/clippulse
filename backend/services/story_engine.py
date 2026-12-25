@@ -35,6 +35,42 @@ from services.youtube import _ytdlp_cookie_args, _ytdlp_js_args
 
 CURATED_STORY_IDEAS: List[Dict[str, Any]] = [
     {
+        "id": "story-prisonnier-banque",
+        "category": "mystere",
+        "title": "Chaque nuit, ce prisonnier s'évade de sa cellule... pour rentrer dormir avant l'aube",
+        "hook": "IL S'ÉVADE CHAQUE NUIT ET REVIENT EN PRISON",
+        "duration_rec": 60,
+        "music_rec": "suspense_story",
+        "why": "Format fable 2D illustrée ultra-viral (@curioclips31) avec chute géniale sur les 30 sacs d'or.",
+    },
+    {
+        "id": "story-petrov-1983",
+        "category": "histoire",
+        "title": "1983 : L'homme qui a empêché la 3e Guerre Mondiale en 4 minutes (Histoire Vraie)",
+        "hook": "HISTOIRE VRAIE N°01 • 4 MINUTES AVANT L'APOCALYPSE",
+        "duration_rec": 60,
+        "music_rec": "suspense_story",
+        "why": "Format Pixel Art Rétro Rouge (@pixels.stories.fr) avec chrono tendu seconde par seconde.",
+    },
+    {
+        "id": "story-sac-argent",
+        "category": "psycho",
+        "title": "Si tu trouves un sac rempli d'argent : deux choses peuvent t'arriver",
+        "hook": "DEUX CHOSES PEUVENT T'ARRIVER",
+        "duration_rec": 45,
+        "music_rec": "suspense_story",
+        "why": "Format dilemme à choix multiples (@dabydetsvet72) avec rétention maximale jusqu'au twist.",
+    },
+    {
+        "id": "story-vtc-nuit",
+        "category": "mystere",
+        "title": "Ce chauffeur VTC a verrouillé les portes de sa voiture à 2h du matin",
+        "hook": "NE MONTE JAMAIS SANS VÉRIFIER LA PLAQUE",
+        "duration_rec": 55,
+        "music_rec": "suspense_story",
+        "why": "Format thriller POV nocturne (@sixieme.sens.fr) qui déclenche des milliers de commentaires.",
+    },
+    {
         "id": "story-anvers",
         "category": "mystere",
         "title": "Le braquage impossible des diamants d'Anvers (100M€ volés sans arme)",
@@ -186,34 +222,64 @@ def generate_story_script(
     # Sweet-spot pacing: 5 to 8 rich, distinct scenes (~6s per scene)
     scene_count = max(5, min(8, round(target_duration / 6.5)))
 
+    style_brief = {
+        "cartoon_2d": (
+            "STYLE STORYBOOK CARTOON 2D (@curioclips31 / @1jour1histoireoff5) : "
+            "Crée UN personnage principal récurrent reconnaissable (tenue + petit accessoire signature dans `visual_bible`, "
+            "ex: 'charming 2D bold-outline storybook character with striped shirt and little cap') qui apparaît dans CHAQUE scène "
+            "dans des décors variés (intérieur, rue, vue en coupe, gros plan). Termine par une chute / morale intelligente."
+        ),
+        "pixel_retro": (
+            "STYLE HISTOIRE VRAIE PIXEL RÉTRO ROUGE (@pixels.stories.fr) : "
+            "Ton documentaire tendu minute par minute. Ajoute dans le JSON `dossier_code` (ex: 'HISTOIRE VRAIE N°01'), "
+            "`location_tag` (ex: 'MOSCOU • 1983' ou 'ANVERS • 2003') et `start_clock` (ex: '00:14:40'). "
+            "Décris des plans graphiques forts à fort contraste (silhouettes, écrans radar, couloirs, plans rapprochés)."
+        ),
+        "thriller_pov": (
+            "STYLE THRILLER POV / DILEMME (@sixieme.sens.fr / @dabydetsvet72) : "
+            "Narration immersive à la 1re ou 2e personne ('Je...' ou 'Tu...'), ambiance nocturne tendue. "
+            "Ajoute `twist_flash_text` (3-5 mots MAJUSCULES, ex: 'DEUX CHOSES PEUVENT ARRIVER' ou 'IL VERROUILLE LES PORTES') "
+            "qui claque sur écran noir juste après la scène 1 !"
+        ),
+    }.get(
+        animation_style,
+        "STYLE CINÉMA DOCUMENTAIRE : plans cinématographiques réalistes variés collés mot pour mot à chaque scène.",
+    )
+
     prompt = f"""
 Écris un script TikTok/Reels ULTRA-CAPTIVANT en français pour une vidéo animée avec voix-off sur le sujet :
 "{topic}"
 {f"CONTEXTE SOURCE (vidéo/infos) : {source_context[:6000]}" if source_context else ""}
 
+{style_brief}
+
 OBJECTIFS :
 - Durée cible : ~{target_duration} secondes (environ {target_words} mots au total).
 - Découpe exactement en {scene_count} scènes dynamiques (1 à 2 phrases courtes, naturelles et fluides par scène).
 - Scène 1 = HOOK CHOC de 3 secondes qui stoppe immédiatement le scroll (zéro intro molle type "Bonjour aujourd'hui").
-- `visual_bible` : une phrase courte EN ANGLAIS décrivant l'univers RÉEL du sujet (ex pour PNL : "realistic Paris urban twilight cinematography, moody violet and cyan streetlights, documentary film look").
-- RÈGLES STRICTES DE CORRESPONDANCE VISUELLE (100 % RÉALISTE & ANCRÉ AU SUJET) :
-  - Chaque `visual_prompt` (EN ANGLAIS) doit décrire une **SCÈNE CONCRÈTE DU MONDE RÉEL** qui illustre LITTÉRALEMENT ce que dit la `narration` de cette scène (ex pour PNL "zéro interview TV" → "empty modern French television talk show studio with two empty leather armchairs under dramatic dark spotlights, no people"; "conquis la France" → "packed Parisian concert arena filled with thousands of glowing smartphone flashlights at night, purple stage smoke"; "deux frères des Tarterêts" → "two young men seen from behind standing on a concrete rooftop in Paris suburbs at sunset overlooking the Eiffel Tower in the distance").
-  - **INTERDICTION ABSOLUE** de crânes, monstres, démons, masques d'horreur, super-héros, personnages fantastiques ou images abstraites sans rapport avec le sujet réel !
-  - Zéro texte dans l'image. Varie les plans (close-up, wide shot, over-the-shoulder, aerial shot).
+- `visual_bible` : une phrase courte EN ANGLAIS décrivant l'univers visuel ET le personnage récurrent du sujet.
+- RÈGLES STRICTES DE CORRESPONDANCE VISUELLE (100 % ANCRÉ À CHAQUE PHRASE) :
+  - Chaque `visual_prompt` (EN ANGLAIS) doit décrire une **SCÈNE CONCRÈTE** qui illustre LITTÉRALEMENT ce que dit la `narration` de cette scène.
+  - **INTERDICTION ABSOLUE** de crânes, monstres ou images abstraites hors-sujet !
+  - Zéro texte dans l'image. Varie les plans (close-up, wide shot, cutaway/vue en coupe, over-the-shoulder).
 - Chaque scène contient :
-  - `chapter_badge` : micro-badge court (2-3 mots max, ex: "LE SILENCE", "LA STRATÉGIE", "L'EXPLOSION", "LA LÉGENDE")
+  - `chapter_badge` : micro-badge court (2-3 mots max, ex: "LE SILENCE", "LA STRATÉGIE", "LE TWIST")
   - `narration` : texte parlé fluide, naturel, oral en français (sans emojis ni astérisques !)
-  - `visual_prompt` : description photo-réaliste EN ANGLAIS ancrée 100 % au sujet réel et à la phrase exacte de la scène (zéro texte dans l'image)
-  - `broll_query` : requête de recherche vidéo documentaire EN ANGLAIS courte (3-5 mots) incluant le lieu/thème réel (ex: "paris eiffel tower night", "concert crowd phone lights", "empty television studio")
+  - `visual_prompt` : description visuelle EN ANGLAIS ancrée 100 % à la phrase exacte de la scène (zéro texte dans l'image)
+  - `broll_query` : requête de recherche vidéo documentaire EN ANGLAIS courte (3-5 mots)
   - `character_scene` : choisis une scène DIFFÉRENTE à chaque acte parmi "night_chase", "confrontation", "mystery_clue", "vault_heist", "shock_twist", "triumph_finale"
   - `motion` : alterne entre "zoom_in", "zoom_out", "pan_left", "pan_right"
-  - `accent_hex` : couleur hex néon qui colle à l'ambiance de la scène (ex: "#FE2C55", "#25F4EE", "#F59E0B", "#8B5CF6")
+  - `accent_hex` : couleur hex qui colle à l'ambiance (ex: "#FE2C55", "#25F4EE", "#F59E0B", "#8B5CF6")
 
 Réponds UNIQUEMENT en JSON valide :
 {{
   "title": "Titre court viral de la vidéo",
   "hook_text": "TITRE CHOC HAUT DE VIDÉO (4-7 mots)",
-  "visual_bible": "Consistent protagonist & cinema aesthetic in English",
+  "visual_bible": "Consistent protagonist & visual style in English",
+  "dossier_code": "HISTOIRE VRAIE N°01",
+  "location_tag": "PARIS • 2026",
+  "start_clock": "00:14:40",
+  "twist_flash_text": "DEUX CHOSES PEUVENT ARRIVER",
   "viral_score": 95,
   "score_breakdown": {{"hook": 97, "retention": 95, "emotion": 94, "pacing": 96}},
   "caption_text": "Légende TikTok engageante avec question pour commentaires",
@@ -462,7 +528,23 @@ def try_fetch_ai_illustration(
 
     run_state = state if state is not None else {}
 
-    if animation_style == "comic_dark":
+    if animation_style == "cartoon_2d":
+        style_suffix = (
+            "charming 2D French cartoon storybook illustration like Curioclips, clean bold black outlines, "
+            "warm expressive flat colors, rich detailed interior or town background, appealing expressive character, "
+            "vertical 9:16, no text, no watermark"
+        )
+    elif animation_style == "pixel_retro":
+        style_suffix = (
+            "high-contrast noir thriller dramatic graphic illustration, bold silhouettes and glowing light sources, "
+            "retro computer terminal atmosphere, vertical 9:16, no text, no watermark"
+        )
+    elif animation_style == "thriller_pov":
+        style_suffix = (
+            "moody nocturnal POV thriller 2D stylized animation like Sixieme Sens, rain on glass, "
+            "deep midnight blue shadows and warm dashboard glow, suspenseful framing, vertical 9:16, no text, no watermark"
+        )
+    elif animation_style == "comic_dark":
         style_suffix = (
             "dark graphic novel comic book illustration, bold ink shadows, neo-noir anime lighting, "
             "expressive character in action, vertical 9:16, no text, no watermark"
@@ -739,6 +821,258 @@ def _fetch_unique_openverse_photo(
     return None
 
 
+def _apply_pixel_retro_dither(in_img: Path, out_img: Path) -> Path:
+    """
+    Transforms any scene illustration into authentic @pixels.stories.fr (st_04)
+    black + neon crimson/magenta 4x4 Bayer ordered-dithered retro CRT pixel art!
+    """
+    import numpy as np
+    from PIL import Image  # type: ignore
+
+    im = Image.open(in_img).convert("RGB")
+    # Downsample to crisp pixel-art grid (~216x384 -> 5x crisp pixel blocks at 1080x1920!)
+    pw, ph = 216, 384
+    im_s = im.resize((pw, ph), Image.Resampling.LANCZOS)
+    arr = np.asarray(im_s, dtype=np.float32)
+    # Luminance with high-contrast S-boost so silhouettes & focal highlights pop cleanly
+    lum = (0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]) / 255.0
+    lum = np.clip((lum - 0.10) / 0.82, 0.0, 1.0) ** 0.92
+
+    bayer4 = (
+        np.array(
+            [
+                [0, 8, 2, 10],
+                [12, 4, 14, 6],
+                [3, 11, 1, 9],
+                [15, 7, 13, 5],
+            ],
+            dtype=np.float32,
+        )
+        / 16.0
+        - 0.5
+    )
+    tile_b = np.tile(bayer4, (ph // 4 + 1, pw // 4 + 1))[:ph, :pw]
+    dithered = np.clip(lum + tile_b * 0.24, 0.0, 1.0)
+
+    # 4-tone obsidian -> deep crimson -> electric neon red-pink -> crisp rose-white phosphor!
+    palette = np.array(
+        [
+            [7, 4, 11],
+            [115, 14, 42],
+            [238, 38, 86],
+            [255, 218, 232],
+        ],
+        dtype=np.uint8,
+    )
+    idx = np.clip((dithered * 3.0 + 0.5).astype(np.int32), 0, 3)
+    px_rgb = palette[idx]
+
+    # Nearest-neighbor crisp pixel upscale to 1080x1920 + subtle dark CRT scanlines every 5px!
+    up = np.asarray(
+        Image.fromarray(px_rgb, mode="RGB").resize((1080, 1920), Image.Resampling.NEAREST),
+        dtype=np.float32,
+    )
+    up[::5, :, :] *= 0.80
+    Image.fromarray(np.clip(up, 0, 255).astype(np.uint8), mode="RGB").save(out_img, quality=94)
+    return out_img
+
+
+def _build_pixel_retro_hud_png(
+    dossier_code: str,
+    location_tag: str,
+    clock_text: str,
+    out_png: Path,
+) -> Optional[Path]:
+    """
+    Renders the signature @pixels.stories.fr (st_04) crimson HUD overlay:
+    - Top-left glowing crimson pill ('HISTOIRE VRAIE N°01')
+    - Top-right blinking red REC dot + clock & location ('00:14:47 • MOSCOU 1983')
+    """
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont  # type: ignore
+    except ImportError:
+        return None
+
+    img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    glow = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    gdraw = ImageDraw.Draw(glow)
+
+    mono_candidates = [
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+    ]
+    mono_fp = next((p for p in mono_candidates if Path(p).exists()), None) or _find_bold_font_path()
+    f_badge = ImageFont.truetype(mono_fp, 28) if mono_fp else ImageFont.load_default()
+    f_clock = ImageFont.truetype(mono_fp, 26) if mono_fp else ImageFont.load_default()
+
+    # Top-left dossier pill
+    code = re.sub(r"[^\w\s°#\-•À-ÖØ-öø-ÿ]", "", (dossier_code or "HISTOIRE VRAIE N°01").upper()).strip()[:26]
+    bb = draw.textbbox((0, 0), code, font=f_badge)
+    bw, bh = bb[2] - bb[0], bb[3] - bb[1]
+    x0, y0 = 46, 138
+    x1, y1 = x0 + bw + 38, y0 + bh + 24
+    gdraw.rounded_rectangle([x0, y0, x1, y1], radius=12, fill=(244, 38, 86, 185))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=12))
+    img = Image.alpha_composite(img, glow)
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle([x0, y0, x1, y1], radius=12, fill=(22, 6, 14, 232), outline=(244, 42, 90, 250), width=3)
+    draw.text((x0 + 19 - bb[0], y0 + 12 - bb[1]), code, font=f_badge, fill=(255, 224, 234, 255))
+
+    # Top-right clock & location tag
+    right_lbl = f"{clock_text.strip() or '00:14:47'}  {location_tag.strip().upper()[:18]}"
+    rbb = draw.textbbox((0, 0), right_lbl, font=f_clock)
+    rw, rh = rbb[2] - rbb[0], rbb[3] - rbb[1]
+    rx = 1080 - 46 - rw
+    ry = 148
+    # Red REC indicator dot
+    draw.ellipse([rx - 26, ry + rh // 2 - 7, rx - 12, ry + rh // 2 + 7], fill=(255, 48, 88, 255))
+    draw.text((rx - rbb[0], ry - rbb[1]), right_lbl, font=f_clock, fill=(255, 212, 224, 238))
+
+    # Subtle framing scanline bars top & bottom
+    draw.line([(46, 206), (1034, 206)], fill=(244, 42, 90, 95), width=2)
+    img.save(out_png)
+    return out_png
+
+
+def _try_gemini_story_svg_art(
+    scene: Dict[str, Any],
+    scene_idx: int,
+    topic: str,
+    animation_style: str,
+    visual_bible: str,
+    out_img: Path,
+) -> Optional[Path]:
+    """
+    Fast, 0 €, watermark-free bespoke 9:16 storybook illustration via Gemini 2.5 Flash SVG + resvg_py!
+    Guarantees every Cartoon 2D / Pixel Retro / Thriller POV scene gets an illustration LITERALLY
+    matching the spoken sentence even if external Flux/Pollinations APIs are rate-limited!
+    """
+    try:
+        import resvg_py  # type: ignore
+        from io import BytesIO
+        from PIL import Image  # type: ignore
+    except Exception:
+        return None
+
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        return None
+
+    narration = str(scene.get("narration") or "").strip()
+    vprompt = str(scene.get("visual_prompt") or narration).strip()
+
+    style_desc = {
+        "cartoon_2d": (
+            "charming bold-outline 2D French storybook cartoon (style @curioclips31 / @1jour1histoireoff5): "
+            "warm detailed background scene, expressive cartoon character with crisp dark ink outlines (#1C1B22 stroke-width 5), "
+            "vibrant warm colors, rich props"
+        ),
+        "pixel_retro": (
+            "dramatic high-contrast noir silhouette illustration (will be Bayer-dithered into red/black retro pixel art): "
+            "strong stark light vs shadow contrast, bold recognizable silhouettes, radar screens, rooms, buildings, faces"
+        ),
+        "thriller_pov": (
+            "moody nocturnal POV thriller 2D animation (style @sixieme.sens.fr): "
+            "deep midnight blue night lighting, rain streaks, car interior or dark hallway, warm amber lamp or phone screen glow"
+        ),
+    }.get(
+        animation_style,
+        "cinematic stylized 2D graphic-novel illustration with dramatic volumetric lighting and expressive characters",
+    )
+
+    prompt = (
+        f'Create ONE rich, full-bleed vertical 9:16 SVG illustration (viewBox="0 0 720 1280") '
+        f'in this style: {style_desc}.\n'
+        f'STORY TOPIC: "{topic}"\n'
+        f'CONSISTENT CHARACTER / WORLD BIBLE: "{visual_bible}"\n'
+        f'SCENE #{scene_idx + 1} NARRATION: "{narration}"\n'
+        f'SCENE VISUAL TO DRAW: "{vprompt}"\n\n'
+        'RULES:\n'
+        '1. Fill the ENTIRE 720x1280 vertical canvas with a full rich background sky/room/environment + clear foreground subject!\n'
+        '2. Use 45-80 clean vector shapes & <linearGradient>/<radialGradient> in <defs> so it looks like a polished studio cartoon frame.\n'
+        '3. ZERO <text> or <tspan> elements (no words, no letters inside the artwork!).\n'
+        '4. Output ONLY raw valid XML from <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 1280"> to </svg>.'
+    )
+
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+    try:
+        with httpx.Client(timeout=42.0) as client:
+            r = client.post(
+                url,
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.55, "maxOutputTokens": 4096},
+                },
+            )
+            if r.status_code != 200:
+                return None
+            raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            m = re.search(r"<svg\b[^>]*>.*</svg>", raw, re.S | re.I)
+            if not m:
+                return None
+            svg_s = re.sub(r"<text\b[^>]*>.*?</text>", "", m.group(0), flags=re.S | re.I)
+            svg_s = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)", "&amp;", svg_s)
+            png_bytes = resvg_py.svg_to_bytes(svg_string=svg_s, width=1080, height=1920)
+            if not png_bytes or len(png_bytes) < 4000:
+                return None
+            Image.open(BytesIO(png_bytes)).convert("RGB").save(out_img, format="JPEG", quality=93)
+            return out_img
+    except Exception:
+        return None
+
+
+def _build_twist_flash_png(flash_text: str, out_png: Path) -> Optional[Path]:
+    """Renders the dramatic black-screen giant white text flash (@dabydetsvet72 'DEUX CHOSES PEUVENT ARRIVER')."""
+    clean = re.sub(r"[^\w\s!?.,:'’\-À-ÖØ-öø-ÿŒœ]", "", (flash_text or "").upper()).strip()
+    if not clean:
+        return None
+    try:
+        from PIL import Image, ImageDraw, ImageFilter, ImageFont  # type: ignore
+    except ImportError:
+        return None
+    img = Image.new("RGBA", (1080, 1920), (4, 4, 8, 255))
+    glow = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    fp = _find_bold_font_path()
+    font = ImageFont.truetype(fp, 86) if fp else ImageFont.load_default()
+    draw = ImageDraw.Draw(img)
+    gdraw = ImageDraw.Draw(glow)
+    words = clean.split()
+    lines: List[str] = []
+    cur: List[str] = []
+    for wd in words:
+        cand = " ".join(cur + [wd])
+        bb = draw.textbbox((0, 0), cand, font=font)
+        if (bb[2] - bb[0]) <= 920 or not cur:
+            cur.append(wd)
+        else:
+            lines.append(" ".join(cur))
+            cur = [wd]
+    if cur:
+        lines.append(" ".join(cur))
+    lines = lines[:3]
+    line_h = 104
+    y = 960 - (len(lines) * line_h) // 2
+    for ln in lines:
+        bb = draw.textbbox((0, 0), ln, font=font)
+        tx = (1080 - (bb[2] - bb[0])) // 2 - bb[0]
+        gdraw.text((tx, y), ln, font=font, fill=(255, 255, 255, 190))
+        y += line_h
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=16))
+    img = Image.alpha_composite(img, glow)
+    draw = ImageDraw.Draw(img)
+    y = 960 - (len(lines) * line_h) // 2
+    for ln in lines:
+        bb = draw.textbbox((0, 0), ln, font=font)
+        tx = (1080 - (bb[2] - bb[0])) // 2 - bb[0]
+        draw.text((tx, y), ln, font=font, fill=(255, 255, 255, 255))
+        y += line_h
+    img.save(out_png)
+    return out_png
+
+
 def _animate_image_to_clip(
     image_path: Path,
     duration_sec: float,
@@ -978,7 +1312,20 @@ def render_animated_story_video(
             out_img=work_dir / f"art_{idx:02d}.jpg",
             state=ai_state,
         )
+        # 1b. Watermark-free 0 € Gemini 2.5 Flash bespoke 9:16 SVG Storybook Illustration fallback
+        #     (guarantees 100% scene-matched Cartoon 2D / Pixel Retro / Thriller POV art even when Flux rate-limits!)
+        if art_path is None and animation_style in ("cartoon_2d", "pixel_retro", "thriller_pov", "comic_dark"):
+            art_path = _try_gemini_story_svg_art(
+                scene=scene,
+                scene_idx=idx,
+                topic=str(script.get("title") or ""),
+                animation_style=animation_style,
+                visual_bible=visual_bible,
+                out_img=work_dir / f"svg_art_{idx:02d}.jpg",
+            )
         if art_path is not None:
+            if animation_style == "pixel_retro":
+                art_path = _apply_pixel_retro_dither(art_path, work_dir / f"px_art_{idx:02d}.jpg")
             _animate_image_to_clip(
                 image_path=art_path,
                 duration_sec=scene_dur,
@@ -991,19 +1338,20 @@ def render_animated_story_video(
             return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
 
         # 2. Unlimited 0 € real HD cinematic video B-roll matched to THIS exact scene (atomic thread-safe dedup)
-        broll_ok = _fetch_unique_scene_broll(
-            query=broll_query,
-            duration_sec=scene_dur,
-            out_mp4=seg_mp4,
-            out_w=out_w,
-            out_h=out_h,
-            work_dir=work_dir,
-            scene_idx=idx,
-            used_video_ids=used_video_ids,
-            state_lock=state_lock,
-        )
-        if broll_ok is not None:
-            return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
+        if animation_style != "pixel_retro":
+            broll_ok = _fetch_unique_scene_broll(
+                query=broll_query,
+                duration_sec=scene_dur,
+                out_mp4=seg_mp4,
+                out_w=out_w,
+                out_h=out_h,
+                work_dir=work_dir,
+                scene_idx=idx,
+                used_video_ids=used_video_ids,
+                state_lock=state_lock,
+            )
+            if broll_ok is not None:
+                return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
 
         # 3. Ultra-fast unique high-res photography (Openverse CC) + 30fps Ken Burns (atomic thread-safe dedup)
         photo_path = _fetch_unique_openverse_photo(
@@ -1013,6 +1361,8 @@ def render_animated_story_video(
             state_lock=state_lock,
         )
         if photo_path is not None:
+            if animation_style == "pixel_retro":
+                photo_path = _apply_pixel_retro_dither(photo_path, work_dir / f"px_photo_{idx:02d}.jpg")
             _animate_image_to_clip(
                 image_path=photo_path,
                 duration_sec=scene_dur,
@@ -1024,7 +1374,18 @@ def render_animated_story_video(
             )
             return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
 
-        # 4. Offline-only fallback: strictly non-repeating 30fps graphic-novel scene
+        # 4. Offline-only fallback: strictly non-repeating 30fps graphic-novel scene (or dithered procedural for pixel_retro)
+        if animation_style == "pixel_retro":
+            proc = _create_procedural_scene_art(
+                work_dir / f"proc_{idx:02d}.jpg",
+                str(scene.get("chapter_badge") or f"ACTE {idx + 1}"),
+                str(script.get("title") or ""),
+                "#FF2A55",
+                idx,
+            )
+            px_p = _apply_pixel_retro_dither(proc, work_dir / f"px_proc_{idx:02d}.jpg")
+            _animate_image_to_clip(px_p, scene_dur, motion, seg_mp4, out_w, out_h)
+            return idx, v_mp3, scene_dur, seg_phrases, seg_mp4
         render_animated_character_scene(
             scene_type=assigned_chars[idx],
             accent_hex=str(scene.get("accent_hex") or "#FE2C55"),
@@ -1120,13 +1481,34 @@ def render_animated_story_video(
         title=str(script.get("title") or ""),
     )
 
-    # Generate subtitles + hook + @clip.rd watermark
+    # Generate subtitles + hook + @clip.rd watermark + Pack-05 signature overlays (Pixel Retro HUD / Thriller Twist Flash!)
     hook_text = str(script.get("hook_text") or script.get("title") or "")
     use_ass = ffmpeg_supports_ass()
     ass_path: Optional[Path] = None
     caption_concat: Optional[Path] = None
     hook_overlay: Optional[Tuple[Path, float, float]] = None
     watermark_png: Optional[Path] = None
+
+    pixel_hud_png: Optional[Path] = None
+    if animation_style == "pixel_retro":
+        pixel_hud_png = _build_pixel_retro_hud_png(
+            dossier_code=str(script.get("dossier_code") or "HISTOIRE VRAIE N°01"),
+            location_tag=str(script.get("location_tag") or "DOSSIER SECRET"),
+            clock_text=str(script.get("start_clock") or "00:14:47"),
+            out_png=work_dir / "pixel_retro_hud.png",
+        )
+
+    twist_flash_png: Optional[Path] = None
+    twist_flash_t: float = 0.0
+    if animation_style == "thriller_pov" and len(clip_durations) >= 2:
+        ftxt = str(script.get("twist_flash_text") or "").strip()
+        if ftxt:
+            twist_flash_png = _build_twist_flash_png(ftxt, work_dir / "thriller_twist_flash.png")
+            twist_flash_t = max(1.8, float(clip_durations[0]) - 0.15)
+
+    eff_story_title_mode: TitleOverlayMode = (
+        "none" if animation_style == "pixel_retro" else title_overlay_mode
+    )
 
     if use_ass:
         ass_path = generate_tiktok_ass_file(
@@ -1136,7 +1518,7 @@ def render_animated_story_video(
             pacing_speed=1.0,
             caption_style=caption_style,
             hook_text=hook_text,
-            title_overlay_mode=title_overlay_mode,
+            title_overlay_mode=eff_story_title_mode,
             watermark_text=watermark_text,
             output_ass=work_dir / "story.ass",
         )
@@ -1149,7 +1531,7 @@ def render_animated_story_video(
             final_duration=total_duration,
             caption_style=caption_style,
             hook_text=hook_text,
-            title_overlay_mode=title_overlay_mode,
+            title_overlay_mode=eff_story_title_mode,
             watermark_text=watermark_text,
             overlay_dir=work_dir / "story_overlays",
         )
@@ -1181,12 +1563,30 @@ def render_animated_story_video(
         wm_idx = next_idx
         next_idx += 1
 
+    px_hud_idx: Optional[int] = None
+    if pixel_hud_png and pixel_hud_png.exists():
+        cmd.extend(["-loop", "1", "-i", str(pixel_hud_png)])
+        px_hud_idx = next_idx
+        next_idx += 1
+
+    twist_idx: Optional[int] = None
+    if twist_flash_png and twist_flash_png.exists():
+        cmd.extend(["-loop", "1", "-i", str(twist_flash_png)])
+        twist_idx = next_idx
+        next_idx += 1
+
     filter_parts: List[str] = []
     if ass_path:
         filter_parts.append(f"[0:v]ass='{_escape_ffmpeg_path(ass_path)}'[v0]")
         last_v = "v0"
     else:
         last_v = "0:v"
+        if twist_idx is not None:
+            t_s = max(0.5, twist_flash_t)
+            t_e = min(total_duration - 0.3, t_s + 0.95)
+            filter_parts.append(f"[{twist_idx}:v]scale={out_w}:{out_h}[tw_s]")
+            filter_parts.append(f"[{last_v}][tw_s]overlay=0:0:shortest=1:enable='between(t,{t_s:.2f},{t_e:.2f})'[v_tw]")
+            last_v = "v_tw"
         if cap_idx is not None:
             filter_parts.append(f"[{cap_idx}:v]scale={out_w}:{out_h},fps=30[cap_s]")
             filter_parts.append(f"[{last_v}][cap_s]overlay=0:0:shortest=1[v_cap]")
@@ -1196,6 +1596,10 @@ def render_animated_story_video(
             filter_parts.append(f"[{hook_idx}:v]scale={out_w}:{out_h}[hook_s]")
             filter_parts.append(f"[{last_v}][hook_s]overlay=0:0:shortest=1:enable='between(t,{hs:.2f},{he:.2f})'[v_hook]")
             last_v = "v_hook"
+        if px_hud_idx is not None:
+            filter_parts.append(f"[{px_hud_idx}:v]scale={out_w}:{out_h}[px_s]")
+            filter_parts.append(f"[{last_v}][px_s]overlay=0:0:shortest=1[v_px]")
+            last_v = "v_px"
         if wm_idx is not None:
             filter_parts.append(f"[{wm_idx}:v]scale={out_w}:{out_h}[wm_s]")
             filter_parts.append(f"[{last_v}][wm_s]overlay=0:0:shortest=1[v_wm]")

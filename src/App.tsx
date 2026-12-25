@@ -86,19 +86,19 @@ const DEFAULT_CONFIG: ClipGenerationConfig = {
 
 const DEFAULT_STORY_CONFIG: StoryGenerationConfig = {
   sourceMode: "suggested",
-  topic: "Le braquage impossible des diamants d'Anvers (100M€ volés sans arme)",
+  topic: "Chaque nuit, ce prisonnier s'évade de sa cellule... pour rentrer dormir avant l'aube",
   urlAngle: "",
   youtubeUrl: "",
-  targetDuration: 45,
+  targetDuration: 55,
   voiceKey: "henri",
-  animationStyle: "ai_cinematic",
+  animationStyle: "cartoon_2d",
   captionStyle: "hormozi",
   musicPreset: "suspense_story",
   musicVolume: 0.22,
   musicAutoDuck: true,
   addSfxHook: true,
   pacingSpeed: 1.05,
-  titleOverlayMode: "hook_3s",
+  titleOverlayMode: "none",
   watermarkText: "@clip.rd54",
 };
 
@@ -121,10 +121,11 @@ const DEFAULT_BREAKDOWN_CONFIG: MusicBreakdownConfig = {
 
 const DEFAULT_MORALE_CONFIG: MoraleGenerationConfig = {
   sourceMode: "suggested",
-  topic: "Pourquoi la grenouille ne saute pas hors de l'eau qui chauffe",
+  topic: "Le robot aspirateur carré et le rond : pourquoi la perfection n'existe pas",
   youtubeUrl: "",
   targetDuration: 50,
   voiceKey: "henri",
+  visualStyle: "morale_cachee",
   musicPreset: "suspense_story",
   musicVolume: 0.18,
   musicAutoDuck: true,

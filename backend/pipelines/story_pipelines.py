@@ -197,6 +197,7 @@ def run_morale_pipeline(job_id: str, req: CreateMoraleJobRequest) -> None:
             topic=source_title,
             target_duration=req.target_duration,
             source_context=source_context,
+            visual_style=req.visual_style,
         )
 
         update_job(
@@ -204,7 +205,7 @@ def run_morale_pipeline(job_id: str, req: CreateMoraleJobRequest) -> None:
             status="rendering",
             progress=60,
             source_title=str(script.get("title") or source_title),
-            step_label="Rendu Animation 2D 30fps (grille, jauges, personnage) + Voix FR...",
+            step_label=f"Rendu Animation 2D 30fps ({req.visual_style}) + Voix FR...",
         )
 
         clip_id = f"morale-{uuid.uuid4().hex[:9]}"
@@ -222,6 +223,7 @@ def run_morale_pipeline(job_id: str, req: CreateMoraleJobRequest) -> None:
             output_mp4=out_mp4,
             output_thumb=out_thumb,
             work_dir=job_work_dir,
+            visual_style=req.visual_style,
         )
 
         sb = script.get("score_breakdown") or {}
@@ -323,7 +325,9 @@ def run_series_pipeline(job_id: str, req: CreateSeriesJobRequest) -> None:
 
             if req.mode == "motion_2d":
                 script = generate_morale_script(
-                    topic=ep_topic, target_duration=req.target_duration
+                    topic=ep_topic,
+                    target_duration=req.target_duration,
+                    visual_style=req.visual_style,
                 )
                 clip_id = f"morale-{uuid.uuid4().hex[:9]}"
                 out_mp4 = CLIPS_DIR / f"{clip_id}.mp4"
@@ -339,6 +343,7 @@ def run_series_pipeline(job_id: str, req: CreateSeriesJobRequest) -> None:
                     output_mp4=out_mp4,
                     output_thumb=out_thumb,
                     work_dir=ep_work,
+                    visual_style=req.visual_style,
                 )
                 montage_mode = "motion_2d"
             else:

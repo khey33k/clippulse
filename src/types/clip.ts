@@ -287,10 +287,18 @@ export interface CoreAudioStatus {
 export type VoiceKey = "henri" | "remy" | "denise" | "vivienne";
 
 export type StoryAnimationStyle =
-  | "animated_character"
+  | "cartoon_2d"
+  | "pixel_retro"
+  | "thriller_pov"
   | "ai_cinematic"
+  | "animated_character"
   | "comic_dark"
   | "youtube_broll";
+
+export type MoraleVisualStyle =
+  | "morale_cachee"
+  | "paper_mono"
+  | "neon_grid";
 
 export type BreakdownAngle =
   | "all_secrets"
@@ -369,6 +377,7 @@ export interface MoraleGenerationConfig {
   youtubeUrl: string;
   targetDuration: number;
   voiceKey: VoiceKey;
+  visualStyle: MoraleVisualStyle;
   musicPreset: MusicPreset;
   musicVolume: number;
   musicAutoDuck: boolean;

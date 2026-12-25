@@ -94,7 +94,16 @@ CoreMusicStyle = Literal[
     "none",
 ]
 VoiceKey = Literal["henri", "remy", "denise", "vivienne"]
-StoryAnimationStyle = Literal["animated_character", "ai_cinematic", "comic_dark", "youtube_broll"]
+StoryAnimationStyle = Literal[
+    "cartoon_2d",
+    "pixel_retro",
+    "thriller_pov",
+    "ai_cinematic",
+    "animated_character",
+    "comic_dark",
+    "youtube_broll",
+]
+MoraleVisualStyle = Literal["morale_cachee", "paper_mono", "neon_grid"]
 BreakdownAngle = Literal["all_secrets", "hidden_symbols", "cinema_refs", "story_theory"]
 BreakdownAudioMode = Literal["original_clip_audio", "royalty_free_bed"]
 BreakdownVisualTheme = Literal[
@@ -170,10 +179,11 @@ class CreateSeriesJobRequest(BaseModel):
     episode_count: int = Field(default=3, ge=2, le=7)
     target_duration: int = Field(default=45, ge=20, le=90)
     voice_key: VoiceKey = "henri"
-    animation_style: StoryAnimationStyle = "ai_cinematic"
+    animation_style: StoryAnimationStyle = "cartoon_2d"
+    visual_style: MoraleVisualStyle = "morale_cachee"
     music_preset: MusicPreset = "suspense_story"
     music_volume: float = Field(default=0.20, ge=0.05, le=0.5)
-    watermark_text: str = "@clip.rd"
+    watermark_text: str = "@clip.rd54"
     auto_schedule: bool = True
 
 
@@ -182,15 +192,15 @@ class CreateStoryJobRequest(BaseModel):
     youtube_url: str = ""
     target_duration: int = Field(default=45, ge=15, le=120)
     voice_key: VoiceKey = "henri"
-    animation_style: StoryAnimationStyle = "ai_cinematic"
+    animation_style: StoryAnimationStyle = "cartoon_2d"
     caption_style: CaptionStyle = "hormozi"
     music_preset: MusicPreset = "suspense_story"
     music_volume: float = Field(default=0.22, ge=0.05, le=0.55)
     music_auto_duck: bool = True
     add_sfx_hook: bool = True
     pacing_speed: float = Field(default=1.05, ge=1.0, le=1.2)
-    title_overlay_mode: TitleOverlayMode = "hook_3s"
-    watermark_text: str = "@clip.rd"
+    title_overlay_mode: TitleOverlayMode = "none"
+    watermark_text: str = "@clip.rd54"
 
     @field_validator("youtube_url")
     @classmethod
@@ -225,11 +235,12 @@ class CreateMoraleJobRequest(BaseModel):
     youtube_url: str = ""
     target_duration: int = Field(default=50, ge=20, le=120)
     voice_key: VoiceKey = "henri"
+    visual_style: MoraleVisualStyle = "morale_cachee"
     music_preset: MusicPreset = "suspense_story"
     music_volume: float = Field(default=0.18, ge=0.05, le=0.45)
     music_auto_duck: bool = True
     pacing_speed: float = Field(default=1.0, ge=0.95, le=1.15)
-    watermark_text: str = "@clip.rd"
+    watermark_text: str = "@clip.rd54"
 
     @field_validator("youtube_url")
     @classmethod

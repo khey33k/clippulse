@@ -73,6 +73,38 @@
         "Support pure title-free nostalgic cinema edits (show_title=False) for Réelle Vie / PNL atmosphere",
         "Sign bottom-center with clean tracked editorial serif signature (@CLIP.RD54)"
       ]
+    },
+    "story_voiceover": {
+      "reference_count": 6,
+      "benchmark_creators": ["@1jour1histoireoff5", "@dabydetsvet72", "@protegetoncerveau", "@pixels.stories.fr", "@sixieme.sens.fr", "@curioclips31"],
+      "animation_styles": {
+        "cartoon_2d": "Charming bold-outline 2D storybook character locked via consistent character_sheet across all scenes + clean full-bleed visuals with zero top banner (@curioclips31 / @1jour1histoireoff5 / @protegetoncerveau)",
+        "pixel_retro": "Authentic black + neon crimson/magenta Bayer-dithered retro pixel art + CRT scanlines + 'HISTOIRE VRAIE N°01' top-left HUD badge + live clock/city top-right (@pixels.stories.fr)",
+        "thriller_pov": "Atmospheric dark night POV thriller with 1st/2nd-person suspense + dramatic black-screen giant text twist flash ('DEUX CHOSES PEUVENT ARRIVER') (@sixieme.sens.fr / @dabydetsvet72)",
+        "ai_cinematic": "Photorealistic 35mm cinema stills + bespoke scene-matched storytelling",
+        "animated_character": "Stylized 3D Arcane / Spider-Verse character animation",
+        "comic_dark": "Bold neo-noir graphic novel panels"
+      },
+      "editorial_rules": [
+        "Zero bulky top banners covering the animated story by default (title_overlay_mode='none')",
+        "Lock one recurring visual protagonist (consistent outfit & signature prop) across every scene",
+        "Open directly in-medias-res on the hook mystery, dilemma, or dialogue line (0s warmup)",
+        "Always deliver bespoke scene-matched artwork (AI Flux or Gemini layered SVG fallback) with zero repetition"
+      ]
+    },
+    "motion_2d": {
+      "reference_count": 7,
+      "benchmark_creators": ["@moralecachee", "@moneyinmono", "@silencecapital", "@jay.story15"],
+      "visual_styles": {
+        "morale_cachee": "Tactile studio textured backdrop + huge unobstructed 2D metaphor stage + bottom smoked-glass caption band with bold ALL-CAPS white & coral-red (#FF4B4B) keyword highlights (@moralecachee)",
+        "paper_mono": "Warm cream/ivory tactile paper (#F4F0E8) + crisp editorial charcoal ink line-art + single strategic gold/crimson/emerald pop color (@moneyinmono / @silencecapital)",
+        "neon_grid": "Obsidian void (#07040F) + 3D perspective receding glowing synthwave neon floor grid + luminous magenta/violet silhouettes + giant glowing impact top captions (@jay.story15)"
+      },
+      "editorial_rules": [
+        "Show the literal object or psychological metaphor of EVERY spoken sentence with zero scene repetition",
+        "Keep the central animation stage 100% clear of overlapping text clutter",
+        "End every parable on a mirror-question punchline targeting the viewer ('Toi aussi.', 'Alors repars !')"
+      ]
     }
   }
 }

@@ -19,6 +19,30 @@ from services.voiceover import synthesize_scenes_voiceover
 
 CURATED_MORALE_IDEAS: List[Dict[str, Any]] = [
     {
+        "id": "morale-robot-perfection",
+        "category": "philo",
+        "title": "Le robot aspirateur carré et le rond : pourquoi la perfection n'existe pas",
+        "hook": "Chaque nouvelle forme règle un problème… et en crée un autre",
+        "duration_rec": 55,
+        "why": "Format @moralecachee culte : objet du quotidien → miroir humain final ('Toi aussi.').",
+    },
+    {
+        "id": "morale-balle-eau",
+        "category": "discipline",
+        "title": "Une balle à 1000 km/h s'arrête dans l'eau — et toi dès que ça devient dur",
+        "hook": "La balle n'a qu'une chance. Toi tu peux repartir tous les jours.",
+        "duration_rec": 35,
+        "why": "Rythme électrochoc style @jay.story15 avec effet STOP et rebond motivation.",
+    },
+    {
+        "id": "morale-riches-silence",
+        "category": "mindset",
+        "title": "Pourquoi les riches achètent du silence pendant que les autres achètent du bruit",
+        "hook": "Moins tu montres, plus tu construis vite",
+        "duration_rec": 45,
+        "why": "Format Papier Mono (@moneyinmono / @silencecapital) ultra-enregistré sur TikTok.",
+    },
+    {
         "id": "morale-crabes",
         "category": "relations",
         "title": "La mentalité du crabe dans le seau : pourquoi certains ne veulent pas te voir réussir",
@@ -107,6 +131,8 @@ VALID_VISUAL_TYPES = {
     "domino_effect",
     "balance_scale",
     "choice_paths",
+    "robot_perfection",
+    "bullet_water",
     "ai_story_art",
 }
 
@@ -234,6 +260,10 @@ def _detect_topic_signature_visual(topic: str) -> Optional[str]:
         return "social_mask"
     if any(k in low for k in ("domino", "petite habitude")):
         return "domino_effect"
+    if any(k in low for k in ("robot", "aspirateur", "carré", "perfection")):
+        return "robot_perfection"
+    if any(k in low for k in ("balle dans l'eau", "1000 km/h", "arrête de t'arrêter")):
+        return "bullet_water"
     return None
 
 
@@ -526,14 +556,39 @@ def _build_topic_fallback_script(topic: str) -> Dict[str, Any]:
 
 
 def generate_morale_script(
-    topic: str, target_duration: int = 50, source_context: str = ""
+    topic: str,
+    target_duration: int = 50,
+    source_context: str = "",
+    visual_style: str = "morale_cachee",
 ) -> Dict[str, Any]:
     target_words = max(75, int(target_duration * 2.5))
     # Dynamic rhythm: 5 to 8 unique scenes (~6.5s per scene) so visuals evolve on EVERY sentence!
     scene_count = max(5, min(8, round(target_duration / 6.8)))
 
+    style_direction = {
+        "paper_mono": (
+            "STYLE VISUEL PAPIER MONO (@moneyinmono / @silencecapital) : "
+            "Privilégie 'ai_story_art' avec des dessins minimalistes encre noire sur papier crème + 1 seul élément doré ou rouge. "
+            "Phrases courtes, incisives, lucidité financière/mentale, zéro cliché."
+        ),
+        "neon_grid": (
+            "STYLE VISUEL NÉONS CYBER (@jay.story15) : "
+            "Rythme électrochoc très percutant, phrases ultra-courtes (5-10 mots), mots-clés choc ('T'ARRÊTES', 'CONTINUENT'), "
+            "métaphores visuelles fortes (mur, panneau STOP, balle dans l'eau, silhouettes lumineuses)."
+        ),
+    }.get(
+        visual_style,
+        (
+            "STYLE VISUEL MORALE CACHÉE (@moralecachee) : "
+            "Commence par un objet ou une situation concrète très visuelle (ex: robot carré vs rond, pièce de puzzle, pomme, miroir), "
+            "fais monter l'analogie puis termine par un coup de miroir direct sur le spectateur ('Toi aussi.')."
+        ),
+    )
+
     prompt = f"""
-Écris un script TikTok/Shorts en français dans le style studio de "MoraleCachée" / "Kurzgesagt" (narration humaine, calme, profonde, phrases courtes qui frappent l'esprit, et un VISUEL 100 % UNIQUE ET ADAPTÉ à chaque scène — ZERO RÉPÉTITION !).
+Écris un script TikTok/Shorts en français dans le style studio viral (narration humaine, calme, profonde, phrases courtes qui frappent l'esprit, et un VISUEL 100 % UNIQUE ET ADAPTÉ à chaque scène — ZERO RÉPÉTITION !).
+
+{style_direction}
 
 SUJET : "{topic}"
 {f"CONTEXTE SOURCE : {source_context[:4500]}" if source_context else ""}
@@ -566,6 +621,8 @@ CATALOGUE DES VISUELS VECTORIELS INTÉGRÉS (à utiliser uniquement si correspon
 - "domino_effect" : cascade de dominos (effet d'entraînement)
 - "balance_scale" : balance dorée entre 2 choix
 - "choice_paths" : personnage devant 2 portes (ombre vs portail doré)
+- "robot_perfection" (phases: "square", "blocked", "round") : UNIQUEMENT si on parle de robot aspirateur / carré vs rond / perfection.
+- "bullet_water" (phases: "wall", "stop") : mur néon d'obstacle ou panneau STOP néon (discipline / ne jamais s'arrêter).
 - "energy_gauge" : batterie 3D (énergie mentale)
 - "stacked_pills" : personnage + 3 critiques/excuses rouges (max 1 fois !)
 - "ai_story_art" : **ILLUSTRATION 2D VECTORIELLE SUR-MESURE** (recommandé pour chaque scène concrète qui n'a pas de visuel exact ci-dessus !). Écris un `art_prompt` concret, simple, lisible et **DIFFÉRENT** à chaque scène (ex: "minimalist flat 2D vector illustration of a lone person sitting on a rooftop at dusk looking at glowing city lights, warm gold and deep midnight blue palette, no text").
@@ -680,6 +737,7 @@ def render_motion_explainer_video(
     output_mp4: Path,
     output_thumb: Path,
     work_dir: Path,
+    visual_style: str = "morale_cachee",
 ) -> Tuple[Path, Path, float]:
     """
     Renders a studio-grade 30fps Kurzgesagt x MoraleCachée 2D motion-graphics video:
@@ -734,6 +792,7 @@ def render_motion_explainer_video(
             topic=str(script.get("title") or ""),
             size=svg_size,
             debug_dir=work_dir,
+            visual_style=visual_style,
         )
         art_cache.update(svg_layers_map)
 
@@ -926,6 +985,7 @@ def render_motion_explainer_video(
                     active_caption=active_text,
                     watermark=clean_wm,
                     art_cache=art_cache,
+                    visual_style=visual_style,
                 )
 
                 # Smooth 0.20s crossfade from previous scene's final frame

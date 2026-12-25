@@ -14,7 +14,12 @@ import {
 } from "lucide-react";
 import { extractYoutubeId, MUSIC_TRACKS } from "@/data/demoData";
 import { fetchMoraleIdeas } from "@/lib/api";
-import { MoraleGenerationConfig, MoraleIdea, VoiceKey } from "@/types/clip";
+import {
+  MoraleGenerationConfig,
+  MoraleIdea,
+  MoraleVisualStyle,
+  VoiceKey,
+} from "@/types/clip";
 
 interface MoraleStudioPanelProps {
   config: MoraleGenerationConfig;
@@ -28,6 +33,36 @@ const CATEGORIES = [
   { id: "relations", label: "Relations" },
   { id: "discipline", label: "Discipline" },
   { id: "philo", label: "Philosophie" },
+];
+
+const MORALE_VISUAL_STYLES: Array<{
+  id: MoraleVisualStyle;
+  name: string;
+  tag: string;
+  desc: string;
+  swatch: string;
+}> = [
+  {
+    id: "morale_cachee",
+    name: "Morale Cachée Studio",
+    tag: "Viral 🔥",
+    desc: "Scène 2D tactile plein cadre + bandeau bas fumé blanc & rouge corail (@moralecachee)",
+    swatch: "from-slate-800 via-amber-950 to-rose-600",
+  },
+  {
+    id: "paper_mono",
+    name: "Papier Mono Ink",
+    tag: "Mindset ✍️",
+    desc: "Papier crème texturé + dessin encre noire & 1 couleur d'accent (@moneyinmono)",
+    swatch: "from-stone-100 via-amber-50 to-amber-500",
+  },
+  {
+    id: "neon_grid",
+    name: "Néons Cyber Grid",
+    tag: "Choc ⚡",
+    desc: "Grille 3D synthwave magenta + silhouettes néon + titres lumineux haut (@jay.story15)",
+    swatch: "from-purple-950 via-fuchsia-700 to-pink-500",
+  },
 ];
 
 const VOICES: Array<{ id: VoiceKey; name: string; desc: string }> = [
@@ -248,12 +283,54 @@ export function MoraleStudioPanel({ config, onChange }: MoraleStudioPanelProps) 
         )}
       </section>
 
-      {/* 2. Voix Off + Durée + Fond sonore + @clip.rd */}
+      {/* 2. Univers Visuel 2D + Voix Off + Durée + Fond sonore + @clip.rd54 */}
       <section className="studio-card space-y-4 rounded-3xl p-4 sm:p-5">
-        <h3 className="flex items-center gap-2 text-sm font-bold text-white">
-          <Mic className="h-4 w-4 text-amber-300" />
-          2. Voix Off posée, Durée &amp; Ambiance
-        </h3>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+            <Mic className="h-4 w-4 text-amber-300" />
+            2. Univers Visuel 2D, Voix Off &amp; Ambiance
+          </h3>
+          <span className="rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+            DNA Pack 06 ✓
+          </span>
+        </div>
+
+        {/* 3 Viral Pack-06 Morale Visual Universes */}
+        <div>
+          <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+            Direction Artistique 2D (entraînée sur 7 comptes viraux)
+          </p>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {MORALE_VISUAL_STYLES.map((vs) => {
+              const active = (config.visualStyle || "morale_cachee") === vs.id;
+              return (
+                <button
+                  key={vs.id}
+                  type="button"
+                  onClick={() => onChange({ ...config, visualStyle: vs.id })}
+                  className={`rounded-2xl border p-3 text-left transition active:scale-[0.99] ${
+                    active
+                      ? "border-amber-400 bg-amber-400/15 shadow-[0_0_20px_-6px_rgba(250,204,21,0.4)]"
+                      : "border-white/10 bg-black/35 hover:border-white/25"
+                  }`}
+                >
+                  <div className="mb-2 flex items-center justify-between gap-1.5">
+                    <span className={`h-3 w-10 rounded-full bg-gradient-to-r ${vs.swatch} ring-1 ring-white/20`} />
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[9px] font-black ${
+                        active ? "bg-amber-400 text-black" : "bg-white/10 text-zinc-300"
+                      }`}
+                    >
+                      {vs.tag}
+                    </span>
+                  </div>
+                  <p className="text-xs font-black text-white">{vs.name}</p>
+                  <p className="mt-1 text-[10px] leading-snug text-zinc-400">{vs.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {VOICES.map((v) => (
