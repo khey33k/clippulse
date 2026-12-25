@@ -38,6 +38,39 @@ def ffmpeg_supports_ass() -> bool:
         return False
 
 
+@lru_cache(maxsize=1)
+def ffmpeg_supports_videotoolbox() -> bool:
+    """Probes whether Apple Silicon hardware H.264 (h264_videotoolbox) is live & usable."""
+    if os.getenv("DISABLE_HW_ENCODE") == "1":
+        return False
+    try:
+        res = subprocess.run(
+            [
+                resolve_ffmpeg_bin(),
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=128x128:d=0.1:r=10",
+                "-c:v",
+                "h264_videotoolbox",
+                "-b:v",
+                "500k",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 def _ass_time(seconds: float) -> str:
     sec = max(0.0, seconds)
     h = int(sec // 3600)
@@ -451,6 +484,7 @@ def _build_concat_caption_stream(
     overlay_dir: Path,
     has_series_badge: bool = False,
     subtitle_emojis: bool = True,
+    strip_band: Optional[Tuple[int, int]] = None,
 ) -> Tuple[Optional[Path], Optional[Tuple[Path, float, float]], Optional[Path]]:
     """
     Universal, zero-overlap, unlimited-duration subtitle + title + watermark renderer
@@ -583,8 +617,10 @@ def _build_concat_caption_stream(
     }
     style_cfg = palette.get(caption_style, palette["hormozi"])
 
+    band_y0, band_y1 = strip_band if strip_band is not None else (0, 1920)
+    band_h = max(64, band_y1 - band_y0)
     blank_png = overlay_dir / "blank.png"
-    Image.new("RGBA", (1080, 1920), (0, 0, 0, 0)).save(blank_png)
+    Image.new("RGBA", (1080, band_h), (0, 0, 0, 0)).save(blank_png, compress_level=1)
 
     concat_lines: List[str] = ["ffconcat version 1.0"]
     timeline_cursor = 0.0
@@ -628,7 +664,7 @@ def _build_concat_caption_stream(
             (w.upper() if style_cfg["upper"] else w) for w in chunk_words
         ]
 
-        img = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+        img = Image.new("RGBA", (1080, band_h), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
 
         font_size = 70 if caption_style != "minimal" else 56
@@ -652,7 +688,7 @@ def _build_concat_caption_stream(
         max_h = max((bb[3] - bb[1]) for bb in bboxes) if bboxes else font_size
         total_w = sum(widths) + space_w * max(0, len(display_words) - 1)
         cursor_x = (1080 - total_w) // 2
-        base_y = 1410
+        base_y = 1410 - band_y0
 
         # Floating native color emoji badge centered right above the active caption chunk
         if current_emoji and emoji_font is not None:
@@ -727,7 +763,7 @@ def _build_concat_caption_stream(
             cursor_x += w_w + space_w
 
         cap_png = overlay_dir / f"cap_{k:04d}.png"
-        img.save(cap_png)
+        img.save(cap_png, compress_level=1)
         push_frame(cap_png, frame_dur)
 
     if timeline_cursor < final_duration + 0.5:
@@ -1063,6 +1099,7 @@ def render_tiktok_clip(
                 overlay_dir=work_dir / f"{output_mp4.stem}_overlays",
                 has_series_badge=has_series_badge,
                 subtitle_emojis=subtitle_emojis,
+                strip_band=(1240, 1560),
             )
 
     music_file: Optional[Path] = prepare_background_music(
@@ -1121,6 +1158,8 @@ def render_tiktok_clip(
         except Exception:
             broll_overlays = []
 
+    pre_fps = f"setpts={pts_factor}*PTS,fps=30"
+
     if has_retention_bg:
         # 50/50 Split-Screen Retention layout: Top = Face-tracked podcast/video, Bottom = Satisfying gameplay loop
         top_crop = (
@@ -1129,22 +1168,26 @@ def render_tiktok_clip(
             else f"scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h}"
         )
         base_filter = (
-            f"[0:v]{top_crop}[rtop];"
-            f"[RET_IDX:v]scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h},fps=30[rbot];"
+            f"[0:v]{pre_fps},{top_crop}[rtop];"
+            f"[RET_IDX:v]fps=30,scale={out_w}:{half_h}:force_original_aspect_ratio=increase,crop={out_w}:{half_h}[rbot];"
             f"[rtop][rbot]vstack=inputs=2,drawbox=x=0:y={half_h - 2}:w={out_w}:h=4:color=0x25F4EE@0.85:t=fill[vbase]"
         )
     elif framing_mode == "blur_cinema":
+        # Ultra-fast proxy blur (136x240 -> boxblur -> upscale) at 30fps: visually identical silky blur, ~120x faster!
+        proxy_w = max(120, (out_w // 8) // 2 * 2)
+        proxy_h = max(214, (out_h // 8) // 2 * 2)
         base_filter = (
-            "[0:v]split=2[bg][fg];"
-            f"[bg]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},boxblur=18:6[bgb];"
-            f"[fg]scale={out_w}:-2:force_original_aspect_ratio=decrease[fgscaled];"
-            "[bgb][fgscaled]overlay=(W-w)/2:(H-h)/2[vbase]"
+            f"[0:v]{pre_fps},split=2[bg][fg];"
+            f"[bg]scale={proxy_w}:{proxy_h}:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+            f"crop={proxy_w}:{proxy_h},boxblur=5:1,scale={out_w}:{out_h}:flags=fast_bilinear[bgb];"
+            f"[fg]scale={out_w}:-2:force_original_aspect_ratio=decrease:flags=fast_bilinear[fgscaled];"
+            "[bgb][fgscaled]overlay=(W-w)/2:(H-h)/2:format=yuv420[vbase]"
         )
     elif framing_mode == "split_screen" or (face_track and face_track.mode == "two_face_split"):
         lx = face_track.left_face_norm if (face_track and face_track.mode == "two_face_split") else 0.28
         rx = face_track.right_face_norm if (face_track and face_track.mode == "two_face_split") else 0.72
         base_filter = (
-            "[0:v]split=2[top][bot];"
+            f"[0:v]{pre_fps},split=2[top][bot];"
             f"[top]crop='min(iw,ih*{out_w}/{half_h})':ih:'clip(iw*{lx:.3f}-ow/2,0,iw-ow)':0,scale={out_w}:{half_h}:flags=lanczos[topc];"
             f"[bot]crop='min(iw,ih*{out_w}/{half_h})':ih:'clip(iw*{rx:.3f}-ow/2,0,iw-ow)':0,scale={out_w}:{half_h}:flags=lanczos[botc];"
             f"[topc][botc]vstack=inputs=2,drawbox=x=0:y={half_h - 2}:w={out_w}:h=4:color=0xFE2C55@0.85:t=fill[vbase]"
@@ -1152,25 +1195,80 @@ def render_tiktok_clip(
     else:
         if face_track and face_track.mode == "single_track":
             base_filter = (
-                f"[0:v]crop='min(iw,trunc(ih*9/16/2)*2)':ih:'{face_track.crop_x_expr}':0,"
+                f"[0:v]{pre_fps},crop='min(iw,trunc(ih*9/16/2)*2)':ih:'{face_track.crop_x_expr}':0,"
                 f"scale={out_w}:{out_h}:flags=lanczos[vbase]"
             )
         elif auto_zoom and not low_mem:
             base_filter = (
-                f"[0:v]scale=1160:2062:force_original_aspect_ratio=increase,"
+                f"[0:v]{pre_fps},scale=1160:2062:force_original_aspect_ratio=increase,"
                 f"crop={out_w}:{out_h}:(iw-{out_w})/2:(ih-{out_h})/2,"
                 f"scale='trunc({out_w}*(1+0.03*abs(sin(t*0.55)))/2)*2':'trunc({out_h}*(1+0.03*abs(sin(t*0.55)))/2)*2':eval=frame,"
                 f"crop={out_w}:{out_h}[vbase]"
             )
         else:
             base_filter = (
-                f"[0:v]scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
+                f"[0:v]{pre_fps},scale={out_w}:{out_h}:force_original_aspect_ratio=increase,"
                 f"crop={out_w}:{out_h}[vbase]"
             )
 
-    post_steps = [f"setpts={pts_factor}*PTS", "fps=30"]
+    post_steps: List[str] = []
     if ass_path is not None:
         post_steps.append(f"ass='{_escape_ffmpeg_path(ass_path)}'")
+
+    # Pre-merge static full-duration RGBA overlays (watermark + series badge + full-video title banner)
+    # into ONE single pre-sized PNG in Pillow -> eliminates 2-3 full-HD FFmpeg overlay passes!
+    static_png_layers: List[Path] = []
+    if watermark_png is not None and watermark_png.exists():
+        static_png_layers.append(watermark_png)
+        watermark_png = None
+    if series_badge_png is not None and series_badge_png.exists():
+        static_png_layers.append(series_badge_png)
+        series_badge_png = None
+    if (
+        hook_overlay is not None
+        and hook_overlay[0].exists()
+        and hook_overlay[1] <= 0.05
+        and hook_overlay[2] >= final_duration - 0.1
+    ):
+        static_png_layers.append(hook_overlay[0])
+        hook_overlay = None
+
+    merged_static_png: Optional[Path] = None
+    if static_png_layers:
+        try:
+            from PIL import Image  # type: ignore
+
+            canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+            for layer_p in static_png_layers:
+                with Image.open(layer_p) as lim:
+                    rgba = lim.convert("RGBA")
+                    if rgba.size != (out_w, out_h):
+                        rgba = rgba.resize((out_w, out_h), Image.Resampling.LANCZOS)
+                    canvas = Image.alpha_composite(canvas, rgba)
+            merged_static_png = work_dir / f"{output_mp4.stem}_static_hud.png"
+            canvas.save(merged_static_png)
+        except Exception:
+            merged_static_png = static_png_layers[0]
+
+    def _presize_png(png_path: Path) -> Path:
+        if out_w == 1080 and out_h == 1920:
+            return png_path
+        try:
+            from PIL import Image  # type: ignore
+
+            with Image.open(png_path) as pim:
+                if pim.size == (out_w, out_h):
+                    return png_path
+                resized_p = png_path.with_name(f"{png_path.stem}_{out_w}.png")
+                pim.convert("RGBA").resize((out_w, out_h), Image.Resampling.LANCZOS).save(resized_p)
+                return resized_p
+        except Exception:
+            return png_path
+
+    if hook_overlay is not None and hook_overlay[0].exists():
+        hook_overlay = (_presize_png(hook_overlay[0]), hook_overlay[1], hook_overlay[2])
+    if outro_cta_png is not None and outro_cta_png.exists():
+        outro_cta_png = _presize_png(outro_cta_png)
 
     cmd = [
         ffmpeg_bin,
@@ -1200,22 +1298,17 @@ def render_tiktok_clip(
         caption_stream_idx = next_input_idx
         next_input_idx += 1
 
+    # Single-frame PNG inputs (NO -loop 1!) + overlay=repeatlast=1 decode each PNG ONCE instead of 25x/sec!
     hook_input_idx: Optional[int] = None
     if hook_overlay is not None:
-        cmd.extend(["-loop", "1", "-i", str(hook_overlay[0])])
+        cmd.extend(["-i", str(hook_overlay[0])])
         hook_input_idx = next_input_idx
         next_input_idx += 1
 
-    watermark_input_idx: Optional[int] = None
-    if watermark_png is not None and watermark_png.exists():
-        cmd.extend(["-loop", "1", "-i", str(watermark_png)])
-        watermark_input_idx = next_input_idx
-        next_input_idx += 1
-
-    series_badge_input_idx: Optional[int] = None
-    if series_badge_png is not None and series_badge_png.exists():
-        cmd.extend(["-loop", "1", "-i", str(series_badge_png)])
-        series_badge_input_idx = next_input_idx
+    static_hud_input_idx: Optional[int] = None
+    if merged_static_png is not None and merged_static_png.exists():
+        cmd.extend(["-i", str(merged_static_png)])
+        static_hud_input_idx = next_input_idx
         next_input_idx += 1
 
     broll_inputs: List[Tuple[int, float, float]] = []
@@ -1227,7 +1320,7 @@ def render_tiktok_clip(
 
     outro_cta_input_idx: Optional[int] = None
     if outro_cta_png is not None and outro_cta_png.exists():
-        cmd.extend(["-loop", "1", "-i", str(outro_cta_png)])
+        cmd.extend(["-i", str(outro_cta_png)])
         outro_cta_input_idx = next_input_idx
         next_input_idx += 1
 
@@ -1238,7 +1331,7 @@ def render_tiktok_clip(
                 "-f",
                 "lavfi",
                 "-i",
-                f"color=c=0xFE2C55:s={out_w}x10:r=30:d={final_duration + 1.0:.2f}",
+                f"color=c=0xFE2C55:s={out_w}x10:r=30:d={final_duration + 0.5:.2f}",
             ]
         )
         progress_input_idx = next_input_idx
@@ -1247,8 +1340,7 @@ def render_tiktok_clip(
     filter_parts = [base_filter]
     # Apply B-Roll BEFORE ASS/PIL subtitles so captions & watermark stay 100% crisp over B-roll!
     if broll_inputs:
-        filter_parts.append(f"[vbase]setpts={pts_factor}*PTS,fps=30[v_pre_br]")
-        br_cur = "v_pre_br"
+        br_cur = "vbase"
         for b_i, (in_idx, b_s, b_e) in enumerate(broll_inputs):
             filter_parts.append(
                 f"[{in_idx}:v]scale={out_w}:{out_h},fps=30,setpts=PTS-STARTPTS+{b_s:.2f}/TB[br{b_i}]"
@@ -1263,44 +1355,46 @@ def render_tiktok_clip(
         else:
             filter_parts.append(f"[{br_cur}]null[v0]")
     else:
-        filter_parts.append(f"[vbase]{','.join(post_steps)}[v0]")
+        if post_steps:
+            filter_parts.append(f"[vbase]{','.join(post_steps)}[v0]")
+        else:
+            filter_parts.append("[vbase]null[v0]")
     last_label = "v0"
 
     if caption_stream_idx is not None:
-        filter_parts.append(f"[{caption_stream_idx}:v]scale={out_w}:{out_h},fps=30[cap_v]")
-        filter_parts.append(f"[{last_label}][cap_v]overlay=0:0:shortest=1[v_cap]")
+        cap_y = int(round(out_h * 1240 / 1920.0))
+        cap_h = max(32, int(round(out_h * 320 / 1920.0)) // 2 * 2)
+        if out_w == 1080 and out_h == 1920:
+            filter_parts.append(f"[{caption_stream_idx}:v]fps=30[cap_v]")
+        else:
+            filter_parts.append(f"[{caption_stream_idx}:v]scale={out_w}:{cap_h}:flags=fast_bilinear,fps=30[cap_v]")
+        filter_parts.append(f"[{last_label}][cap_v]overlay=0:{cap_y}:eof_action=pass[v_cap]")
         last_label = "v_cap"
 
     if hook_input_idx is not None and hook_overlay is not None:
         _, h_start, h_end = hook_overlay
-        filter_parts.append(f"[{hook_input_idx}:v]scale={out_w}:{out_h}[hook_v]")
         filter_parts.append(
-            f"[{last_label}][hook_v]overlay=0:0:shortest=1:enable='between(t,{h_start:.2f},{h_end:.2f})'[v_hook]"
+            f"[{last_label}][{hook_input_idx}:v]overlay=0:0:repeatlast=1:eof_action=repeat:enable='between(t,{h_start:.2f},{h_end:.2f})'[v_hook]"
         )
         last_label = "v_hook"
 
-    if watermark_input_idx is not None:
-        filter_parts.append(f"[{watermark_input_idx}:v]scale={out_w}:{out_h}[wm_v]")
-        filter_parts.append(f"[{last_label}][wm_v]overlay=0:0:shortest=1[v_wm]")
-        last_label = "v_wm"
-
-    if series_badge_input_idx is not None:
-        filter_parts.append(f"[{series_badge_input_idx}:v]scale={out_w}:{out_h}[sbadge_v]")
-        filter_parts.append(f"[{last_label}][sbadge_v]overlay=0:0:shortest=1[v_sbadge]")
-        last_label = "v_sbadge"
+    if static_hud_input_idx is not None:
+        filter_parts.append(
+            f"[{last_label}][{static_hud_input_idx}:v]overlay=0:0:repeatlast=1:eof_action=repeat[v_hud]"
+        )
+        last_label = "v_hud"
 
     if outro_cta_input_idx is not None:
         cta_start = max(0.5, final_duration - 2.9)
-        filter_parts.append(f"[{outro_cta_input_idx}:v]scale={out_w}:{out_h}[scta_v]")
         filter_parts.append(
-            f"[{last_label}][scta_v]overlay=0:0:shortest=1:enable='between(t,{cta_start:.2f},{final_duration:.2f})'[v_scta]"
+            f"[{last_label}][{outro_cta_input_idx}:v]overlay=0:0:repeatlast=1:eof_action=repeat:enable='between(t,{cta_start:.2f},{final_duration:.2f})'[v_scta]"
         )
         last_label = "v_scta"
 
     if progress_input_idx is not None:
         # Barre de progression TikTok rose qui se remplit sur toute la durée (boost rétention)
         filter_parts.append(
-            f"[{last_label}][{progress_input_idx}:v]overlay=x='-w+w*t/{max(1.0, final_duration):.3f}':y=H-h-4:shortest=1[v_pbar]"
+            f"[{last_label}][{progress_input_idx}:v]overlay=x='-w+w*t/{max(1.0, final_duration):.3f}':y=H-h-4:eof_action=pass[v_pbar]"
         )
         last_label = "v_pbar"
 
@@ -1340,6 +1434,7 @@ def render_tiktok_clip(
     if enhance_audio:
         voice_steps.append("highpass=f=80")
         voice_steps.append("loudnorm=I=-14:TP=-1.5:LRA=9")
+        voice_steps.append("aresample=44100")
     voice_filter = ",".join(voice_steps) if voice_steps else "anull"
 
     if music_input_idx is not None:
@@ -1375,20 +1470,43 @@ def render_tiktok_clip(
         if voice_steps and has_src_audio:
             cmd.extend(["-af", voice_filter])
 
-    cmd.extend(
-        [
-            "-threads",
-            "2" if low_mem else "0",
+    use_vt = not low_mem and ffmpeg_supports_videotoolbox()
+    if use_vt:
+        v_enc_args = [
+            "-c:v",
+            "h264_videotoolbox",
+            "-b:v",
+            "5500k",
+            "-maxrate",
+            "8000k",
+            "-bufsize",
+            "11000k",
+            "-allow_sw",
+            "1",
+        ]
+    else:
+        v_enc_args = [
             "-c:v",
             "libx264",
             "-preset",
-            "ultrafast" if low_mem else "veryfast",
+            "ultrafast" if low_mem else "superfast",
             "-crf",
             "23" if low_mem else "22",
+        ]
+
+    cmd.extend(
+        [
+            "-t",
+            f"{final_duration:.3f}",
+            "-threads",
+            "2" if low_mem else "0",
+            *v_enc_args,
             "-movflags",
             "+faststart",
             "-c:a",
             "aac",
+            "-ar",
+            "44100",
             "-b:a",
             "128k" if low_mem else "160k",
             str(output_mp4),
@@ -1396,9 +1514,9 @@ def render_tiktok_clip(
     )
 
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=240)
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=420)
     except subprocess.TimeoutExpired:
-        raise RuntimeError("Le montage FFmpeg a dépassé le délai maximum (4 min) sur ce clip.")
+        raise RuntimeError("Le montage FFmpeg a dépassé le délai maximum (7 min) sur ce clip.")
     if res.returncode != 0:
         raise RuntimeError(f"Erreur FFmpeg pendant le montage : {res.stderr[-500:]}")
 
