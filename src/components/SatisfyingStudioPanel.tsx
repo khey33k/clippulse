@@ -826,7 +826,7 @@ export function SatisfyingStudioPanel({
                   onClick={() => onChange({ ...config, spiralStyle: st.id })}
                   className={`group relative flex items-center gap-3 rounded-2xl border p-3 text-left transition active:scale-[0.98] ${
                     active
-                      ? "border-pulse-pink/80 bg-gradient-to-br from-pulse-pink/15 via-pulse-violet/10 to-pulse-cyan/10 shadow-[0_0_20px_rgba(254,44,85,0.16)]"
+                      ? "border-pulse-pink/55 bg-white/[0.08] ring-1 ring-pulse-pink/20"
                       : "border-white/10 bg-white/[0.03] hover:border-white/25 hover:bg-white/[0.06]"
                   }`}
                 >

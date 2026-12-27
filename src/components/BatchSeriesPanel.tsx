@@ -31,14 +31,14 @@ export function BatchSeriesPanel({
   const isMorale = mode === "motion_2d";
 
   return (
-    <section className="studio-card rounded-3xl border border-pulse-violet/30 bg-gradient-to-br from-pulse-violet/10 via-black/40 to-pulse-cyan/10 p-4 sm:p-5">
+    <section className="studio-card rounded-3xl p-4 sm:p-5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-pulse-violet/25 text-pulse-cyan">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.06] text-pulse-cyan ring-1 ring-white/10">
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-black text-white">
+            <h3 className="text-sm font-bold text-white">
               Mode Série Auto (Batch 3–7 Jours)
             </h3>
             <p className="text-[11px] text-zinc-400">
@@ -50,7 +50,7 @@ export function BatchSeriesPanel({
         <button
           type="button"
           onClick={() => setSeriesOpen((v) => !v)}
-          className="shrink-0 rounded-xl border border-pulse-cyan/40 bg-pulse-cyan/15 px-3 py-1.5 text-xs font-bold text-pulse-cyan hover:bg-pulse-cyan/25"
+          className="shrink-0 rounded-xl border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/10"
         >
           {seriesOpen ? "Fermer" : "Créer une série"}
         </button>

@@ -6,18 +6,20 @@ export default {
     extend: {
       colors: {
         pulse: {
-          bg: "#09090E",
-          card: "#12121B",
-          elevated: "#1A1A27",
-          border: "#27273A",
-          pink: "#FE2C55",
-          cyan: "#25F4EE",
-          violet: "#8B5CF6",
+          bg: "#06070A",
+          surface: "#0C0E13",
+          card: "#10131A",
+          elevated: "#171B24",
+          border: "#222736",
+          pink: "#FF2E5B",
+          cyan: "#2CE5DC",
+          violet: "#8B6CF6",
           lime: "#A3E635",
         },
       },
       fontFamily: {
         sans: [
+          "Plus Jakarta Sans",
           "-apple-system",
           "BlinkMacSystemFont",
           "SF Pro Display",
@@ -25,10 +27,18 @@ export default {
           "system-ui",
           "sans-serif",
         ],
+        mono: [
+          "JetBrains Mono",
+          "ui-monospace",
+          "SFMono-Regular",
+          "Menlo",
+          "monospace",
+        ],
       },
       boxShadow: {
-        neonPink: "0 0 24px -4px rgba(254, 44, 85, 0.45)",
-        neonCyan: "0 0 24px -4px rgba(37, 244, 238, 0.35)",
+        neonPink: "0 10px 28px -8px rgba(255, 46, 91, 0.42)",
+        neonCyan: "0 8px 24px -8px rgba(44, 229, 220, 0.24)",
+        studio: "0 20px 50px -20px rgba(0, 0, 0, 0.85)",
       },
     },
   },

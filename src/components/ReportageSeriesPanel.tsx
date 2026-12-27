@@ -265,7 +265,7 @@ export function ReportageSeriesPanel({
                   onClick={() => onChange({ ...config, partCount: n })}
                   className={`rounded-2xl border py-2.5 text-center text-xs font-black transition active:scale-95 ${
                     active
-                      ? "border-pulse-pink/70 bg-gradient-to-br from-pulse-pink/25 to-rose-500/15 text-white shadow-neonPink"
+                      ? "border-pulse-pink/55 bg-white/[0.08] text-white ring-1 ring-pulse-pink/20"
                       : "border-white/10 bg-black/35 text-zinc-400 hover:border-white/20 hover:text-white"
                   }`}
                 >

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles, Wifi, WifiOff, X } from "lucide-react";
+import { Sparkles, WifiOff, X } from "lucide-react";
 import { BottomNav } from "@/components/BottomNav";
 import { ClipsView } from "@/components/ClipsView";
 import { CreateView } from "@/components/CreateView";
@@ -932,9 +932,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#07070B] text-white">
-      {/* Subtle Ambient Studio Glow */}
-      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(37,244,238,0.09),transparent_45%),radial-gradient(ellipse_at_top_left,rgba(254,44,85,0.12),transparent_42%)]" />
+    <div className="min-h-screen bg-pulse-bg text-zinc-100">
+      {/* Architectural Studio Ambient Light */}
+      <div className="studio-grid-bg pointer-events-none fixed inset-0" />
 
       {/* Desktop Pro Left Sidebar (>= 1024px) */}
       <SidebarNav
@@ -943,43 +943,54 @@ export default function App() {
         clipCount={clips.length}
         scheduledCount={scheduledCount}
         health={health}
+        activeJob={activeJob}
+        isGenerating={isGenerating}
       />
 
       {/* iPhone 18 Pro / Mobile Sticky Frosted Header (< 1024px) */}
-      <header className="sticky top-0 z-30 border-b border-white/[0.08] glass-panel pt-safe lg:hidden">
+      <header className="glass-panel sticky top-0 z-30 border-b border-white/[0.065] pt-safe lg:hidden">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 pb-3 pt-1">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-tr from-pulse-pink via-pulse-violet to-pulse-cyan shadow-neonPink">
+          <button
+            type="button"
+            onClick={() => setActiveTab("create")}
+            className="flex items-center gap-2.5 text-left"
+          >
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-b from-pulse-pink to-rose-600 shadow-neonPink ring-1 ring-white/25">
               <Sparkles className="h-4 w-4 text-white" />
             </div>
             <div>
-              <h1 className="text-base font-black tracking-tight">
-                Clip<span className="gradient-text">Pulse</span>
-              </h1>
-              <p className="text-[10px] font-medium text-zinc-400">
-                Studio TikTok • Reels • Shorts
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-[15px] font-extrabold tracking-tight text-white">
+                  Clip<span className="text-pulse-pink">Pulse</span>
+                </h1>
+                <span className="rounded bg-white/[0.07] px-1 py-0.5 font-mono text-[8px] font-semibold uppercase text-zinc-400">
+                  PRO
+                </span>
+              </div>
+              <p className="text-[10px] font-medium text-zinc-500">
+                Atelier TikTok • Reels • Shorts
               </p>
             </div>
-          </div>
+          </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("settings")}
             className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
               health.status === "ok"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                : "border-white/10 bg-white/[0.05] text-zinc-300"
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                : "border-white/10 bg-white/[0.04] text-zinc-300"
             }`}
           >
             {health.status === "ok" ? (
               <>
-                <Wifi className="h-3 w-3" />
-                Moteur Pro
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+                Moteur Prêt
               </>
             ) : (
               <>
                 <WifiOff className="h-3 w-3 text-amber-400" />
-                Mode Démo
+                Démo
               </>
             )}
           </button>
@@ -987,8 +998,8 @@ export default function App() {
       </header>
 
       {/* Adaptive Content Area: Centered mobile on iPhone 18 Pro, Full Pro Studio beside Sidebar on Desktop */}
-      <div className="relative z-10 lg:pl-64">
-        <main className="mx-auto max-w-2xl px-4 pb-28 pt-4 sm:px-6 lg:max-w-7xl lg:px-8 lg:pb-12 lg:pt-8">
+      <div className="relative z-10 lg:pl-[252px]">
+        <main className="mx-auto max-w-2xl px-4 pb-32 pt-4 sm:px-6 lg:max-w-[1360px] lg:px-8 lg:pb-14 lg:pt-7">
           <IphoneInstallBanner />
 
           <div key={activeTab} className="animate-fade-in">
@@ -1072,9 +1083,9 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="animate-toast-in fixed left-1/2 top-20 z-50 flex w-[90%] max-w-sm -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-pulse-cyan/40 bg-[#12121D]/95 px-4 py-3 text-xs font-bold text-white shadow-[0_16px_48px_rgba(0,0,0,0.65),0_0_24px_rgba(37,244,238,0.16)] backdrop-blur-2xl lg:left-auto lg:right-6 lg:top-6 lg:translate-x-0"
+          className="animate-toast-in fixed left-1/2 top-20 z-50 flex w-[92%] max-w-sm -translate-x-1/2 items-center gap-2.5 rounded-2xl border border-white/15 bg-[#12151E]/95 px-4 py-3 text-xs font-semibold text-white shadow-[0_20px_50px_rgba(0,0,0,0.75)] backdrop-blur-2xl lg:left-auto lg:right-6 lg:top-6 lg:translate-x-0"
         >
-          <span className="h-2 w-2 shrink-0 rounded-full bg-pulse-cyan shadow-[0_0_10px_#25F4EE]" />
+          <span className="h-2 w-2 shrink-0 rounded-full bg-pulse-cyan shadow-[0_0_8px_#2CE5DC]" />
           <span className="flex-1 text-left leading-snug">{toast}</span>
           <button
             type="button"

@@ -76,70 +76,105 @@ interface CreateViewProps {
   onNotify?: (msg: string) => void;
 }
 
-const STUDIO_MODES = [
+type ModeCategory = "all" | "video" | "ai" | "viral";
+
+const STUDIO_MODES: Array<{
+  id: MontageMode;
+  title: string;
+  shortTitle: string;
+  subtitle: string;
+  icon: typeof Scissors;
+  badge: string;
+  category: Exclude<ModeCategory, "all">;
+}> = [
   {
-    id: "best_moments" as const,
+    id: "best_moments",
     title: "Meilleurs Moments",
+    shortTitle: "Clips IA",
     subtitle: "Lien YouTube → Clips 9:16",
     icon: Scissors,
     badge: "Auto-Cut IA",
+    category: "video",
   },
   {
-    id: "reportage_series" as const,
+    id: "reportage_series",
     title: "Série Reportage",
+    shortTitle: "Reportage",
     subtitle: "Docu → Partie 1, 2, 3, 4, 5",
     icon: Layers,
-    badge: "Série 1→5 🔥",
+    badge: "Série 1→5",
+    category: "video",
   },
   {
-    id: "sport_highlights" as const,
+    id: "sport_highlights",
     title: "Highlights Sport",
+    shortTitle: "Sport",
     subtitle: "Boxe, Foot, MMA → Clips 1→5",
     icon: Trophy,
-    badge: "Veille 🥊⚽",
+    badge: "Veille",
+    category: "video",
   },
   {
-    id: "edit_core" as const,
+    id: "edit_core",
     title: "Edit / Core",
-    subtitle: "Maes Core, Velocity, Beat-Drop",
+    shortTitle: "Edit Core",
+    subtitle: "Velocity, HDR & Beat-Drop",
     icon: Film,
-    badge: "Beat-Sync ✨",
+    badge: "Beat-Sync",
+    category: "viral",
   },
   {
-    id: "satisfying_ball" as const,
+    id: "satisfying_ball",
     title: "Balle Satisfaisante",
-    subtitle: "Spirale Néon 1500 → ?",
+    shortTitle: "Balle ASMR",
+    subtitle: "Stem Unlocker, Arc-en-Ciel & 1500",
     icon: Orbit,
-    badge: "Viral ASMR",
+    badge: "ASMR Viral",
+    category: "viral",
   },
   {
-    id: "meme_pov" as const,
+    id: "meme_pov",
     title: "Mème POV / Drôle",
-    subtitle: "Phrase + Photo/Vidéo Drop",
+    shortTitle: "Mème POV",
+    subtitle: "Phrase + Réaction Détourée / Drop",
     icon: Laugh,
-    badge: "Humour 💀",
+    badge: "Humour",
+    category: "viral",
   },
   {
-    id: "motion_2d" as const,
+    id: "motion_2d",
     title: "Morale 2D Animée",
-    subtitle: "Style MoraleCachée 30fps",
+    shortTitle: "Morale 2D",
+    subtitle: "MoraleCachée, Paper Mono, Neon Grid",
     icon: Brain,
-    badge: "2D Vector",
+    badge: "2D Studio",
+    category: "ai",
   },
   {
-    id: "story_voiceover" as const,
+    id: "story_voiceover",
     title: "Histoire + Voix Off",
-    subtitle: "Illustrations IA + Narration",
+    shortTitle: "Histoire IA",
+    subtitle: "Cartoon 2D, Pixel Rétro & Thriller",
     icon: BookOpen,
     badge: "Voix Neurale",
+    category: "ai",
   },
   {
-    id: "music_breakdown" as const,
+    id: "music_breakdown",
     title: "Décryptage Clip",
-    subtitle: "PNL, Rap → Secrets & Zooms",
+    shortTitle: "Décryptage",
+    subtitle: "PNL, Rap → Secrets & Vinyle",
     icon: Disc3,
     badge: "Gemini Vision",
+    category: "ai",
   },
+];
+
+const MODE_CATEGORIES: Array<{ id: ModeCategory; label: string }> = [
+  { id: "all", label: "Tous (9)" },
+  { id: "video", label: "Vidéo & Clips" },
+  { id: "viral", label: "Viral & Edits" },
+  { id: "ai", label: "Studio IA" },
 ];
 
 export function CreateView({
@@ -175,6 +210,7 @@ export function CreateView({
 }: CreateViewProps) {
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const [showFactoryModal, setShowFactoryModal] = useState(false);
+  const [modeCategory, setModeCategory] = useState<ModeCategory>("all");
   const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
@@ -188,6 +224,19 @@ export function CreateView({
     }, 1000);
     return () => window.clearInterval(t);
   }, [isGenerating]);
+
+  const activeModeMeta = useMemo(
+    () => STUDIO_MODES.find((m) => m.id === montageMode) || STUDIO_MODES[0],
+    [montageMode]
+  );
+
+  const visibleModes = useMemo(
+    () =>
+      modeCategory === "all"
+        ? STUDIO_MODES
+        : STUDIO_MODES.filter((m) => m.category === modeCategory),
+    [modeCategory]
+  );
 
   const youtubeId = useMemo(
     () => extractYoutubeId(config.youtubeUrl),
@@ -270,7 +319,8 @@ export function CreateView({
     (memeConfig.autoFindMedia ||
       Boolean(memeConfig.media1Id) ||
       Boolean(extractYoutubeId(memeConfig.youtubeUrl1))) &&
-    (!memeConfig.youtubeUrl2.trim() || Boolean(extractYoutubeId(memeConfig.youtubeUrl2))) &&
+    (!memeConfig.youtubeUrl2.trim() ||
+      Boolean(extractYoutubeId(memeConfig.youtubeUrl2))) &&
     (!memeConfig.musicYoutubeUrl.trim() ||
       Boolean(extractYoutubeId(memeConfig.musicYoutubeUrl)));
 
@@ -295,22 +345,22 @@ export function CreateView({
 
   const ctaLabel =
     montageMode === "best_moments"
-      ? `Générer ${config.clipCount} clip${config.clipCount > 1 ? "s" : ""} Pour Toi`
+      ? `Générer ${config.clipCount} clip${config.clipCount > 1 ? "s" : ""} 9:16`
       : montageMode === "reportage_series"
-      ? `Découper en ${reportageConfig.partCount} Parties (1 → ${reportageConfig.partCount} • ~${reportageConfig.partDuration}s)`
+      ? `Découper ${reportageConfig.partCount} Parties (~${reportageConfig.partDuration}s)`
       : montageMode === "sport_highlights"
-      ? `Extraire ${sportHighlightsConfig.partCount} Highlights ${sportBadgePrefix} (1 → ${sportHighlightsConfig.partCount} • ~${sportHighlightsConfig.partDuration}s)`
+      ? `Extraire ${sportHighlightsConfig.partCount} Highlights ${sportBadgePrefix}`
       : montageMode === "edit_core"
-      ? `Créer l'Edit / Core (${editCoreConfig.clipCount} plans • ~${editCoreConfig.targetDuration}s)`
+      ? `Créer l'Edit / Core (${editCoreConfig.clipCount} plans • ${editCoreConfig.targetDuration}s)`
       : montageMode === "satisfying_ball"
-      ? `Créer la Spirale (${satisfyingConfig.ringCount} anneaux • ${satisfyingConfig.targetDuration}s)`
+      ? `Créer la Spirale (${satisfyingConfig.ringCount} • ${satisfyingConfig.targetDuration}s)`
       : montageMode === "meme_pov"
       ? `Créer le Mème POV (${memeConfig.targetDuration}s)`
       : montageMode === "story_voiceover"
-      ? `Créer l'Histoire Animée (${storyConfig.targetDuration}s)`
+      ? `Créer l'Histoire IA (${storyConfig.targetDuration}s)`
       : montageMode === "motion_2d"
-      ? `Créer l'Animation 2D Morale (${moraleConfig.targetDuration}s)`
-      : `Décrypter le Clip Musical (${breakdownConfig.targetDuration}s)`;
+      ? `Créer la Morale 2D (${moraleConfig.targetDuration}s)`
+      : `Décrypter le Clip (${breakdownConfig.targetDuration}s)`;
 
   const previewProps = {
     config,
@@ -429,28 +479,35 @@ export function CreateView({
         : false,
     memeConfig,
     satisfyingConfig,
+    bestVisualLook: config.visualLook,
+    reportageVisualStyle: reportageConfig.visualStyle,
+    sportVisualStyle: sportHighlightsConfig.visualStyle,
+    editCoreColorGrade: editCoreConfig.colorGrade,
+    storyAnimationStyle: storyConfig.animationStyle,
+    moraleVisualStyle: moraleConfig.visualStyle,
+    breakdownVisualTheme: breakdownConfig.visualTheme,
   };
 
   const renderGenerateButton = () => {
     const prog = activeJob ? Math.round(activeJob.progress) : 0;
     const stages = [
       { label: "Script IA", min: 5, done: prog >= 28 },
-      { label: "Audio / Voix", min: 28, done: prog >= 55 },
-      { label: "Visuels 9:16", min: 55, done: prog >= 85 },
+      { label: "Audio", min: 28, done: prog >= 55 },
+      { label: "Rendu 9:16", min: 55, done: prog >= 85 },
       { label: "Export MP4", min: 85, done: prog >= 99 },
     ];
     const mins = Math.floor(elapsedSec / 60);
     const secs = (elapsedSec % 60).toString().padStart(2, "0");
 
     return (
-      <div className="space-y-2.5">
+      <div className="space-y-3">
         {activeJob && isGenerating && (
-          <div className="rounded-2xl border border-pulse-cyan/45 bg-gradient-to-br from-pulse-cyan/10 via-[#10101A] to-pulse-pink/10 p-3.5 shadow-neonCyan">
+          <div className="rounded-2xl border border-pulse-cyan/30 bg-[#0A0D14] p-3.5 shadow-neonCyan">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2.5">
                 <Loader2 className="h-4 w-4 shrink-0 animate-spin text-pulse-cyan" />
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-extrabold text-white">
+                  <p className="truncate text-xs font-bold text-white">
                     {activeJob.stepLabel}
                   </p>
                   <p className="truncate text-[11px] text-zinc-400">
@@ -459,18 +516,18 @@ export function CreateView({
                 </div>
               </div>
               <div className="shrink-0 text-right">
-                <p className="text-sm font-black tabular-nums text-pulse-cyan">
+                <p className="font-mono text-sm font-bold tabular-nums text-pulse-cyan">
                   {prog}%
                 </p>
-                <p className="font-mono text-[10px] text-zinc-400">
+                <p className="font-mono text-[10px] text-zinc-500">
                   {mins}:{secs}
                 </p>
               </div>
             </div>
 
-            <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-black/60 p-0.5">
+            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-pulse-pink via-pulse-violet to-pulse-cyan transition-all duration-500"
+                className="h-full rounded-full bg-gradient-to-r from-pulse-pink to-pulse-cyan transition-all duration-500"
                 style={{ width: `${Math.max(6, prog)}%` }}
               />
             </div>
@@ -481,12 +538,12 @@ export function CreateView({
                 return (
                   <div
                     key={st.label}
-                    className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[9px] font-bold transition ${
+                    className={`flex items-center justify-center gap-1 rounded-lg px-1.5 py-1 text-[9px] font-semibold transition ${
                       st.done
-                        ? "bg-emerald-500/20 text-emerald-300"
+                        ? "bg-emerald-500/15 text-emerald-300"
                         : active
-                        ? "bg-pulse-cyan/20 text-pulse-cyan ring-1 ring-pulse-cyan/40"
-                        : "bg-black/40 text-zinc-500"
+                        ? "bg-pulse-cyan/15 text-pulse-cyan ring-1 ring-pulse-cyan/30"
+                        : "bg-white/[0.03] text-zinc-500"
                     }`}
                   >
                     {st.done && <CheckCircle2 className="h-2.5 w-2.5 shrink-0" />}
@@ -502,16 +559,16 @@ export function CreateView({
           type="button"
           disabled={!canGenerate || isGenerating}
           onClick={onGenerate}
-          className="btn-tiktok flex w-full items-center justify-center gap-2.5 rounded-2xl px-5 py-4 text-[15px] font-extrabold tracking-tight text-white shadow-neonPink disabled:cursor-not-allowed disabled:opacity-40"
+          className="btn-tiktok flex w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-[14px] font-bold tracking-tight text-white disabled:cursor-not-allowed disabled:opacity-35"
         >
           {isGenerating ? (
             <>
-              <Loader2 className="h-5 w-5 animate-spin" />
-              Production vidéo en cours ({prog}%)...
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Production en cours ({prog}%)...
             </>
           ) : (
             <>
-              <Sparkles className="h-5 w-5" />
+              <Sparkles className="h-4 w-4" />
               {ctaLabel}
             </>
           )}
@@ -519,26 +576,33 @@ export function CreateView({
 
         {!isBackendOnline && (
           <p className="text-center text-[11px] leading-relaxed text-zinc-500">
-            Mode Démo actif. Connecte ton serveur FFmpeg dans{" "}
-            <span className="font-medium text-zinc-300">Studio / Moteur</span> pour
-            exporter les vrais MP4 9:16 avec musique mixée.
+            Mode Démo actif. Connecte le serveur dans{" "}
+            <span className="font-medium text-zinc-300">Moteur &amp; App</span>{" "}
+            pour exporter les vrais MP4 9:16.
           </p>
         )}
       </div>
     );
   };
 
+  const ActiveIcon = activeModeMeta.icon;
+
   return (
-    <div className="space-y-5">
-      {/* Desktop Page Title + Mobile Quick Preview Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      {/* Studio Top Bar */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl font-black tracking-tight text-white lg:text-2xl">
-            Studio de Création Virale
-          </h2>
-          <p className="text-xs text-zinc-400 lg:text-sm">
-            Colle un lien YouTube : découpage IA, sous-titres karaoké &amp; musique
-            qui retient l&apos;attention.
+          <div className="flex items-center gap-2">
+            <h2 className="text-2xl font-extrabold tracking-tight text-white lg:text-[26px]">
+              Studio Créatif
+            </h2>
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-400">
+              9 formats entraînés
+            </span>
+          </div>
+          <p className="mt-1 text-xs text-zinc-400 lg:text-[13px]">
+            Choisis ton format viral, ajuste le style visuel et lance le rendu
+            9:16 haute définition.
           </p>
         </div>
 
@@ -547,7 +611,7 @@ export function CreateView({
             <button
               type="button"
               onClick={() => setShowFactoryModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs font-extrabold text-emerald-300 transition hover:bg-emerald-500/25 active:scale-95"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 active:scale-95"
             >
               <Factory className="h-3.5 w-3.5" />
               Usine Auto → Drive
@@ -556,10 +620,10 @@ export function CreateView({
           <button
             type="button"
             onClick={() => setShowMobilePreview((v) => !v)}
-            className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-semibold text-white transition active:scale-95 lg:hidden"
+            className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-zinc-100 transition hover:bg-white/10 active:scale-95 lg:hidden"
           >
             <Eye className="h-3.5 w-3.5 text-pulse-cyan" />
-            {showMobilePreview ? "Masquer aperçu" : "Aperçu 9:16"}
+            {showMobilePreview ? "Masquer" : "Aperçu 9:16"}
           </button>
         </div>
       </div>
@@ -580,74 +644,120 @@ export function CreateView({
         </div>
       )}
 
-      {/* 7-MODE PRO STUDIO SWITCHER */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-        {STUDIO_MODES.map((mode) => {
-          const Icon = mode.icon;
-          const active = montageMode === mode.id;
-          return (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => onChangeMontageMode(mode.id)}
-              className={`group flex items-start gap-3 rounded-3xl border p-3.5 text-left transition active:scale-[0.99] ${
-                active
-                  ? "border-pulse-cyan/70 bg-gradient-to-br from-pulse-pink/15 via-[#131320] to-pulse-cyan/15 shadow-neonCyan"
-                  : "border-white/10 bg-white/[0.03] hover:border-white/20"
-              }`}
-            >
-              <div
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl transition ${
-                  active
-                    ? "bg-gradient-to-tr from-pulse-pink to-pulse-cyan text-white shadow"
-                    : "bg-white/[0.06] text-zinc-400 group-hover:text-white"
-                }`}
-              >
-                <Icon className="h-5 w-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-black leading-tight text-white sm:text-sm">
-                    {mode.title}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-[11px] text-zinc-400">
-                  {mode.subtitle}
-                </p>
-                <span
-                  className={`mt-1.5 inline-block rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
-                    active
-                      ? "bg-pulse-cyan/20 text-pulse-cyan"
-                      : "bg-white/[0.06] text-zinc-500"
+      {/* ARCHITECTURAL 9-MODE STUDIO MATRIX */}
+      <section className="studio-card rounded-3xl p-3.5 sm:p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+              Format de montage
+            </span>
+            <span className="hidden h-1 w-1 rounded-full bg-zinc-700 sm:inline-block" />
+            <span className="hidden text-xs font-medium text-zinc-300 sm:inline-flex sm:items-center sm:gap-1.5">
+              <ActiveIcon className="h-3.5 w-3.5 text-pulse-pink" />
+              {activeModeMeta.title}
+            </span>
+          </div>
+
+          {/* Sleek Category Filter Segmented Control */}
+          <div className="no-scrollbar flex w-full items-center justify-between gap-1 overflow-x-auto rounded-xl border border-white/[0.06] bg-black/40 p-1 sm:w-auto sm:justify-start">
+            {MODE_CATEGORIES.map((cat) => {
+              const selected = modeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setModeCategory(cat.id)}
+                  className={`flex-1 shrink-0 rounded-lg px-2 py-1 text-center text-[10.5px] font-semibold transition sm:flex-none sm:px-2.5 sm:text-[11px] ${
+                    selected
+                      ? "bg-white/[0.11] text-white shadow-sm"
+                      : "text-zinc-500 hover:text-zinc-200"
                   }`}
                 >
-                  {mode.badge}
-                </span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* 1-Click Pro Creator Presets Rail (for Best Moments mode) */}
-      {montageMode === "best_moments" && (
-        <div className="no-scrollbar flex snap-x snap-mandatory gap-2 overflow-x-auto pb-1">
-          {CREATOR_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => onChangeConfig({ ...config, ...preset.patch })}
-              className="flex shrink-0 snap-start items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-2 text-left transition hover:border-pulse-cyan/40 hover:bg-white/[0.08] active:scale-95"
-            >
-              <Zap className="h-3.5 w-3.5 text-pulse-cyan" />
-              <div>
-                <p className="text-xs font-bold text-white">{preset.label}</p>
-                <p className="text-[10px] text-zinc-400">{preset.badge}</p>
-              </div>
-            </button>
-          ))}
+                  {cat.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      )}
+
+        {/* Balanced 3x3 Matrix (zero orphan cards) */}
+        <div className="grid grid-cols-3 gap-2">
+          {visibleModes.map((mode) => {
+            const Icon = mode.icon;
+            const active = montageMode === mode.id;
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => onChangeMontageMode(mode.id)}
+                className={`group relative flex flex-col items-start gap-2 rounded-2xl border p-2.5 text-left transition-all duration-150 active:scale-[0.985] sm:flex-row sm:items-center sm:gap-3 sm:p-3 ${
+                  active
+                    ? "border-pulse-pink/55 bg-white/[0.075] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] ring-1 ring-pulse-pink/25"
+                    : "border-white/[0.06] bg-white/[0.02] hover:border-white/[0.14] hover:bg-white/[0.045]"
+                }`}
+              >
+                <div
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl transition-colors sm:h-9 sm:w-9 ${
+                    active
+                      ? "bg-pulse-pink text-white shadow-neonPink"
+                      : "bg-white/[0.05] text-zinc-400 group-hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="truncate text-[11px] font-bold leading-tight text-white sm:text-[13px]">
+                      <span className="sm:hidden">{mode.shortTitle}</span>
+                      <span className="hidden sm:inline">{mode.title}</span>
+                    </span>
+                    <span
+                      className={`hidden shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wide xl:inline-block ${
+                        active
+                          ? "bg-pulse-pink/20 text-rose-200"
+                          : "bg-white/[0.05] text-zinc-500"
+                      }`}
+                    >
+                      {mode.badge}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 hidden truncate text-[11px] text-zinc-400 sm:block">
+                    {mode.subtitle}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 1-Click Pro Creator Presets Rail (for Best Moments mode) */}
+        {montageMode === "best_moments" && (
+          <div className="mt-3 border-t border-white/[0.06] pt-3">
+            <div className="no-scrollbar flex snap-x snap-mandatory items-center gap-2 overflow-x-auto pb-0.5">
+              <span className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                Presets :
+              </span>
+              {CREATOR_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => onChangeConfig({ ...config, ...preset.patch })}
+                  className="flex shrink-0 snap-start items-center gap-2 rounded-xl border border-white/[0.08] bg-black/35 px-3 py-1.5 text-left transition hover:border-white/20 hover:bg-white/[0.06] active:scale-95"
+                >
+                  <Zap className="h-3 w-3 text-pulse-cyan" />
+                  <span className="text-xs font-semibold text-zinc-100">
+                    {preset.label}
+                  </span>
+                  <span className="hidden text-[10px] text-zinc-500 sm:inline">
+                    • {preset.badge}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Responsive 2-Column Desktop Studio / Single-Column iPhone 18 Pro */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
@@ -706,7 +816,8 @@ export function CreateView({
             />
           )}
 
-          {(montageMode === "story_voiceover" || montageMode === "motion_2d") && (
+          {(montageMode === "story_voiceover" ||
+            montageMode === "motion_2d") && (
             <BatchSeriesPanel
               mode={montageMode}
               storyConfig={storyConfig}
@@ -737,11 +848,11 @@ export function CreateView({
           <div className="pb-2 lg:hidden">{renderGenerateButton()}</div>
         </div>
 
-        {/* RIGHT COLUMN: Sticky Live iPhone 18 Pro Studio Preview + CTA (Desktop only) */}
+        {/* RIGHT COLUMN: Sticky Live iPhone 18 Pro Studio Monitor + CTA (Desktop only) */}
         <aside className="hidden lg:sticky lg:top-6 lg:col-span-5 lg:block xl:col-span-4">
           <div className="studio-card space-y-5 rounded-3xl p-5">
             <LivePhonePreview {...previewProps} />
-            <div className="border-t border-white/[0.08] pt-4">
+            <div className="border-t border-white/[0.07] pt-4">
               {renderGenerateButton()}
             </div>
           </div>

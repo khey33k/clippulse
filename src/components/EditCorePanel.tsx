@@ -447,7 +447,7 @@ export function EditCorePanel({ config, onChange }: EditCorePanelProps) {
                 }
                 className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition ${
                   active
-                    ? "border-pulse-cyan/70 bg-gradient-to-br from-pulse-pink/15 via-black/40 to-pulse-cyan/15 shadow-neonCyan"
+                    ? "border-pulse-pink/55 bg-white/[0.08] ring-1 ring-pulse-pink/20"
                     : "border-white/10 bg-white/[0.03] hover:border-white/20"
                 }`}
               >

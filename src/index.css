@@ -5,12 +5,20 @@
 @layer base {
   :root {
     color-scheme: dark;
+    --bg-canvas: #06070a;
+    --bg-surface: #0c0e13;
+    --bg-card: #10131a;
+    --bg-elevated: #171b24;
+    --border-hairline: rgba(255, 255, 255, 0.075);
+    --border-hover: rgba(255, 255, 255, 0.16);
+    --accent-primary: #ff2e5b;
+    --accent-secondary: #2ce5dc;
   }
 
   html,
   body {
-    background-color: #06060a;
-    color: #ffffff;
+    background-color: var(--bg-canvas);
+    color: #f4f5f8;
     overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
@@ -25,7 +33,12 @@
   select:focus-visible,
   textarea:focus-visible {
     outline: none;
-    box-shadow: 0 0 0 2px rgba(37, 244, 238, 0.65);
+    box-shadow: 0 0 0 2px rgba(44, 229, 220, 0.55);
+  }
+
+  select option {
+    background-color: #10131a;
+    color: #f4f5f8;
   }
 
   ::-webkit-scrollbar {
@@ -36,11 +49,11 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.12);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.24);
   }
 }
 
@@ -61,73 +74,148 @@
   padding-bottom: max(env(safe-area-inset-bottom), 14px);
 }
 
+/* Architectural Studio Surfaces */
 .glass-panel {
-  background: rgba(12, 12, 20, 0.78);
-  backdrop-filter: blur(28px) saturate(170%);
-  -webkit-backdrop-filter: blur(28px) saturate(170%);
+  background: rgba(8, 10, 14, 0.78);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
 }
 
 .liquid-dock {
-  background: linear-gradient(180deg, rgba(24, 24, 38, 0.86) 0%, rgba(13, 13, 22, 0.92) 100%);
-  backdrop-filter: blur(36px) saturate(190%);
-  -webkit-backdrop-filter: blur(36px) saturate(190%);
+  background: linear-gradient(
+    180deg,
+    rgba(22, 25, 34, 0.88) 0%,
+    rgba(11, 13, 18, 0.94) 100%
+  );
+  backdrop-filter: blur(36px) saturate(185%);
+  -webkit-backdrop-filter: blur(36px) saturate(185%);
   box-shadow:
-    0 16px 44px rgba(0, 0, 0, 0.65),
+    0 20px 48px rgba(0, 0, 0, 0.75),
     0 0 0 1px rgba(255, 255, 255, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .studio-card {
-  background: linear-gradient(180deg, rgba(22, 23, 36, 0.86) 0%, rgba(12, 12, 20, 0.96) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.085);
+  background: linear-gradient(
+    180deg,
+    rgba(18, 21, 29, 0.92) 0%,
+    rgba(12, 14, 19, 0.98) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.075);
   box-shadow:
-    0 14px 36px -14px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 rgba(255, 255, 255, 0.065);
-  transition: border-color 0.2s ease, box-shadow 0.25s ease, transform 0.2s ease;
+    0 18px 42px -20px rgba(0, 0, 0, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.25s ease,
+    transform 0.2s ease,
+    background-color 0.2s ease;
 }
 
 .studio-card-hover:hover {
-  border-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.16);
   box-shadow:
-    0 20px 44px -16px rgba(0, 0, 0, 0.82),
-    0 0 0 1px rgba(37, 244, 238, 0.1),
+    0 24px 52px -18px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(255, 255, 255, 0.06),
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
   transform: translateY(-2px);
 }
 
-.pill-glass {
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+.studio-subcard {
+  background: rgba(8, 10, 14, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.07);
 }
 
+.pill-glass {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* Signature Editorial Brand Gradient (refined silver-to-rose) */
 .gradient-text {
-  background: linear-gradient(135deg, #25f4ee 0%, #a855f7 52%, #fe2c55 100%);
+  background: linear-gradient(135deg, #ffffff 0%, #e4e7f2 48%, #ff4670 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
+/* Refined Pro Studio Primary Action CTA */
 .btn-tiktok {
   position: relative;
   overflow: hidden;
-  background: linear-gradient(135deg, #fe2c55 0%, #c026d3 52%, #25f4ee 100%);
-  background-size: 190% 190%;
+  background: linear-gradient(180deg, #ff3b67 0%, #e11d48 100%);
   box-shadow:
-    0 10px 28px -8px rgba(254, 44, 85, 0.52),
+    0 12px 30px -8px rgba(255, 46, 91, 0.5),
+    0 1px 2px rgba(0, 0, 0, 0.45),
     inset 0 1px 0 rgba(255, 255, 255, 0.28);
-  transition: background-position 0.35s ease, transform 0.15s ease, box-shadow 0.25s ease;
+  transition:
+    filter 0.2s ease,
+    transform 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.25s ease;
 }
 
-.btn-tiktok:hover {
-  background-position: 100% 0%;
+.btn-tiktok::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    120deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    transparent 100%
+  );
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+
+.btn-tiktok:hover:not(:disabled) {
+  filter: brightness(1.06);
   box-shadow:
-    0 14px 34px -6px rgba(254, 44, 85, 0.62),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    0 16px 36px -8px rgba(255, 46, 91, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36);
 }
 
-.btn-tiktok:active {
+.btn-tiktok:hover:not(:disabled)::after {
+  opacity: 1;
+}
+
+.btn-tiktok:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Secondary Crisp White Studio Action */
+.btn-studio-light {
+  background: #f4f5f8;
+  color: #090b10;
+  box-shadow:
+    0 8px 20px -8px rgba(255, 255, 255, 0.28),
+    inset 0 1px 0 #ffffff;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.btn-studio-light:hover:not(:disabled) {
+  background: #ffffff;
+}
+
+.btn-studio-light:active:not(:disabled) {
   transform: scale(0.98);
+}
+
+/* Subtle Architectural Studio Grid Background */
+.studio-grid-bg {
+  background-image:
+    radial-gradient(
+      ellipse 70% 45% at 50% -10%,
+      rgba(255, 46, 91, 0.085),
+      transparent 65%
+    ),
+    radial-gradient(
+      ellipse 55% 40% at 92% 6%,
+      rgba(44, 229, 220, 0.055),
+      transparent 60%
+    );
 }
 
 /* Smooth 60fps micro-animations (opacity-only .animate-fade-in never traps position:fixed modals) */
@@ -141,7 +229,7 @@
 }
 
 .animate-fade-in {
-  animation: fadeInOnly 0.2s ease-out both;
+  animation: fadeInOnly 0.22s ease-out both;
 }
 
 @keyframes fadeUp {
@@ -156,13 +244,13 @@
 }
 
 .animate-fade-up {
-  animation: fadeUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: fadeUp 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes modalIn {
   from {
     opacity: 0;
-    transform: scale(0.96) translateY(8px);
+    transform: scale(0.965) translateY(8px);
   }
   to {
     opacity: 1;
@@ -177,7 +265,7 @@
 @keyframes toastIn {
   from {
     opacity: 0;
-    transform: translateY(-10px) scale(0.96);
+    transform: translateY(-10px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -195,7 +283,7 @@
     transform: scale(1);
   }
   50% {
-    transform: scale(1.06);
+    transform: scale(1.05);
   }
 }
 
@@ -245,7 +333,7 @@ input[type="range"] {
 }
 
 input[type="range"]::-webkit-slider-runnable-track {
-  height: 6px;
+  height: 5px;
   border-radius: 9999px;
   background: rgba(255, 255, 255, 0.14);
 }
@@ -253,14 +341,19 @@ input[type="range"]::-webkit-slider-runnable-track {
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  height: 20px;
-  width: 20px;
+  height: 18px;
+  width: 18px;
   border-radius: 9999px;
   background: #ffffff;
-  border: 3px solid #fe2c55;
-  margin-top: -7px;
-  box-shadow: 0 0 14px rgba(254, 44, 85, 0.65);
-  transition: transform 0.15s ease;
+  border: 2.5px solid #ff2e5b;
+  margin-top: -6.5px;
+  box-shadow: 0 2px 10px rgba(255, 46, 91, 0.55);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+  box-shadow: 0 2px 14px rgba(255, 46, 91, 0.75);
 }
 
 input[type="range"]::-webkit-slider-thumb:active {

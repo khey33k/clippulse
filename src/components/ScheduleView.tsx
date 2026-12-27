@@ -256,14 +256,13 @@ export function ScheduleView({
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl font-black tracking-tight text-white lg:text-2xl">
-            Planning Auto • 1 Clip / Jour
+          <h2 className="text-2xl font-extrabold tracking-tight text-white lg:text-[26px]">
+            Planning Auto
           </h2>
-          <p className="text-xs text-zinc-400 lg:text-sm">
-            Programmation automatique aux meilleures heures de pic de vues
-            TikTok (France).
+          <p className="mt-1 text-xs text-zinc-400 lg:text-[13px]">
+            Publication automatique 1 clip/jour aux pics de vues TikTok (France).
           </p>
         </div>
 
@@ -271,7 +270,7 @@ export function ScheduleView({
           type="button"
           disabled={!isBackendOnline || autoQueueing || availableClips.length === 0}
           onClick={handleAutoQueueAll}
-          className="btn-tiktok flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-extrabold text-white shadow-neonPink disabled:cursor-not-allowed disabled:opacity-40"
+          className="btn-tiktok flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
         >
           {autoQueueing ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -374,7 +373,8 @@ export function ScheduleView({
               </h3>
               <p className="mt-1 text-xs text-zinc-400">
                 Clique sur <strong>Auto-remplir 1/jour</strong> ci-dessus ou sur
-                le bouton <strong>Calendrier</strong> dans <strong>Mes Clips</strong>{" "}
+                le bouton <strong>Calendrier</strong> dans{" "}
+                <strong>Bibliothèque</strong>{" "}
                 pour planifier ta semaine automatiquement.
               </p>
             </div>
@@ -486,13 +486,13 @@ export function ScheduleView({
             </div>
 
             {/* 1. iPhone Instant Push (ntfy.sh - 0€) */}
-            <div className="space-y-2 rounded-2xl border border-pulse-cyan/25 bg-pulse-cyan/[0.05] p-3.5">
+            <div className="studio-subcard space-y-2 rounded-2xl p-3.5">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-xs font-bold text-white">
                   <Bell className="h-3.5 w-3.5 text-pulse-cyan" />
                   Alerte iPhone 18 Pro (0 € immédiat)
                 </span>
-                <span className="rounded-full bg-pulse-cyan/20 px-2 py-0.5 text-[9px] font-bold text-pulse-cyan">
+                <span className="rounded-md bg-white/[0.06] px-2 py-0.5 font-mono text-[9px] font-semibold text-zinc-300">
                   ntfy.sh
                 </span>
               </div>
@@ -533,7 +533,7 @@ export function ScheduleView({
             </div>
 
             {/* 3. Official TikTok Content Posting API */}
-            <div className="space-y-2.5 rounded-2xl border border-pulse-pink/25 bg-pulse-pink/[0.05] p-3.5">
+            <div className="studio-subcard space-y-2.5 rounded-2xl p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold text-white">
                   API Officielle TikTok

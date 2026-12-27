@@ -179,7 +179,7 @@ export function ClipEditorModal({ clip, onClose, onSave }: ClipEditorModalProps)
       onClick={() => savingMode === "none" && onClose()}
     >
       <div
-        className="flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-[2rem] border border-white/15 bg-[#0E0E17] shadow-2xl sm:rounded-[2rem]"
+        className="animate-modal-in flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-[2rem] border border-white/[0.1] bg-[#0B0D13] shadow-2xl sm:rounded-[2rem]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}

@@ -436,21 +436,23 @@ export function ClipsView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h2 className="text-xl font-black tracking-tight text-white lg:text-2xl">
-              Bibliothèque de Clips ({clips.length})
+            <h2 className="text-2xl font-extrabold tracking-tight text-white lg:text-[26px]">
+              Bibliothèque
             </h2>
-            <span className="pill-glass inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold text-emerald-300">
-              <Flame className="h-3 w-3" />
-              Moy. {avgViralScore}/100
+            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-zinc-300 tabular-nums">
+              {clips.length} clips
             </span>
-            <span className="pill-glass inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-zinc-300 tabular-nums">
-              <Clock className="h-3 w-3 text-pulse-cyan" />
-              {Math.max(1, Math.round(totalDurationSec / 60))} min prêtes
+            <span className="pill-glass inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+              <Flame className="h-3 w-3" />
+              {avgViralScore}/100
+            </span>
+            <span className="pill-glass inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-medium text-zinc-400 tabular-nums">
+              <Clock className="h-3 w-3 text-zinc-400" />
+              {Math.max(1, Math.round(totalDurationSec / 60))} min
             </span>
           </div>
-          <p className="mt-1 text-xs text-zinc-400 lg:text-sm">
-            Chaque clip génère sa <strong>miniature 9:16</strong>, son{" "}
-            <strong>pack SEO TikTok</strong> et son dossier prêt pour Google Drive.
+          <p className="mt-1 text-xs text-zinc-400 lg:text-[13px]">
+            Miniatures 9:16, packs SEO TikTok et export Google Drive en un clic.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -459,15 +461,15 @@ export function ClipsView({
               <button
                 type="button"
                 onClick={() => setShowProfileGrid(true)}
-                className="inline-flex items-center gap-1.5 rounded-2xl border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/20"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:border-white/20 hover:bg-white/[0.08]"
               >
-                <Grid3X3 className="h-3.5 w-3.5" />
+                <Grid3X3 className="h-3.5 w-3.5 text-amber-300" />
                 Grille Profil
               </button>
               <button
                 type="button"
                 onClick={() => setShowFactoryModal(true)}
-                className="inline-flex items-center gap-1.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-300 transition hover:bg-emerald-500/20"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
               >
                 <Factory className="h-3.5 w-3.5" />
                 Usine Auto
@@ -475,12 +477,12 @@ export function ClipsView({
               <button
                 type="button"
                 onClick={handleToggleSelectAll}
-                className="inline-flex items-center gap-1.5 rounded-2xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-bold text-zinc-200 transition hover:bg-white/10"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.08]"
               >
                 {selectedIds.length === realClips.length ? (
                   <CheckSquare className="h-3.5 w-3.5 text-pulse-cyan" />
                 ) : (
-                  <Square className="h-3.5 w-3.5 text-zinc-400" />
+                  <Square className="h-3.5 w-3.5 text-zinc-500" />
                 )}
                 {selectedIds.length > 0
                   ? `${selectedIds.length} sélectionné${selectedIds.length > 1 ? "s" : ""}`
@@ -488,14 +490,14 @@ export function ClipsView({
               </button>
             </>
           )}
-          <div className="flex rounded-2xl border border-white/10 bg-white/[0.04] p-1 text-xs">
+          <div className="flex rounded-xl border border-white/[0.08] bg-black/40 p-1 text-xs">
             <button
               type="button"
               onClick={() => setSortBy("score")}
-              className={`rounded-xl px-3 py-1.5 font-bold transition ${
+              className={`rounded-lg px-3 py-1.5 font-semibold transition ${
                 sortBy === "score"
-                  ? "bg-pulse-pink text-white shadow"
-                  : "text-zinc-400"
+                  ? "bg-white text-black shadow-sm"
+                  : "text-zinc-400 hover:text-white"
               }`}
             >
               Score FYP
@@ -503,10 +505,10 @@ export function ClipsView({
             <button
               type="button"
               onClick={() => setSortBy("recent")}
-              className={`rounded-xl px-3 py-1.5 font-bold transition ${
+              className={`rounded-lg px-3 py-1.5 font-semibold transition ${
                 sortBy === "recent"
-                  ? "bg-pulse-pink text-white shadow"
-                  : "text-zinc-400"
+                  ? "bg-white text-black shadow-sm"
+                  : "text-zinc-400 hover:text-white"
               }`}
             >
               Récents
@@ -538,42 +540,45 @@ export function ClipsView({
           )}
         </div>
 
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          {MODE_FILTER_PILLS.map((pill) => {
-            const count =
-              pill.id === "all" ? clips.length : modeCounts[pill.id] || 0;
-            if (pill.id !== "all" && count === 0) return null;
-            const active = modeFilter === pill.id;
-            return (
-              <button
-                key={pill.id}
-                type="button"
-                onClick={() => setModeFilter(pill.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold transition active:scale-95 ${
-                  active
-                    ? "border-pulse-cyan/50 bg-pulse-cyan/15 text-white shadow-[0_0_14px_rgba(37,244,238,0.18)]"
-                    : "border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
-                }`}
-              >
-                <span>{pill.label}</span>
-                <span
-                  className={`rounded-full px-1.5 py-0.2 text-[9px] tabular-nums ${
-                    active ? "bg-pulse-cyan/25 text-pulse-cyan" : "bg-white/[0.06] text-zinc-500"
+        <div className="relative min-w-0 flex-1">
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-8">
+            {MODE_FILTER_PILLS.map((pill) => {
+              const count =
+                pill.id === "all" ? clips.length : modeCounts[pill.id] || 0;
+              if (pill.id !== "all" && count === 0) return null;
+              const active = modeFilter === pill.id;
+              return (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setModeFilter(pill.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-bold transition active:scale-95 ${
+                    active
+                      ? "border-pulse-cyan/50 bg-pulse-cyan/15 text-white shadow-[0_0_14px_rgba(37,244,238,0.18)]"
+                      : "border-white/10 bg-white/[0.03] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
                   }`}
                 >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
+                  <span>{pill.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[9px] tabular-nums ${
+                      active ? "bg-pulse-cyan/25 text-pulse-cyan" : "bg-white/[0.06] text-zinc-500"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-pulse-bg via-pulse-bg/80 to-transparent" />
         </div>
       </div>
 
       {/* Batch Folder / Google Drive Export Bar */}
       {realClips.length > 0 && (
-        <div className="studio-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border-pulse-cyan/25 bg-gradient-to-r from-pulse-cyan/[0.07] via-[#11111B] to-emerald-500/[0.07] px-4 py-3">
+        <div className="studio-card flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3.5">
           <div className="min-w-0">
-            <p className="text-xs font-extrabold text-white">
+            <p className="text-xs font-bold text-white">
               {selectedIds.length > 0
                 ? `Pack de ${selectedIds.length} clip${selectedIds.length > 1 ? "s" : ""} sélectionné${selectedIds.length > 1 ? "s" : ""}`
                 : `Exporter un dossier complet (Vidéo + Miniature 9:16 + Description)`}
@@ -598,15 +603,15 @@ export function ClipsView({
                         .map((c) => c.id);
                 handleDownloadBatchZip(ids);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/15 px-3.5 py-2 text-xs font-extrabold text-amber-200 transition hover:bg-amber-400/25 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-white/10 disabled:opacity-50"
             >
               {exportingZip ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <FolderArchive className="h-3.5 w-3.5" />
+                <FolderArchive className="h-3.5 w-3.5 text-amber-300" />
               )}
               {selectedIds.length > 0
-                ? `Télécharger Dossier (${selectedIds.length})`
+                ? `Dossier ZIP (${selectedIds.length})`
                 : "Dossier Top 5 (.zip)"}
             </button>
             <button
@@ -622,7 +627,7 @@ export function ClipsView({
                         .map((c) => c.id);
                 handleExportDrive(ids, "", "batch");
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-extrabold text-black shadow transition hover:bg-emerald-400 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-black shadow-sm transition hover:bg-emerald-400 disabled:opacity-50"
             >
               {exportingDriveId === "batch" ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -630,7 +635,7 @@ export function ClipsView({
                 <CloudUpload className="h-3.5 w-3.5" />
               )}
               {selectedIds.length > 0
-                ? `Envoyer dans Drive (${selectedIds.length})`
+                ? `Envoyer Drive (${selectedIds.length})`
                 : "Envoyer Top 5 dans Drive"}
             </button>
           </div>
@@ -1450,21 +1455,6 @@ export function ClipsView({
               </div>
             </div>
           </div>
-
-          {selectedPlayerIndex >= 0 &&
-            selectedPlayerIndex < filteredClips.length - 1 && (
-              <button
-                type="button"
-                aria-label="Clip suivant"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedClip(filteredClips[selectedPlayerIndex + 1]);
-                }}
-                className="ml-3 hidden h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white backdrop-blur-md transition hover:scale-105 hover:bg-white/20 sm:flex"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-            )}
         </div>
       )}
 
@@ -1560,21 +1550,6 @@ export function ClipsView({
               </div>
             </div>
           </div>
-
-          {selectedPlayerIndex >= 0 &&
-            selectedPlayerIndex < filteredClips.length - 1 && (
-              <button
-                type="button"
-                aria-label="Clip suivant"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedClip(filteredClips[selectedPlayerIndex + 1]);
-                }}
-                className="ml-3 hidden h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white backdrop-blur-md transition hover:scale-105 hover:bg-white/20 sm:flex"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-            )}
         </div>
       )}
 

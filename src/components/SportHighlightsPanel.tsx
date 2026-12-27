@@ -342,7 +342,7 @@ export function SportHighlightsPanel({
         </div>
 
         {/* Radar Matchs & Combats de la veille */}
-        <div className="rounded-2xl border border-pulse-cyan/25 bg-gradient-to-br from-pulse-cyan/[0.06] via-black/40 to-amber-500/[0.05] p-3">
+        <div className="studio-subcard rounded-2xl p-3">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-extrabold text-pulse-cyan">
               <Radar className="h-3.5 w-3.5" />

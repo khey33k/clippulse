@@ -404,7 +404,7 @@ export function FactoryQueueModal({
       onClick={onClose}
     >
       <div
-        className="animate-modal-in flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#0F0F18] shadow-2xl"
+        className="animate-modal-in flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/[0.1] bg-[#0B0D13] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

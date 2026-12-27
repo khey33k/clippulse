@@ -431,16 +431,16 @@ export function SettingsView({
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-black tracking-tight text-white lg:text-2xl">
-          Moteur Vidéo &amp; Clé IA
+        <h2 className="text-2xl font-extrabold tracking-tight text-white lg:text-[26px]">
+          Moteur &amp; App
         </h2>
-        <p className="text-xs text-zinc-400 lg:text-sm">
-          Colle ta clé API gratuite Gemini ici en 1 clic, sans toucher au code.
+        <p className="mt-1 text-xs text-zinc-400 lg:text-[13px]">
+          Clés API IA, stockage local, export Google Drive, session YouTube et audio personnalisé.
         </p>
       </div>
 
-      {/* NEW: Direct API Key Configuration Card */}
-      <section className="studio-card rounded-3xl border-pulse-cyan/25 bg-gradient-to-br from-pulse-cyan/[0.08] via-[#11111B] to-pulse-violet/[0.08] p-5">
+      {/* Direct API Key Configuration Card */}
+      <section className="studio-card rounded-3xl p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-pulse-cyan/15 text-pulse-cyan ring-1 ring-pulse-cyan/30">
@@ -652,7 +652,7 @@ export function SettingsView({
 
       {/* V3.5: Export Google Drive (Dossier Vidéo + Miniature + Description) */}
       {health.status === "ok" && (
-        <section className="studio-card space-y-4 rounded-3xl border-emerald-500/25 bg-gradient-to-br from-emerald-500/[0.06] via-[#11111B] to-pulse-cyan/[0.05] p-5">
+        <section className="studio-card space-y-4 rounded-3xl p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">

@@ -2,6 +2,7 @@ import {
   CalendarClock,
   Clapperboard,
   Flame,
+  Loader2,
   Monitor,
   Settings2,
   Smartphone,
@@ -9,7 +10,7 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
-import { AppTab, BackendHealth } from "@/types/clip";
+import { AppTab, BackendHealth, JobStatus } from "@/types/clip";
 
 interface SidebarNavProps {
   activeTab: AppTab;
@@ -17,6 +18,8 @@ interface SidebarNavProps {
   clipCount: number;
   scheduledCount: number;
   health: BackendHealth;
+  activeJob?: JobStatus | null;
+  isGenerating?: boolean;
 }
 
 export function SidebarNav({
@@ -25,6 +28,8 @@ export function SidebarNav({
   clipCount,
   scheduledCount,
   health,
+  activeJob,
+  isGenerating,
 }: SidebarNavProps) {
   const navItems: Array<{
     id: AppTab;
@@ -36,15 +41,15 @@ export function SidebarNav({
   }> = [
     {
       id: "create",
-      label: "Studio Clips",
-      desc: "Lien YouTube → 9:16",
+      label: "Studio",
+      desc: "9 formats IA & 9:16",
       icon: Sparkles,
       shortcut: "1",
     },
     {
       id: "clips",
-      label: "Mes Clips",
-      desc: "Export & édition MP4",
+      label: "Bibliothèque",
+      desc: "Exports, covers & Drive",
       icon: Clapperboard,
       shortcut: "2",
       badge: clipCount,
@@ -59,39 +64,57 @@ export function SidebarNav({
     },
     {
       id: "trends",
-      label: "Idées Virales",
-      desc: "Radar tendances",
+      label: "Radar Viral",
+      desc: "Idées & sources chaudes",
       icon: Flame,
       shortcut: "4",
     },
     {
       id: "settings",
       label: "Moteur & App",
-      desc: "Clé IA, FFmpeg & iOS",
+      desc: "Clés IA, Drive & iOS",
       icon: Settings2,
       shortcut: "5",
     },
   ];
 
+  const progressPct = activeJob ? Math.round(activeJob.progress) : 0;
+
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-white/[0.08] bg-[#0A0A12]/95 px-4 py-6 backdrop-blur-2xl lg:flex">
-      {/* Brand */}
-      <div className="mb-7 flex items-center gap-3 px-2">
-        <div className="relative flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-tr from-pulse-pink via-pulse-violet to-pulse-cyan shadow-neonPink ring-1 ring-white/25">
-          <Sparkles className="h-5 w-5 text-white drop-shadow" />
+    <aside className="fixed inset-y-0 left-0 z-30 hidden w-[252px] flex-col border-r border-white/[0.065] bg-[#080A0F]/95 px-3.5 py-5 backdrop-blur-2xl lg:flex">
+      {/* Brand Lockup */}
+      <button
+        type="button"
+        onClick={() => onChangeTab("create")}
+        className="mb-6 flex items-center gap-3 rounded-2xl px-2 py-1.5 text-left transition hover:bg-white/[0.03]"
+      >
+        <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-pulse-pink to-rose-600 shadow-neonPink ring-1 ring-white/25">
+          <Sparkles className="h-[18px] w-[18px] text-white" />
         </div>
-        <div>
-          <h1 className="text-lg font-black tracking-tight text-white">
-            Clip<span className="gradient-text">Pulse</span>
-          </h1>
-          <p className="text-[11px] font-medium text-zinc-400">
-            Pro Studio • TikTok &amp; Reels
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <h1 className="text-[16px] font-extrabold tracking-tight text-white">
+              Clip<span className="text-pulse-pink">Pulse</span>
+            </h1>
+            <span className="rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-zinc-400">
+              PRO
+            </span>
+          </div>
+          <p className="truncate text-[11px] font-medium text-zinc-500">
+            Atelier Vidéo 9:16
           </p>
         </div>
+      </button>
+
+      {/* Section Label */}
+      <div className="mb-2 px-2.5">
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+          Espace de travail
+        </span>
       </div>
 
-      {/* Navigation */}
-      <nav className="flex-1 space-y-1.5" aria-label="Navigation principale">
+      {/* Primary Navigation */}
+      <nav className="flex-1 space-y-1" aria-label="Navigation principale">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -101,33 +124,41 @@ export function SidebarNav({
               type="button"
               onClick={() => onChangeTab(item.id)}
               title={`${item.label} (touche ${item.shortcut})`}
-              className={`group relative flex w-full items-center gap-3 overflow-hidden rounded-2xl px-3.5 py-3 text-left transition-all duration-200 active:scale-[0.985] ${
+              className={`group relative flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-all duration-150 active:scale-[0.99] ${
                 active
-                  ? "bg-gradient-to-r from-pulse-pink/16 via-pulse-violet/10 to-white/[0.02] text-white ring-1 ring-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-                  : "text-zinc-400 hover:bg-white/[0.045] hover:text-zinc-100"
+                  ? "bg-white/[0.075] text-white ring-1 ring-white/[0.11] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                  : "text-zinc-400 hover:bg-white/[0.035] hover:text-zinc-100"
               }`}
             >
               {active && (
-                <span className="absolute inset-y-2.5 left-0 w-1 rounded-r-full bg-gradient-to-b from-pulse-pink via-pulse-violet to-pulse-cyan shadow-[0_0_12px_rgba(254,44,85,0.75)]" />
+                <span className="absolute inset-y-2 left-0 w-[3px] rounded-r-full bg-pulse-pink shadow-[0_0_10px_rgba(255,46,91,0.7)]" />
               )}
               <div
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-all duration-200 ${
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
                   active
-                    ? "bg-white/10 text-pulse-cyan shadow-inner ring-1 ring-white/10"
-                    : "bg-white/[0.03] text-zinc-400 group-hover:bg-white/[0.06] group-hover:text-white"
+                    ? "bg-pulse-pink/15 text-pulse-pink ring-1 ring-pulse-pink/30"
+                    : "bg-white/[0.03] text-zinc-500 group-hover:bg-white/[0.06] group-hover:text-zinc-200"
                 }`}
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="h-[16px] w-[16px]" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-bold">{item.label}</span>
+                  <span className="truncate text-[13px] font-semibold tracking-tight">
+                    {item.label}
+                  </span>
                   {item.badge !== undefined && item.badge > 0 ? (
-                    <span className="rounded-full bg-gradient-to-r from-pulse-pink to-rose-500 px-2 py-0.5 text-[10px] font-black text-white shadow-[0_0_10px_rgba(254,44,85,0.4)]">
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                        active
+                          ? "bg-pulse-pink text-white"
+                          : "bg-white/[0.08] text-zinc-300"
+                      }`}
+                    >
                       {item.badge}
                     </span>
                   ) : (
-                    <kbd className="hidden rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-zinc-500 transition group-hover:border-white/20 group-hover:text-zinc-300 xl:inline-block">
+                    <kbd className="hidden rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[9px] font-medium text-zinc-500 transition group-hover:border-white/15 group-hover:text-zinc-300 xl:inline-block">
                       {item.shortcut}
                     </kbd>
                   )}
@@ -139,51 +170,76 @@ export function SidebarNav({
         })}
       </nav>
 
-      {/* Bottom Engine & Device Card */}
-      <div className="mt-4 space-y-2.5 border-t border-white/[0.07] pt-4">
+      {/* Active Render Status Pill (visible across all tabs) */}
+      {isGenerating && activeJob && (
+        <button
+          type="button"
+          onClick={() => onChangeTab("create")}
+          className="mb-3 rounded-xl border border-pulse-cyan/30 bg-pulse-cyan/[0.07] p-3 text-left transition hover:bg-pulse-cyan/[0.11]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-white">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-pulse-cyan" />
+              Rendu en cours
+            </span>
+            <span className="font-mono text-[11px] font-bold tabular-nums text-pulse-cyan">
+              {progressPct}%
+            </span>
+          </div>
+          <p className="mt-1 truncate text-[10px] text-zinc-400">
+            {activeJob.stepLabel}
+          </p>
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-black/50">
+            <div
+              className="h-full rounded-full bg-pulse-cyan transition-all duration-500"
+              style={{ width: `${Math.max(8, progressPct)}%` }}
+            />
+          </div>
+        </button>
+      )}
+
+      {/* Bottom Engine Health & Device Card */}
+      <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-3.5">
         <button
           type="button"
           onClick={() => onChangeTab("settings")}
-          className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left transition-all duration-200 hover:brightness-110 ${
+          className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
             health.status === "ok"
-              ? "border-emerald-500/30 bg-emerald-500/10 shadow-[0_0_24px_rgba(16,185,129,0.08)]"
-              : "border-white/10 bg-white/[0.03] hover:border-white/20"
+              ? "border-emerald-500/25 bg-emerald-500/[0.06] hover:border-emerald-500/40"
+              : "border-white/[0.08] bg-white/[0.025] hover:border-white/15"
           }`}
         >
-          <div className="flex items-center gap-2.5">
-            <div className="relative flex items-center justify-center">
-              {health.status === "ok" ? (
-                <>
-                  <span className="absolute h-5 w-5 animate-ping rounded-full bg-emerald-400/20" />
-                  <Wifi className="relative h-4 w-4 text-emerald-400" />
-                </>
-              ) : (
-                <WifiOff className="h-4 w-4 text-amber-400" />
-              )}
-            </div>
-            <div>
-              <p className="text-xs font-bold text-white">
-                {health.status === "ok"
-                  ? health.ffmpeg
-                    ? "Moteur FFmpeg Actif"
-                    : "Serveur Actif (FFmpeg manquant)"
-                  : "Mode Démo Rapide"}
-              </p>
-              <p className="text-[10px] text-zinc-400">
-                {health.status === "ok"
-                  ? `IA : ${health.aiProvider}`
-                  : "Connecter le serveur MP4"}
-              </p>
-            </div>
+          <div className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-black/40">
+            {health.status === "ok" ? (
+              <>
+                <span className="absolute h-2 w-2 animate-ping rounded-full bg-emerald-400/50" />
+                <Wifi className="relative h-3.5 w-3.5 text-emerald-400" />
+              </>
+            ) : (
+              <WifiOff className="h-3.5 w-3.5 text-amber-400" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[11px] font-semibold text-white">
+              {health.status === "ok"
+                ? health.ffmpeg
+                  ? "Moteur FFmpeg Prêt"
+                  : "Serveur Actif"
+                : "Mode Démo"}
+            </p>
+            <p className="truncate font-mono text-[10px] text-zinc-400">
+              {health.status === "ok" ? health.aiProvider : "Connecter le backend"}
+            </p>
           </div>
         </button>
 
-        <div className="flex items-center justify-between rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2 text-[10px] text-zinc-500">
+        <div className="flex items-center justify-between px-1.5 text-[10px] font-medium text-zinc-500">
           <span className="flex items-center gap-1">
-            <Monitor className="h-3 w-3 text-pulse-cyan" /> Desktop Pro
+            <Monitor className="h-3 w-3 text-zinc-400" /> Desktop
           </span>
+          <span className="h-1 w-1 rounded-full bg-zinc-700" />
           <span className="flex items-center gap-1">
-            <Smartphone className="h-3 w-3 text-pulse-pink" /> iPhone 18 Pro
+            <Smartphone className="h-3 w-3 text-zinc-400" /> iPhone 18 Pro
           </span>
         </div>
       </div>

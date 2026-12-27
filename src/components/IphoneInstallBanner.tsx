@@ -27,16 +27,16 @@ export function IphoneInstallBanner() {
   if (!visible) return null;
 
   return (
-    <div className="mb-4 flex items-start gap-3 rounded-2xl border border-pulse-cyan/30 bg-gradient-to-r from-pulse-cyan/10 via-pulse-card to-pulse-pink/10 p-3.5 text-xs">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pulse-cyan/15 text-pulse-cyan">
-        <Smartphone className="h-5 w-5" />
+    <div className="studio-card mb-4 flex items-start gap-3 rounded-2xl border-white/10 p-3.5 text-xs">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-pulse-pink ring-1 ring-white/10">
+        <Smartphone className="h-4 w-4" />
       </div>
-      <div className="flex-1 leading-relaxed text-zinc-200">
+      <div className="flex-1 leading-relaxed text-zinc-300">
         <p className="font-semibold text-white">Installe ClipPulse sur ton iPhone</p>
         <p className="mt-0.5 text-zinc-400">
-          Appuie sur <Share className="mx-0.5 inline h-3.5 w-3.5 text-pulse-cyan" /> dans Safari puis{" "}
+          Appuie sur <Share className="mx-0.5 inline h-3.5 w-3.5 text-white" /> dans Safari puis{" "}
           <span className="font-medium text-white">« Sur l&apos;écran d&apos;accueil »</span> pour l&apos;utiliser
-          comme une vraie app.
+          en plein écran.
         </p>
       </div>
       <button
@@ -48,7 +48,7 @@ export function IphoneInstallBanner() {
           } catch {}
           setVisible(false);
         }}
-        className="rounded-lg p-1 text-zinc-500 hover:text-white"
+        className="rounded-lg p-1 text-zinc-500 transition hover:bg-white/10 hover:text-white"
       >
         <X className="h-4 w-4" />
       </button>
